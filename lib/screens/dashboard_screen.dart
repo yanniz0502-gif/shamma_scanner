@@ -238,7 +238,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: _tgChatCtrl,
+                      keyboardType: TextInputType.text,
                       decoration: InputDecoration(labelText: t('chat_id'), border: const OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(t('telegram_hint'), style: const TextStyle(fontSize: 11, color: Colors.orange)),
+                    TextButton.icon(
+                      icon: const Icon(Icons.send, size: 16),
+                      label: Text(t('test_telegram')),
+                      onPressed: () async {
+                        await widget.telegram.configure(_tgTokenCtrl.text, _tgChatCtrl.text);
+                        final err = await widget.telegram.test();
+                        if (mounted) setState(() => _telegramEnabled = widget.telegram.enabled);
+                        if (dialogContext.mounted) {
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(
+                              backgroundColor: err == null ? Colors.green[800] : Colors.red[900],
+                              duration: const Duration(seconds: 6),
+                              content: Text(err ?? t('telegram_configured')),
+                            ),
+                          );
+                        }
+                      },
                     ),
                   ],
                 ],
@@ -261,7 +282,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     if (dialogContext.mounted) Navigator.pop(dialogContext);
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(ok ? t('telegram_configured') : t('telegram_failed'))),
+                        SnackBar(
+                          backgroundColor: ok ? Colors.green[800] : Colors.red[900],
+                          duration: const Duration(seconds: 6),
+                          content: Text(ok ? t('telegram_configured') : (widget.telegram.lastError ?? t('telegram_failed'))),
+                        ),
                       );
                     }
                   },
