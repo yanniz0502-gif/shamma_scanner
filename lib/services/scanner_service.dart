@@ -240,18 +240,42 @@ class ScannerService {
     }
   }
 
+  /// Un combo au format MAC (xx:xx:xx:xx:xx:xx) → c'est forcément du MAG.
+  bool _looksLikeMac(String combo) {
+    final m = Uri.decodeComponent(combo.trim()).toUpperCase().replaceAll('-', ':');
+    return RegExp(r'^([0-9A-F]{2}:){5}[0-9A-F]{2}$').hasMatch(m);
+  }
+
   Future<Map<String, dynamic>> checkAccount(String server, String combo, String type, Map<String, String>? proxy) async {
-    if (type == 'mag') {
-      return await _checkMac(server, combo, proxy);
+    final c = combo.trim();
+
+    // Détection automatique FIABLE basée sur le format du combo :
+    // un MAC → MAG, sinon user:pass → Xtream (repli M3U en mode universal).
+    String effectiveType = type;
+    if (type == 'auto' || type == 'universal') {
+      effectiveType = _looksLikeMac(c) ? 'mag' : 'xtream';
     }
-    final parts = combo.split(':');
+
+    if (effectiveType == 'mag') {
+      return await _checkMac(server, c, proxy);
+    }
+
+    final parts = c.split(':');
     if (parts.length < 2) return {'valid': false, 'responseCode': 'Format invalide'};
     final user = parts[0];
     final pass = parts.sublist(1).join(':');
-    if (type == 'm3u') {
+
+    if (effectiveType == 'm3u') {
       return await _checkM3U(server, user, pass, proxy);
     }
-    return await _checkXtream(server, user, pass, proxy);
+
+    final xt = await _checkXtream(server, user, pass, proxy);
+    // En mode universal : si Xtream échoue, on tente le M3U en secours.
+    if (type == 'universal' && xt['valid'] != true) {
+      final m3u = await _checkM3U(server, user, pass, proxy);
+      if (m3u['valid'] == true) return m3u;
+    }
+    return xt;
   }
 
   Map<String, String> _normalizeMagPortal(String rawServer) {
