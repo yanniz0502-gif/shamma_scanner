@@ -1,0 +1,40 @@
+name: shamma_scanner
+description: Shamma MacScanner V5 AI
+publish_to: 'none'
+version: 5.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  html: ^0.15.4
+  http: ^1.2.0
+  dio: ^5.4.0
+  file_picker: ^10.3.8
+  path_provider: ^2.1.2    
+  permission_handler: ^11.3.1
+  crypto: ^3.0.8
+  executor: ^2.2.5
+  flutter_curl: ^0.9.4
+  audioplayers: ^6.1.0
+  shared_preferences: ^2.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter:
+  assets:
+    - assets/logo.png
+    - assets/hit.wav
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/logo.png"
+  adaptive_icon_background: "#0F0F0F"
+  adaptive_icon_foreground: "assets/logo.png"

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fond sombre + logo au lancement : le logo s'affiche ainsi instantanément,
+     dessiné par Android avant même que le moteur Flutter soit prêt (sinon
+     écran gris/blanc visible entre le lancement et l'apparition du logo). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/launch_bg" />
+    <item
+        android:width="230dp"
+        android:height="230dp"
+        android:gravity="center">
+        <bitmap android:gravity="center" android:src="@drawable/launch_logo" />
+    </item>
+</layer-list>

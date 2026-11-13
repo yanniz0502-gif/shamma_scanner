@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0F0F0F</color>
+    <!-- Doit rester identique au fond du splash Flutter (lib/screens/splash_screen.dart,
+         Color(0xFF0F0F0F)), sinon flash gris/blanc visible avant le logo. -->
+    <color name="launch_bg">#0F0F0F</color>
+</resources>
