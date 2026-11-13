@@ -135,7 +135,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             return AlertDialog(
               backgroundColor: Colors.grey[900],
               title: Text(t('sound_settings'), style: const TextStyle(color: Colors.cyan)),
-              content: Column(
+              content: SingleChildScrollView(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -198,6 +199,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ],
               ),
+              ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(dialogContext),
@@ -220,7 +222,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           builder: (dialogContext, setDialogState) {
             return AlertDialog(
               title: Text(t('telegram_optional')),
-              content: Column(
+              content: SingleChildScrollView(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -263,6 +266,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ],
+              ),
               ),
               actions: [
                 TextButton(
