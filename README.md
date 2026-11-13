@@ -1,4 +1,10 @@
-# 🦅 Shamma MacScanner V5 AI
+<p align="center">
+  <img src="assets/logo.png" width="170" alt="ONI Logo" />
+</p>
+
+<h1 align="center">🦅 Shamma MacScanner V5 AI</h1>
+
+<p align="center"><i>by ONI</i></p>
 
 Application **Flutter (Android)** de scan de portails IPTV — prend en charge les comptes **MAG / Stalker**, **Xtream Codes** et **M3U**.
 
