@@ -41,7 +41,7 @@ class TelegramNotifier {
         'chat_id': _chatId,
         'text': text,
         'parse_mode': 'HTML',
-      }).timeout(const Duration(seconds: 15));
+      }).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 200) {
         lastError = null;
