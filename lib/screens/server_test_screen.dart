@@ -1,0 +1,219 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../services/translations.dart';
+import '../services/scanner_service.dart';
+
+/// Ecran "Tester un serveur" : verifie un seul compte / MAC a la main
+/// et affiche le status detaille (le meme moteur que le scan complet).
+class ServerTestScreen extends StatefulWidget {
+  final String language;
+
+  const ServerTestScreen({super.key, required this.language});
+
+  @override
+  State<ServerTestScreen> createState() => _ServerTestScreenState();
+}
+
+class _ServerTestScreenState extends State<ServerTestScreen> {
+  final _serverCtrl = TextEditingController();
+  final _comboCtrl = TextEditingController();
+  final _scanner = ScannerService();
+
+  String _type = 'auto';
+  bool _loading = false;
+  Map<String, dynamic>? _result;
+
+  @override
+  void dispose() {
+    _serverCtrl.dispose();
+    _comboCtrl.dispose();
+    super.dispose();
+  }
+
+  String t(String key) => Translations.t(widget.language, key);
+
+  Future<void> _check() async {
+    FocusScope.of(context).requestFocus(FocusNode());
+    final server = _serverCtrl.text.trim();
+    final combo = _comboCtrl.text.trim();
+    if (server.isEmpty || combo.isEmpty) return;
+
+    setState(() {
+      _loading = true;
+      _result = null;
+    });
+
+    Map<String, dynamic> res;
+    try {
+      res = await _scanner.checkAccount(server, combo, _type, null);
+    } catch (e) {
+      res = {'valid': false, 'responseCode': 'ERREUR', 'reason': '$e'};
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _result = res;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => FocusScope.of(context).requestFocus(FocusNode()),
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        appBar: AppBar(title: Text(t('test_server'))),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _serverCtrl,
+                  decoration: InputDecoration(
+                    labelText: t('enter_server'),
+                    hintText: 'http://host:port/c/',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _comboCtrl,
+                  decoration: InputDecoration(
+                    labelText: t('ts_combo'),
+                    hintText: 'MAC  ou  user:pass',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                InputDecorator(
+                  decoration: InputDecoration(
+                    labelText: t('ts_type'),
+                    border: const OutlineInputBorder(),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _type,
+                      isExpanded: true,
+                      items: const [
+                        DropdownMenuItem(value: 'auto', child: Text('Auto (detection)')),
+                        DropdownMenuItem(value: 'mag', child: Text('MAG / Stalker')),
+                        DropdownMenuItem(value: 'xtream', child: Text('Xtream Codes')),
+                        DropdownMenuItem(value: 'm3u', child: Text('M3U')),
+                      ],
+                      onChanged: (v) => setState(() => _type = v ?? 'auto'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  onPressed: _loading ? null : _check,
+                  icon: _loading
+                      ? const SizedBox(
+                          width: 18, height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.search),
+                  label: Text(_loading ? t('ts_checking') : t('ts_check')),
+                ),
+                const SizedBox(height: 20),
+                if (_result != null) _buildResult(_result!),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildResult(Map<String, dynamic> r) {
+    final valid = r['valid'] == true;
+    final code = (r['responseCode'] ?? r['reason'] ?? '').toString();
+    final type = (r['type'] ?? _type).toString().toUpperCase();
+
+    final color = valid ? Colors.green : Colors.red;
+    final icon = valid ? Icons.check_circle : Icons.cancel;
+    final title = valid ? t('ts_valid') : t('ts_invalid');
+
+    final rows = <Widget>[];
+    void add(String label, dynamic value) {
+      if (value == null) return;
+      final s = value.toString();
+      if (s.isEmpty || s == 'null') return;
+      rows.add(Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 120,
+              child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            Expanded(child: SelectableText(s)),
+          ],
+        ),
+      ));
+    }
+
+    add(t('ts_type'), type);
+    if (valid) {
+      if (r['mac'] != null) add('MAC', r['mac']);
+      if (r['user'] != null) add('User', r['user']);
+      if (r['pass'] != null) add('Pass', r['pass']);
+      add(t('ts_server'), r['host']);
+      add(t('ts_expire'), r['exp']);
+      if (r['days'] != null) add(t('ts_days'), r['days']);
+      if (r['max_conn'] != null) add(t('ts_maxconn'), r['max_conn']);
+      add('Live', r['live']);
+      add('VOD', r['vod']);
+      add(t('ts_series'), r['series']);
+      if (r['m3u'] != null) add('M3U', r['m3u']);
+    } else {
+      add(t('ts_reason'), r['reason']);
+    }
+    add(t('ts_code'), code);
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: color, width: 2),
+        borderRadius: BorderRadius.circular(12),
+        color: color.withValues(alpha: 0.06),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: color, size: 28),
+              const SizedBox(width: 8),
+              Text(title, style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.bold)),
+              const Spacer(),
+              if (valid)
+                IconButton(
+                  tooltip: t('ts_copy'),
+                  icon: const Icon(Icons.copy, size: 20),
+                  onPressed: () {
+                    final buf = StringBuffer();
+                    r.forEach((k, v) {
+                      if (v != null && v.toString().isNotEmpty && k != 'valid') {
+                        buf.writeln('$k: $v');
+                      }
+                    });
+                    Clipboard.setData(ClipboardData(text: buf.toString()));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(t('ts_copied')), duration: const Duration(seconds: 1)),
+                    );
+                  },
+                ),
+            ],
+          ),
+          const Divider(),
+          ...rows,
+        ],
+      ),
+    );
+  }
+}

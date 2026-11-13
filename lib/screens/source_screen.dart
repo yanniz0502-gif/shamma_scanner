@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'server_type_screen.dart';
+import 'server_test_screen.dart';
 import '../services/translations.dart';
 import '../services/server_sources.dart';
 import '../services/ai_manager.dart';
@@ -125,6 +126,17 @@ class _SourceScreenState extends State<SourceScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                OutlinedButton.icon(
+                  onPressed: () {
+                    _unfocus();
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => ServerTestScreen(language: widget.language),
+                    ));
+                  },
+                  icon: const Icon(Icons.network_check),
+                  label: Text(t('test_server')),
+                ),
+                const Divider(height: 32),
                 Text('1. ${t('manual_input')}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 TextField(
