@@ -302,6 +302,42 @@ class ScannerService {
     return {'hostEndpoint': hostEndpoint, 'portalBase': portalBase, 'serv': netloc};
   }
 
+  /// Liste ordonnée de chemins de portail à tester pour le handshake.
+  /// Beaucoup de panels servent le portail ailleurs que /c/portal.php
+  /// (par ex. /portal.php ou /server/load.php). On essaie les variantes
+  /// courantes jusqu'a obtenir un token.
+  List<String> _magEndpointCandidates(String rawServer) {
+    final portal = _normalizeMagPortal(rawServer);
+    final primary = portal['hostEndpoint']!;
+    final base = portal['portalBase']!;
+
+    // Chemin de base fourni par l'utilisateur, sans le fichier .php ni les /
+    var raw = rawServer.trim();
+    if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
+      raw = 'http://$raw';
+    }
+    var cleanPath = Uri.parse(raw).path.replaceAll(RegExp(r'/+$'), '');
+    if (cleanPath.endsWith('.php')) {
+      final slash = cleanPath.lastIndexOf('/');
+      cleanPath = slash > 0 ? cleanPath.substring(0, slash) : '';
+    }
+
+    final candidates = <String>[
+      primary,
+      if (cleanPath.isNotEmpty) '$base$cleanPath/portal.php',
+      '$base/c/portal.php',
+      '$base/portal.php',
+      if (cleanPath.isNotEmpty) '$base$cleanPath/server/load.php',
+      '$base/c/server/load.php',
+      '$base/server/load.php',
+      '$base/stalker_portal/server/load.php',
+    ];
+
+    // Dédoublonne en gardant l'ordre
+    final seen = <String>{};
+    return candidates.where((c) => seen.add(c)).toList();
+  }
+
   List<dynamic> _parseGenreList(dynamic data) {
     if (data is! Map) return [];
     final js = data['js'] ?? data;
@@ -421,10 +457,11 @@ class ScannerService {
 
     final ids = _generateIds(macDecode);
     final portal = _normalizeMagPortal(server);
-    final hostEndpoint = portal['hostEndpoint']!;
+    var hostEndpoint = portal['hostEndpoint']!;
     final portalBase = portal['portalBase']!;
     final serv = portal['serv']!;
     final ip = _randomFrenchIp();
+    final endpoints = _magEndpointCandidates(server);
 
     String? token;
     String? successMethod;
@@ -439,32 +476,42 @@ class ScannerService {
       {'name': 'VLC', 'ua': 'VLC/3.0.21 LibVLC/3.0.21', 'model': 'MAG250'},
     ];
 
-    for (final method in methods) {
-      final handshakeUrl = '$hostEndpoint?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
-      final handshakeHeaders = _getMagHeaders(hostEndpoint, serv, method['ua']!, macDecode, ids['adid']!, ip, '');
+    // On essaie chaque chemin de portail candidat, et pour chacun les
+    // differentes empreintes STB, jusqu'a obtenir un token.
+    for (final endpoint in endpoints) {
+      for (final method in methods) {
+        final handshakeUrl = '$endpoint?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
+        final handshakeHeaders = _getMagHeaders(endpoint, serv, method['ua']!, macDecode, ids['adid']!, ip, '');
 
-      try {
-        // 🚀 ON UTILISE FLUTTER CURL POUR LE HANDSHAKE (empreinte TLS Python)
-        final (body, statusCode) = await _getWithCurl(handshakeUrl, handshakeHeaders, proxy: proxy);
+        try {
+          // 🚀 ON UTILISE FLUTTER CURL POUR LE HANDSHAKE (empreinte TLS Python)
+          final (body, statusCode) = await _getWithCurl(handshakeUrl, handshakeHeaders, proxy: proxy);
 
-        if (statusCode == 200 && body != null) {
-          try {
-            final data = jsonDecode(body);
-            token = data['js']?['token']?.toString();
-          } catch (_) {
-            final match = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-            if (match != null) token = match.group(1);
+          // Mauvais chemin de portail : inutile d'essayer les autres UA, on
+          // passe directement au candidat suivant.
+          if (statusCode == 404) break;
+
+          if (statusCode == 200 && body != null) {
+            try {
+              final data = jsonDecode(body);
+              token = data['js']?['token']?.toString();
+            } catch (_) {
+              final match = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
+              if (match != null) token = match.group(1);
+            }
+
+            if (token != null && token != 'null' && token.isNotEmpty) {
+              hostEndpoint = endpoint;
+              successMethod = method['name'];
+              successModel = method['model'];
+              break;
+            }
           }
-
-          if (token != null && token != 'null' && token.isNotEmpty) {
-            successMethod = method['name'];
-            successModel = method['model'];
-            break;
-          }
+        } catch (_) {
+          continue;
         }
-      } catch (_) {
-        continue;
       }
+      if (token != null && token != 'null' && token.isNotEmpty) break;
     }
 
     if (token == null || token == 'null' || successMethod == null || successModel == null) {
