@@ -85,6 +85,10 @@ class Translations {
       'choose_sound': 'Choisir un son',
       'test_sound': 'Tester',
       'default_sound': 'Son par défaut',
+      'stop_scan_q': 'Arrêter le scan ?',
+      'stop_scan_msg': 'Un scan est en cours. Si tu quittes, il sera interrompu.',
+      'continue_scan': 'Continuer',
+      'stop_and_quit': 'Arrêter et quitter',
     },
     'en': {
       'select_language': 'Select language',
@@ -171,6 +175,10 @@ class Translations {
       'choose_sound': 'Choose a sound',
       'test_sound': 'Test',
       'default_sound': 'Default sound',
+      'stop_scan_q': 'Stop the scan?',
+      'stop_scan_msg': 'A scan is running. If you leave, it will be stopped.',
+      'continue_scan': 'Continue',
+      'stop_and_quit': 'Stop and quit',
     },
     'es': {
       'select_language': 'Seleccione el idioma',
@@ -257,6 +265,10 @@ class Translations {
       'choose_sound': 'Elegir un sonido',
       'test_sound': 'Probar',
       'default_sound': 'Sonido por defecto',
+      'stop_scan_q': '¿Detener el escaneo?',
+      'stop_scan_msg': 'Hay un escaneo en curso. Si sales, se detendrá.',
+      'continue_scan': 'Continuar',
+      'stop_and_quit': 'Detener y salir',
     },
     'de': {
       'select_language': 'Sprache auswählen',
@@ -343,6 +355,10 @@ class Translations {
       'choose_sound': 'Ton auswählen',
       'test_sound': 'Testen',
       'default_sound': 'Standardton',
+      'stop_scan_q': 'Scan stoppen?',
+      'stop_scan_msg': 'Ein Scan läuft. Wenn du gehst, wird er gestoppt.',
+      'continue_scan': 'Fortsetzen',
+      'stop_and_quit': 'Stoppen und verlassen',
     },
   };
 

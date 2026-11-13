@@ -442,8 +442,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final String eta = _cpm > 0 ? _fmtDuration(Duration(minutes: (remaining / _cpm).ceil())) : '--:--:--';
     final double hitRate = _tested == 0 ? 0 : (_hits / _tested) * 100;
     final startTimeStr = '${_startTime.day}/${_startTime.month}/${_startTime.year} ${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}:${_startTime.second.toString().padLeft(2, '0')}';
-    
-    return Scaffold(
+
+    return PopScope(
+      canPop: !_isScanning,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final navigator = Navigator.of(context);
+        final shouldLeave = await _confirmExit();
+        if (shouldLeave && mounted) navigator.pop();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: const Text('SCANNER V5 AI'),
         actions: [
@@ -633,7 +641,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
       ),
+      ),
     );
+  }
+
+  Future<bool> _confirmExit() async {
+    if (!_isScanning) return true;
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.grey[900],
+        title: Text(t('stop_scan_q'), style: const TextStyle(color: Colors.redAccent)),
+        content: Text(t('stop_scan_msg'), style: const TextStyle(color: Colors.white)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(t('continue_scan'), style: const TextStyle(color: Colors.cyan)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () {
+              _isScanning = false;
+              Navigator.pop(dialogContext, true);
+            },
+            child: Text(t('stop_and_quit'), style: const TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
   }
 
   Widget _buildStat(String label, String value, Color color) {
