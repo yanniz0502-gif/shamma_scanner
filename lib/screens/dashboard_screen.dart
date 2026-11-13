@@ -497,7 +497,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: Container(
         color: Colors.black,
         padding: const EdgeInsets.all(16.0),
+        child: SingleChildScrollView(
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_isHoneypot) 
@@ -581,8 +583,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
             const SizedBox(height: 4),
-            Expanded(
-              flex: 2,
+            SizedBox(
+              height: 230,
               child: Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
@@ -617,8 +619,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
               ),
               const SizedBox(height: 4),
-              Expanded(
-                flex: 2,
+              SizedBox(
+                height: 230,
                 child: ListView.builder(
                   itemCount: _foundHits.length,
                   itemBuilder: (context, index) {
@@ -665,6 +667,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ],
         ),
+      ),
       ),
       ),
     );
