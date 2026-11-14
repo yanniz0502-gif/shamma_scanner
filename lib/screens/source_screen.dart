@@ -28,6 +28,7 @@ class SourceScreen extends StatefulWidget {
 
 class _SourceScreenState extends State<SourceScreen> {
   final _serverCtrl = TextEditingController();
+  final _pasteCtrl = TextEditingController();
   final _nameCtrl = TextEditingController(text: 'Papy Gogo');
   final _serverFocus = FocusNode(); // Pour gérer le focus
   final _nameFocus = FocusNode();   // Pour gérer le focus
@@ -39,6 +40,7 @@ class _SourceScreenState extends State<SourceScreen> {
   @override
   void dispose() {
     _serverCtrl.dispose();
+    _pasteCtrl.dispose();
     _nameCtrl.dispose();
     _serverFocus.dispose();
     _nameFocus.dispose();
@@ -62,8 +64,22 @@ class _SourceScreenState extends State<SourceScreen> {
 
   Future<void> _fetchRentry() async {
     _unfocus();
+    final paste = _pasteCtrl.text.trim();
+    if (paste.isEmpty) {
+      showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          content: Text(Translations.t(widget.language, 'paste_hint')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
+          ],
+        ),
+      );
+      return;
+    }
     setState(() => _isLoading = true);
-    final urls = await ServerSources.extractUrlsFromRentry();
+    final urls = await ServerSources.extractUrlsFromPaste(paste);
+    if (!mounted) return;
     setState(() {
       _foundUrls = urls;
       _isLoading = false;
@@ -175,23 +191,30 @@ class _SourceScreenState extends State<SourceScreen> {
                 const Divider(height: 40),
                 Text('2. ${t('urlscan')} / ${t('rentry')}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
-                
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _isLoading ? null : _fetchUrlscan,
-                        child: Text(t('urlscan')),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _isLoading ? null : _fetchRentry,
-                        child: Text(t('rentry')),
-                      ),
-                    ),
-                  ],
+
+                OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _fetchUrlscan,
+                  icon: const Icon(Icons.travel_explore),
+                  label: Text(t('urlscan')),
+                ),
+                const SizedBox(height: 16),
+
+                TextField(
+                  controller: _pasteCtrl,
+                  decoration: InputDecoration(
+                    labelText: t('paste_url'),
+                    hintText: 'https://rentry.co/xxxx',
+                    helperText: t('paste_hint'),
+                    helperMaxLines: 2,
+                    border: const OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _fetchRentry(),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _fetchRentry,
+                  icon: const Icon(Icons.download),
+                  label: Text(t('paste_fetch')),
                 ),
                 
                 const SizedBox(height: 16),

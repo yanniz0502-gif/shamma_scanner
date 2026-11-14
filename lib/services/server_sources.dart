@@ -41,57 +41,98 @@ class ServerSources {
   }
 
   // ==========================================
-  // 2. RENTRY.CO (Extraction d'URLs depuis un paste)
+  // 2. PASTE (Extraction d'URLs depuis un lien paste : rentry, pastebin, dpaste, ...)
   // ==========================================
-  static Future<List<String>> extractUrlsFromRentry() async {
-    // Lien rentry de ton script original
-    final targetUrl = "https://rentry.co/4vm8e89v"; 
-    
+
+  /// Transforme un lien paste en sa version "brute" (texte) quand c'est
+  /// possible : plus fiable que de parser le HTML, et evite les pages
+  /// generiques quand un paste a ete supprime.
+  static String _toRawPasteUrl(String url) {
+    var u = url.trim();
+    if (u.isEmpty) return u;
+    if (!u.startsWith('http://') && !u.startsWith('https://')) {
+      u = 'https://$u';
+    }
+    final low = u.toLowerCase();
+
+    // rentry.co/XXXX -> rentry.co/XXXX/raw
+    if (low.contains('rentry.co/') && !low.endsWith('/raw')) {
+      return '${u.replaceAll(RegExp(r'/+$'), '')}/raw';
+    }
+    // pastebin.com/XXXX -> pastebin.com/raw/XXXX
+    if (low.contains('pastebin.com/') && !low.contains('/raw/')) {
+      final id = u.split('/').last;
+      if (id.isNotEmpty) return 'https://pastebin.com/raw/$id';
+    }
+    // dpaste.org/XXXX -> dpaste.org/XXXX/raw
+    if (low.contains('dpaste.org/') && !low.endsWith('/raw')) {
+      return '${u.replaceAll(RegExp(r'/+$'), '')}/raw';
+    }
+    return u;
+  }
+
+  /// Recupere les URLs contenues dans un paste quelconque.
+  /// [pasteUrl] : le lien colle par l'utilisateur (rentry, pastebin, ...).
+  static Future<List<String>> extractUrlsFromPaste(String pasteUrl) async {
+    final targetUrl = _toRawPasteUrl(pasteUrl);
+    if (targetUrl.isEmpty) return [];
+
     try {
       final response = await http.get(Uri.parse(targetUrl), headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
       });
 
-      if (response.statusCode == 200) {
-        final document = html.parse(response.body);
-        
-        // 1. Vérifier si la page est vide ou fermée par son auteur
-        final pageTitle = document.querySelector('title')?.text ?? '';
-        final bodyText = document.body?.text ?? '';
-        
-        if (bodyText.trim().length < 200) {
-          print('Rentry vide ou fermé (Titre: $pageTitle)');
+      if (response.statusCode != 200) {
+        print('Paste injoignable (HTTP ${response.statusCode}) : $targetUrl');
+        return [];
+      }
+
+      final body = response.body;
+      final Set<String> urls = {};
+
+      // Si on a recu du HTML, on extrait d'abord les liens cliquables.
+      String bodyText = body;
+      if (body.contains('<html') || body.contains('<!DOCTYPE')) {
+        final document = html.parse(body);
+        bodyText = document.body?.text ?? body;
+
+        // Page generique rentry (paste supprime) : titre "What", canonical /what
+        final canonical = document.querySelector('link[rel="canonical"]')?.attributes['href'] ?? '';
+        if (canonical.toLowerCase().endsWith('/what')) {
+          print('Paste supprime ou expire : $pasteUrl');
           return [];
         }
 
-        final Set<String> urls = {};
-        
-        // 2. Extraire tous les liens <a href="...">
         final links = document.querySelectorAll('a[href]');
         for (var link in links) {
           final href = link.attributes['href'];
-          if (href != null && href.startsWith('http')) {
-            urls.add(href);
-          }
+          if (href != null && href.startsWith('http')) urls.add(href);
         }
-        
-        // 3. Extraire aussi les URLs en texte brut (au cas où ce ne sont pas des liens cliquables)
-        final textRegex = RegExp(r'https?://[^\s]+');
-        final matches = textRegex.allMatches(bodyText);
-        for (var match in matches) {
-          // Nettoyer la ponctuation à la fin de l'URL si besoin
-          String cleanUrl = match.group(0)!;
-          if (cleanUrl.endsWith('.') || cleanUrl.endsWith(',')) {
-            cleanUrl = cleanUrl.substring(0, cleanUrl.length - 1);
-          }
-          urls.add(cleanUrl);
-        }
-
-        return urls.toList();
       }
+
+      if (bodyText.trim().length < 20) return urls.toList();
+
+      // Extraction des URLs en texte brut (raw ou texte du HTML).
+      final textRegex = RegExp(r'https?://[^\s"<>]+');
+      for (final match in textRegex.allMatches(bodyText)) {
+        var cleanUrl = match.group(0)!;
+        while (cleanUrl.isNotEmpty &&
+            (cleanUrl.endsWith('.') || cleanUrl.endsWith(',') ||
+             cleanUrl.endsWith(')') || cleanUrl.endsWith(']'))) {
+          cleanUrl = cleanUrl.substring(0, cleanUrl.length - 1);
+        }
+        urls.add(cleanUrl);
+      }
+
+      return urls.toList();
     } catch (e) {
-      print('Erreur rentry: $e');
+      print('Erreur paste: $e');
     }
     return [];
+  }
+
+  /// Compatibilite : ancien appel. Prend desormais un lien en parametre.
+  static Future<List<String>> extractUrlsFromRentry([String? pasteUrl]) {
+    return extractUrlsFromPaste(pasteUrl ?? '');
   }
 }
