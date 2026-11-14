@@ -316,7 +316,8 @@ class ScannerService {
     if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
       raw = 'http://$raw';
     }
-    var cleanPath = Uri.parse(raw).path.replaceAll(RegExp(r'/+$'), '');
+    final parsed = Uri.parse(raw);
+    var cleanPath = parsed.path.replaceAll(RegExp(r'/+$'), '');
     if (cleanPath.endsWith('.php')) {
       final slash = cleanPath.lastIndexOf('/');
       cleanPath = slash > 0 ? cleanPath.substring(0, slash) : '';
@@ -332,6 +333,23 @@ class ScannerService {
       '$base/server/load.php',
       '$base/stalker_portal/server/load.php',
     ];
+
+    // Si l'URL ne precise AUCUN port (donc port 80 par defaut), on tente
+    // aussi les ports alternatifs les plus courants des portails FR/EU,
+    // mais seulement APRES avoir essaye le port 80 (repli uniquement si 80
+    // ne donne pas de token). On se limite aux 2 chemins les plus probables
+    // par port pour ne pas exploser le nombre de requetes.
+    final noExplicitPort = !parsed.hasPort && parsed.scheme == 'http';
+    if (noExplicitPort) {
+      const altPorts = [8080, 8000, 25461];
+      final host = parsed.host;
+      for (final port in altPorts) {
+        final b = 'http://$host:$port';
+        if (cleanPath.isNotEmpty) candidates.add('$b$cleanPath/portal.php');
+        candidates.add('$b/c/portal.php');
+        candidates.add('$b/portal.php');
+      }
+    }
 
     // Dédoublonne en gardant l'ordre
     final seen = <String>{};
@@ -508,7 +526,9 @@ class ScannerService {
             }
           }
         } catch (_) {
-          continue;
+          // Endpoint injoignable (port ferme / timeout) : inutile de tester
+          // les autres empreintes dessus, on passe au candidat suivant.
+          break;
         }
       }
       if (token != null && token != 'null' && token.isNotEmpty) break;
