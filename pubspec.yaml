@@ -20,6 +20,7 @@ dependencies:
   flutter_curl: ^0.9.4
   audioplayers: ^6.1.0
   shared_preferences: ^2.3.2
+  video_player: ^2.9.2
 
 dev_dependencies:
   flutter_test:

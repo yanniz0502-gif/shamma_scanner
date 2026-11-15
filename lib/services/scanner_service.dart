@@ -822,6 +822,132 @@ class ScannerService {
     }
   }
 
+  /// Teste la LECTURE reelle d'un flux pour une MAG, EN DIRECT (sans proxy).
+  /// Regenere un lien de flux et verifie qu'on recoit vraiment de la video.
+  /// Retourne { ok, streamUrl, contentType, node, channel, bytes, reason }.
+  /// Le direct est force car les noeuds video bloquent les IP datacenter/proxy.
+  Future<Map<String, dynamic>> testMagStream(String server, String mac) async {
+    final macDecode = Uri.decodeComponent(mac).toUpperCase().replaceAll('-', ':');
+    if (!_isValidStalkerMac(macDecode)) {
+      return {'ok': false, 'reason': 'MAC invalide'};
+    }
+    final ids = _generateIds(macDecode);
+    final portal = _normalizeMagPortal(server);
+    final serv = portal['serv']!;
+    final endpoints = _magEndpointCandidates(server);
+    final ip = _randomFrenchIp();
+    const ua = 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 '
+        '(KHTML, like Gecko) MAG250 stbapp ver: 4 rev: 1612 Mobile Safari/533.3';
+
+    // 1) Handshake DIRECT (proxy: null) -> token + bon endpoint
+    String? token;
+    String host = endpoints.first;
+    for (final ep in endpoints) {
+      final hsUrl = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
+      final (body, st) = await _getWithCurl(
+          hsUrl, _getMagHeaders(ep, serv, ua, macDecode, ids['adid']!, ip, ''),
+          proxy: null);
+      if (st == 404) continue;
+      if (st == 200 && body != null) {
+        final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
+        if (m != null) { token = m.group(1); host = ep; break; }
+      }
+    }
+    if (token == null || token.isEmpty) {
+      return {'ok': false, 'reason': 'Pas de token en direct (ton IP est peut-etre bloquee pour le handshake).'};
+    }
+    final headers = _getMagHeaders(host, serv, ua, macDecode, ids['adid']!, ip, token);
+
+    // 2) Genres -> premier genre
+    String genreId = '';
+    try {
+      final (g, _) = await _getWithCurl('$host?type=itv&action=get_genres&JsHttpRequest=1-xml', headers, proxy: null);
+      final list = _parseGenreList(jsonDecode(g ?? '{}'))
+          .where((x) => x is Map && x['id'].toString() != '*' && x['id'].toString().isNotEmpty)
+          .toList();
+      if (list.isNotEmpty) genreId = list.first['id'].toString();
+    } catch (_) {}
+
+    // 3) Liste ordonnee -> commande (cmd) + nom de chaine
+    String? realCmd;
+    String? chName;
+    try {
+      final (ch, _) = await _getWithCurl('$host?type=itv&action=get_ordered_list&genre=$genreId&p=1&JsHttpRequest=1-xml', headers, proxy: null);
+      final chData = jsonDecode(ch ?? '{}');
+      final js = chData is Map ? chData['js'] : null;
+      final data = js is Map ? js['data'] : (js is List ? js : null);
+      if (data is List && data.isNotEmpty) {
+        realCmd = data[0]['cmd']?.toString();
+        chName = data[0]['name']?.toString();
+      }
+    } catch (_) {}
+    if (realCmd == null || realCmd.isEmpty) {
+      return {'ok': false, 'reason': 'Aucune chaine recuperee'};
+    }
+
+    // 4) create_link -> URL de flux reelle
+    String streamUrl = '';
+    try {
+      final cmdEnc = Uri.encodeComponent(realCmd);
+      final (lk, _) = await _getWithCurl('$host?type=itv&action=create_link&cmd=$cmdEnc&JsHttpRequest=1-xml', headers, proxy: null);
+      final lkData = jsonDecode(lk ?? '{}');
+      final js = lkData is Map ? lkData['js'] : null;
+      final cmd = js is Map ? (js['cmd']?.toString() ?? '') : '';
+      streamUrl = cmd.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
+    } catch (_) {}
+    if (streamUrl.isEmpty || !streamUrl.startsWith('http')) {
+      final direct = realCmd.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
+      if (direct.startsWith('http')) streamUrl = direct;
+    }
+    if (streamUrl.isEmpty) {
+      return {'ok': false, 'reason': 'Lien de flux non genere'};
+    }
+
+    // 5) Verifie que la video arrive VRAIMENT (direct, suit les redirections)
+    try {
+      final dio = Dio(BaseOptions(
+        followRedirects: true,
+        maxRedirects: 5,
+        responseType: ResponseType.stream,
+        validateStatus: (s) => s != null && s < 400,
+        connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 12),
+        headers: {'User-Agent': ua},
+      ));
+      final resp = await dio.get(streamUrl);
+      final ct = (resp.headers.value('content-type') ?? '').toLowerCase();
+      final node = resp.realUri.host;
+
+      int got = 0;
+      final body = resp.data as ResponseBody;
+      await for (final chunk in body.stream) {
+        got += chunk.length;
+        if (got > 8192) break;
+      }
+
+      final looksVideo = ct.contains('video') || ct.contains('mp2t') ||
+          ct.contains('octet-stream') || ct.contains('mpegurl') || got > 4096;
+      if (looksVideo && got > 0) {
+        return {
+          'ok': true,
+          'streamUrl': streamUrl,
+          'contentType': ct.isEmpty ? 'video/mp2t' : ct,
+          'node': node,
+          'channel': chName,
+          'bytes': got,
+        };
+      }
+      return {
+        'ok': false,
+        'reason': 'Le serveur video repond mais 0 flux -> IP filtree (coupe le proxy/VPN).',
+        'streamUrl': streamUrl,
+        'node': node,
+      };
+    } catch (e) {
+      return {'ok': false, 'reason': 'Flux injoignable en direct : $e', 'streamUrl': streamUrl};
+    }
+  }
+
   (String, String) _parseXtreamExpiry(dynamic expVal) {
     final raw = (expVal ?? '').toString().trim();
     if (raw.isEmpty || _nullDates.contains(raw)) return ('Unlimited', '9999');

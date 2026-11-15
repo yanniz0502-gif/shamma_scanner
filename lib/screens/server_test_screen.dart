@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/translations.dart';
 import '../services/scanner_service.dart';
+import 'mini_player_screen.dart';
 
 /// Ecran "Tester un serveur" : verifie un seul compte / MAC a la main
 /// et affiche le status detaille (le meme moteur que le scan complet).
@@ -23,6 +24,27 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
   bool _loading = false;
   Map<String, dynamic>? _result;
 
+  bool _streamLoading = false;
+  Map<String, dynamic>? _streamResult;
+
+  Future<void> _testStream(String mac) async {
+    setState(() {
+      _streamLoading = true;
+      _streamResult = null;
+    });
+    Map<String, dynamic> res;
+    try {
+      res = await _scanner.testMagStream(_serverCtrl.text.trim(), mac);
+    } catch (e) {
+      res = {'ok': false, 'reason': '$e'};
+    }
+    if (!mounted) return;
+    setState(() {
+      _streamLoading = false;
+      _streamResult = res;
+    });
+  }
+
   @override
   void dispose() {
     _serverCtrl.dispose();
@@ -41,6 +63,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     setState(() {
       _loading = true;
       _result = null;
+      _streamResult = null;
     });
 
     Map<String, dynamic> res;
@@ -212,8 +235,86 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
           ),
           const Divider(),
           ...rows,
+          if (valid && r['mac'] != null) ...[
+            const SizedBox(height: 12),
+            const Divider(),
+            _buildStreamSection(r['mac'].toString()),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildStreamSection(String mac) {
+    final sr = _streamResult;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ElevatedButton.icon(
+          onPressed: _streamLoading ? null : () => _testStream(mac),
+          icon: _streamLoading
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.play_circle_outline),
+          label: Text(_streamLoading ? t('sf_testing') : t('sf_test')),
+          style: ElevatedButton.styleFrom(backgroundColor: Colors.deepPurple),
+        ),
+        Text(t('sf_note'), style: const TextStyle(fontSize: 11, color: Colors.grey)),
+        if (sr != null) ...[
+          const SizedBox(height: 10),
+          if (sr['ok'] == true) ...[
+            Row(children: [
+              const Icon(Icons.check_circle, color: Colors.green, size: 20),
+              const SizedBox(width: 6),
+              Expanded(child: Text(t('sf_ok'),
+                  style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold))),
+            ]),
+            const SizedBox(height: 4),
+            if (sr['channel'] != null) Text('${t('sf_channel')}: ${sr['channel']}', style: const TextStyle(fontSize: 12)),
+            if (sr['contentType'] != null) Text('Type: ${sr['contentType']}', style: const TextStyle(fontSize: 12)),
+            if (sr['node'] != null) Text('${t('sf_node')}: ${sr['node']}', style: const TextStyle(fontSize: 12)),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => MiniPlayerScreen(
+                        streamUrl: sr['streamUrl'].toString(),
+                        language: widget.language,
+                        title: sr['channel']?.toString(),
+                      ),
+                    ));
+                  },
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(t('sf_play')),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: t('ts_copy'),
+                icon: const Icon(Icons.copy),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: sr['streamUrl'].toString()));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(t('ts_copied')), duration: const Duration(seconds: 1)),
+                  );
+                },
+              ),
+            ]),
+          ] else ...[
+            Row(children: [
+              const Icon(Icons.cancel, color: Colors.red, size: 20),
+              const SizedBox(width: 6),
+              Expanded(child: Text(sr['reason']?.toString() ?? t('sf_ko'),
+                  style: const TextStyle(color: Colors.red))),
+            ]),
+            if (sr['streamUrl'] != null) ...[
+              const SizedBox(height: 6),
+              SelectableText(sr['streamUrl'].toString(), style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            ],
+          ],
+        ],
+      ],
     );
   }
 }
