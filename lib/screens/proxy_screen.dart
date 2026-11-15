@@ -38,6 +38,25 @@ class _ProxyScreenState extends State<ProxyScreen> {
   int _proxyCount = 0;
   bool _isScraping = false;
   bool _wantProxies = true;
+  final _pasteCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _pasteCtrl.dispose();
+    super.dispose();
+  }
+
+  void _loadPastedProxies() {
+    FocusScope.of(context).requestFocus(FocusNode());
+    final lines = _pasteCtrl.text.split(RegExp(r'[\r\n]+'));
+    widget.proxyManager.loadFromLines(lines);
+    setState(() => _proxyCount = widget.proxyManager.total);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$_proxyCount ${Translations.t(widget.language, 'proxy_loaded')}')),
+      );
+    }
+  }
 
   Future<void> _loadProxies() async {
     FilePickerResult? result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['txt']);
@@ -115,9 +134,27 @@ class _ProxyScreenState extends State<ProxyScreen> {
             const SizedBox(height: 20),
 
             if (_wantProxies) ...[
+              TextField(
+                controller: _pasteCtrl,
+                maxLines: 4,
+                minLines: 2,
+                style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                decoration: InputDecoration(
+                  labelText: t('paste_proxies'),
+                  hintText: 'host:port:user:pass\nou user:pass@host:port\nou host:port',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
               ElevatedButton.icon(
-                icon: const Icon(Icons.folder_open), 
-                label: Text(t('load_proxy')), 
+                icon: const Icon(Icons.content_paste_go),
+                label: Text(t('use_pasted_proxies')),
+                onPressed: _isScraping ? null : _loadPastedProxies,
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                icon: const Icon(Icons.folder_open),
+                label: Text(t('load_proxy')),
                 onPressed: _isScraping ? null : _loadProxies
               ),
               const SizedBox(height: 10),

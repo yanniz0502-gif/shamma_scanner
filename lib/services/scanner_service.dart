@@ -64,12 +64,77 @@ class ScannerService {
         final client = HttpClient();
         client.badCertificateCallback = (cert, host, port) => true;
         if (proxy != null && proxy.containsKey('http')) {
-          client.findProxy = (uri) => 'PROXY ${proxy['http']}';
+          final pp = _parseProxy(proxy['http']);
+          if (pp != null) {
+            client.findProxy = (uri) => 'PROXY ${pp.host}:${pp.port}';
+            // Proxy authentifie : on fournit les identifiants a HttpClient.
+            if (pp.user != null && pp.pass != null) {
+              client.addProxyCredentials(
+                pp.host, pp.port, '',
+                HttpClientBasicCredentials(pp.user!, pp.pass!),
+              );
+            }
+          }
         }
         return client;
       },
     );
     return dio;
+  }
+
+  /// Analyse une ligne de proxy dans l'un des formats courants :
+  ///   host:port
+  ///   host:port:user:pass
+  ///   user:pass@host:port
+  ///   http(s)://...  (schema optionnel, ignore ici)
+  ({String host, int port, String? user, String? pass})? _parseProxy(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    var p = raw.trim().replaceFirst(RegExp(r'^https?://'), '');
+
+    String? user, pass;
+    String hostPort;
+
+    if (p.contains('@')) {
+      // user:pass@host:port
+      final at = p.split('@');
+      final cred = at[0].split(':');
+      if (cred.length >= 2) {
+        user = cred[0];
+        pass = cred.sublist(1).join(':');
+      }
+      hostPort = at.sublist(1).join('@');
+    } else {
+      final parts = p.split(':');
+      if (parts.length >= 4) {
+        // host:port:user:pass
+        hostPort = '${parts[0]}:${parts[1]}';
+        user = parts[2];
+        pass = parts.sublist(3).join(':');
+      } else {
+        // host:port
+        hostPort = p;
+      }
+    }
+
+    final hp = hostPort.split(':');
+    if (hp.length < 2) return null;
+    final host = hp[0];
+    final port = int.tryParse(hp[1]) ?? 0;
+    if (host.isEmpty || port == 0) return null;
+    return (host: host, port: port, user: user, pass: pass);
+  }
+
+  /// Construit l'URL de proxy attendue par flutter_curl
+  /// (http://user:pass@host:port pour un proxy authentifie).
+  String? _proxyUrlForCurl(String? raw) {
+    final pp = _parseProxy(raw);
+    if (pp == null) return null;
+    if (pp.user != null && pp.pass != null) {
+      final u = Uri.encodeComponent(pp.user!);
+      final pw = Uri.encodeComponent(pp.pass!);
+      return 'http://$u:$pw@${pp.host}:${pp.port}';
+    }
+    return 'http://${pp.host}:${pp.port}';
   }
 
   void _noteSlow(bool wasSlow) {
@@ -235,11 +300,8 @@ class ScannerService {
       final client = await _getCurl();
       final t = Duration(seconds: _adaptiveTimeout(baseTimeout));
 
-      String? proxyStr;
-      final p = proxy?['http'];
-      if (p != null && p.isNotEmpty) {
-        proxyStr = p.startsWith('http') ? p : 'http://$p';
-      }
+      // Gere host:port, host:port:user:pass et user:pass@host:port.
+      final proxyStr = _proxyUrlForCurl(proxy?['http']);
 
       // Timeout Dart DUR : flutter_curl n'applique pas toujours son timeout
       // interne (certains serveurs laissent la connexion ouverte), donc on
