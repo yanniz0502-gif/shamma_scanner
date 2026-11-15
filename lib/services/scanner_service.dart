@@ -1,3 +1,4 @@
+// ignore_for_file: avoid_print
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -98,12 +99,28 @@ class ScannerService {
     return "${(ipInt >> 24) & 255}.${(ipInt >> 16) & 255}.${(ipInt >> 8) & 255}.${ipInt & 255}";
   }
 
-  Future<bool> isServerReachable(String url) async {
+  Future<bool> isServerReachable(String url, {Map<String, String>? proxy}) async {
+    final headers = {
+      'User-Agent': _randomUa(_magUserAgents),
+      'Accept': '*/*',
+    };
+    // 1) Test via flutter_curl (meme empreinte TLS libcurl que le scan reel),
+    //    a travers le proxy si l'utilisateur en a un : beaucoup de portails
+    //    IPTV refusent les connexions DIRECTES et ne repondent que via proxy.
+    //    On considere le serveur joignable des qu'il renvoie un code HTTP > 0.
+    print('[SHAMMA] reachable? test CURL -> $url (proxy=${proxy?['http']})');
+    final (_, statusCode) = await _getWithCurl(url, headers, baseTimeout: 12, proxy: proxy);
+    print('[SHAMMA] reachable? CURL status = $statusCode');
+    if (statusCode != null && statusCode > 0) return true;
+
+    // 2) Repli Dio (avec le meme proxy) au cas ou curl ne donne rien.
     try {
-      final dio = _getDio(null);
-      final response = await dio.get(url);
+      final dio = _getDio(proxy);
+      final response = await dio.get(url, options: Options(headers: headers));
+      print('[SHAMMA] reachable? DIO status = ${response.statusCode}');
       return response.statusCode != null && response.statusCode! > 0;
     } catch (e) {
+      print('[SHAMMA] reachable? DIO exception = $e');
       return false;
     }
   }
@@ -224,6 +241,9 @@ class ScannerService {
         proxyStr = p.startsWith('http') ? p : 'http://$p';
       }
 
+      // Timeout Dart DUR : flutter_curl n'applique pas toujours son timeout
+      // interne (certains serveurs laissent la connexion ouverte), donc on
+      // coupe nous-memes au-dela de la limite pour ne jamais rester bloque.
       final res = await client.send(Request(
         method: 'GET',
         url: url,
@@ -231,7 +251,7 @@ class ScannerService {
         timeout: t,
         connectTimeout: t,
         proxy: proxyStr,
-      ));
+      )).timeout(t + const Duration(seconds: 2));
       _noteSlow(false);
       return (res.text(), res.statusCode);
     } catch (_) {
@@ -278,11 +298,24 @@ class ScannerService {
     return xt;
   }
 
-  Map<String, String> _normalizeMagPortal(String rawServer) {
+  /// Nettoie l'URL saisie : ajoute le schema, corrige la faute de frappe
+  /// courante "portal php" (espace a la place du point) et supprime les
+  /// espaces parasites qui genereraient des chemins "portal%20php" inutiles.
+  String _sanitizeServer(String rawServer) {
     var raw = rawServer.trim();
     if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
       raw = 'http://$raw';
     }
+    raw = raw.replaceAll('%20', ' ');
+    // "portal php" / "load php" -> "portal.php" / "load.php"
+    raw = raw.replaceAll(RegExp(r'\s+php\b', caseSensitive: false), '.php');
+    // Tout espace restant dans l'URL est une faute de frappe : on l'enleve.
+    raw = raw.replaceAll(RegExp(r'\s+'), '');
+    return raw;
+  }
+
+  Map<String, String> _normalizeMagPortal(String rawServer) {
+    var raw = _sanitizeServer(rawServer);
     final parsed = Uri.parse(raw);
     final scheme = parsed.scheme.isEmpty ? 'http' : parsed.scheme;
     final isDefaultPort = (scheme == 'http' && parsed.port == 80) || (scheme == 'https' && parsed.port == 443);
@@ -312,10 +345,7 @@ class ScannerService {
     final base = portal['portalBase']!;
 
     // Chemin de base fourni par l'utilisateur, sans le fichier .php ni les /
-    var raw = rawServer.trim();
-    if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
-      raw = 'http://$raw';
-    }
+    final raw = _sanitizeServer(rawServer);
     final parsed = Uri.parse(raw);
     var cleanPath = parsed.path.replaceAll(RegExp(r'/+$'), '');
     if (cleanPath.endsWith('.php')) {
@@ -401,7 +431,7 @@ class ScannerService {
     return null;
   }
 
-  Future<String?> _deepExtractExpiration(Dio dio, String hostEndpoint, Map<String, String> headers, int timeoutSec) async {
+  Future<String?> _deepExtractExpiration(String hostEndpoint, Map<String, String> headers, Map<String, String>? proxy) async {
     final endpoints = [
       '$hostEndpoint?type=account_info&action=get_main_info&JsHttpRequest=1-xml',
       '$hostEndpoint?type=account_info&action=get_info&JsHttpRequest=1-xml',
@@ -411,11 +441,12 @@ class ScannerService {
     ];
     for (final ep in endpoints) {
       try {
-        final r = await dio.get(ep, options: Options(headers: headers));
-        if (r.statusCode != 200) continue;
-        final text = r.data.toString();
+        // Meme transport curl que le handshake (ce serveur bloque Dio).
+        final (body, st) = await _getWithCurl(ep, headers, proxy: proxy);
+        if (st != 200 || body == null) continue;
+        final text = body;
         try {
-          final data = r.data is Map ? r.data : jsonDecode(r.data);
+          final data = jsonDecode(body);
           final js = data is Map ? (data['js'] ?? data) : null;
           final v = _extractExpiryFromJs(js);
           if (v != null) return v;
@@ -466,7 +497,9 @@ class ScannerService {
 
   // --- MAG SCANNER : TEST DE MULTIPLES MÉTHODES (UA + Modèle MAG + Curl) ---
   Future<Map<String, dynamic>> _checkMac(String server, String mac, Map<String, String>? proxy) async {
-    final dio = _getDio(proxy);
+    // Tout passe par flutter_curl (handshake ET post-token) : beaucoup de
+    // portails bloquent l'empreinte TLS de Dio, ce qui faisait echouer le
+    // account_info apres un token pourtant valide (0 hit sur des MACs valides).
     final macDecode = Uri.decodeComponent(mac).toUpperCase().replaceAll('-', ':');
 
     if (!_isValidStalkerMac(macDecode)) {
@@ -480,6 +513,7 @@ class ScannerService {
     final serv = portal['serv']!;
     final ip = _randomFrenchIp();
     final endpoints = _magEndpointCandidates(server);
+    print('[SHAMMA] MAG $macDecode : ${endpoints.length} chemins a tester -> $endpoints');
 
     String? token;
     String? successMethod;
@@ -504,6 +538,7 @@ class ScannerService {
         try {
           // 🚀 ON UTILISE FLUTTER CURL POUR LE HANDSHAKE (empreinte TLS Python)
           final (body, statusCode) = await _getWithCurl(handshakeUrl, handshakeHeaders, proxy: proxy);
+          print('[SHAMMA] handshake ${method['name']} @ $endpoint -> status $statusCode');
 
           // Mauvais chemin de portail : inutile d'essayer les autres UA, on
           // passe directement au candidat suivant.
@@ -522,6 +557,7 @@ class ScannerService {
               hostEndpoint = endpoint;
               successMethod = method['name'];
               successModel = method['model'];
+              print('[SHAMMA] TOKEN OK via ${method['name']} @ $endpoint');
               break;
             }
           }
@@ -535,6 +571,7 @@ class ScannerService {
     }
 
     if (token == null || token == 'null' || successMethod == null || successModel == null) {
+      print('[SHAMMA] AUCUN TOKEN pour $macDecode (tous les chemins ont echoue)');
       return {'valid': false, 'reason': 'Aucune méthode n\'a fonctionné (No Token)', 'responseCode': '404 (No Token)'};
     }
 
@@ -544,28 +581,29 @@ class ScannerService {
 
     try {
       final accountUrl = '$hostEndpoint?type=account_info&action=get_main_info&JsHttpRequest=1-xml';
-      final respAccount = await _getWithRetry(dio, accountUrl, stbHeaders);
+      final (accBody, accStatus) = await _getWithCurl(accountUrl, stbHeaders, proxy: proxy);
+      print('[SHAMMA] account_info @ $hostEndpoint -> status $accStatus');
 
-      if (respAccount == null) {
+      if (accBody == null) {
         return {'valid': false, 'reason': 'Erreur réseau', 'responseCode': 'ERROR'};
       }
-      if (_banCodes.contains(respAccount.statusCode) || respAccount.data.toString().contains('Blocked')) {
+      if (_banCodes.contains(accStatus) || accBody.contains('Blocked')) {
         return {'valid': false, 'responseCode': 'BAN', 'reason': 'IP Blocked'};
       }
 
       dynamic accountJs;
       try {
-        final data = respAccount.data is Map ? respAccount.data : jsonDecode(respAccount.data);
+        final data = jsonDecode(accBody);
         accountJs = data is Map ? (data['js'] ?? data) : null;
       } catch (_) {}
 
       if (accountJs is! Map) {
-        return {'valid': false, 'reason': 'No account info', 'responseCode': '${respAccount.statusCode} (No Account)'};
+        return {'valid': false, 'reason': 'No account info', 'responseCode': '$accStatus (No Account)'};
       }
 
       String expires = _extractExpiryFromJs(accountJs) ?? 'Inconnu';
       if (expires == 'Inconnu') {
-        expires = await _deepExtractExpiration(dio, hostEndpoint, stbHeaders, _adaptiveTimeout(10)) ?? 'Inconnu';
+        expires = await _deepExtractExpiration(hostEndpoint, stbHeaders, proxy) ?? 'Inconnu';
       }
 
       if (expires != 'Inconnu' && _isExpiryPast(expires)) {
@@ -582,16 +620,19 @@ class ScannerService {
         '$hostEndpoint?type=itv&action=get_categories&JsHttpRequest=1-xml',
       ]) {
         try {
-          final r = await dio.get(ep, options: Options(headers: stbHeaders));
-          if (r.statusCode != 200) continue;
-          final data = r.data is Map ? r.data : jsonDecode(r.data);
+          final (body, st) = await _getWithCurl(ep, stbHeaders, proxy: proxy);
+          print('[SHAMMA] itv-genres @ $ep -> status $st body=${body != null ? (body.length > 200 ? body.substring(0, 200) : body) : null}');
+          if (st != 200 || body == null) continue;
+          final data = jsonDecode(body);
           final list = _parseGenreList(data).where((g) => g is Map && g['id'].toString() != '*' && g['id'].toString().isNotEmpty).toList();
+          print('[SHAMMA] itv-genres @ $ep -> ${list.length} genres apres filtre');
           if (list.isEmpty) continue;
           liveCount = list.length;
           genreId = list.first['id'].toString();
           liveCats = _titlesFromList(list);
           break;
-        } catch (_) {
+        } catch (e) {
+          print('[SHAMMA] itv-genres @ $ep -> EXCEPTION $e');
           continue;
         }
       }
@@ -602,9 +643,9 @@ class ScannerService {
           '$hostEndpoint?action=get_categories&type=$urlType&JsHttpRequest=1-xml',
         ]) {
           try {
-            final r = await dio.get(ep, options: Options(headers: stbHeaders));
-            if (r.statusCode != 200) continue;
-            final data = r.data is Map ? r.data : jsonDecode(r.data);
+            final (body, st) = await _getWithCurl(ep, stbHeaders, proxy: proxy);
+            if (st != 200 || body == null) continue;
+            final data = jsonDecode(body);
             final list = _parseGenreList(data).where((c) => c is Map && c['id'].toString() != '*' && c['id'].toString().isNotEmpty).toList();
             if (list.isEmpty) continue;
             return (list.length, _titlesFromList(list));
@@ -618,22 +659,25 @@ class ScannerService {
       final (vodCount, vodCats) = await fetchCategories('vod');
       final (seriesCount, seriesCats) = await fetchCategories('series');
 
+      print('[SHAMMA] $macDecode : live=$liveCount vod=$vodCount series=$seriesCount exp=$expires');
       if (liveCount == 0 && vodCount == 0 && seriesCount == 0) {
+        print('[SHAMMA] $macDecode : token OK mais 0 contenu -> Compte vide');
         return {'valid': false, 'reason': 'Compte vide', 'responseCode': 'FAIL'};
       }
+      print('[SHAMMA] $macDecode : >>> HIT <<< ($liveCount live / $vodCount vod / $seriesCount series)');
 
       String? idChaine;
       String? realCmd;
       try {
         final channelsUrl = '$hostEndpoint?type=itv&action=get_ordered_list&genre=$genreId&force_ch_link_check=&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml';
-        final chResp = await dio.get(channelsUrl, options: Options(headers: stbHeaders));
-        final chText = chResp.data.toString();
+        final (chBody, _) = await _getWithCurl(channelsUrl, stbHeaders, proxy: proxy);
+        final chText = chBody ?? '';
         if (!chText.contains('localhost') && !chText.contains('AD_Puree') && chText.contains('"cmd":"')) {
           final m = RegExp(r'"cmd"\s*:\s*"([^"]+)"').firstMatch(chText);
           if (m != null) realCmd = m.group(1)!.replaceAll(r'\/', '/');
         } else {
           try {
-            final chData = chResp.data is Map ? chResp.data : jsonDecode(chResp.data);
+            final chData = jsonDecode(chText);
             final jsNode = chData is Map ? chData['js'] : null;
             if (jsNode is Map && jsNode['data'] is List && (jsNode['data'] as List).isNotEmpty) {
               idChaine = jsNode['data'][0]['id'].toString();
@@ -650,10 +694,10 @@ class ScannerService {
       if (realCmd == null && idChaine != null) {
         try {
           final createLinkUrl = '$hostEndpoint?type=itv&action=create_link&cmd=ffmpeg%20http://localhost/ch/${idChaine}_&series=&forced_storage=0&disable_ad=0&download=0&force_ch_link_check=0&JsHttpRequest=1-xml';
-          final linkResp = await dio.get(createLinkUrl, options: Options(headers: stbHeaders));
-          final linkText = linkResp.data.toString();
+          final (linkBody, _) = await _getWithCurl(createLinkUrl, stbHeaders, proxy: proxy);
+          final linkText = linkBody ?? '';
           try {
-            final linkData = linkResp.data is Map ? linkResp.data : jsonDecode(linkResp.data);
+            final linkData = jsonDecode(linkText);
             final js = linkData is Map ? linkData['js'] : null;
             realCmd = (js is Map ? js['cmd']?.toString() : null) ?? '';
           } catch (_) {}
@@ -668,8 +712,8 @@ class ScannerService {
       String fluxStatus = 'N/A';
       if (fluxUrl.isNotEmpty) {
         try {
-          final fluxResp = await dio.get(fluxUrl, options: Options(headers: stbHeaders, followRedirects: false));
-          fluxStatus = '${fluxResp.statusCode}';
+          final (_, fluxCode) = await _getWithCurl(fluxUrl, stbHeaders, proxy: proxy, baseTimeout: 8);
+          fluxStatus = fluxCode != null ? '$fluxCode' : 'ERR';
         } catch (_) {
           fluxStatus = 'ERR';
         }

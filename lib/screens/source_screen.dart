@@ -94,15 +94,18 @@ class _SourceScreenState extends State<SourceScreen> {
       builder: (_) => const Center(child: CircularProgressIndicator()),
     );
 
-    final reachable = await _scanner.isServerReachable(url);
+    // On teste la joignabilite A TRAVERS le proxy si l'utilisateur en a un :
+    // beaucoup de portails IPTV refusent les connexions directes.
+    final proxy = widget.proxyManager.getProxy();
+    final reachable = await _scanner.isServerReachable(url, proxy: proxy);
 
     if (!mounted) return;
     Navigator.pop(context);
 
-    if (reachable) {
+    void goToScan() {
       Navigator.push(context, MaterialPageRoute(
         builder: (_) => ServerTypeScreen(
-          server: url, 
+          server: url,
           language: widget.language,
           aiManager: widget.aiManager,
           telegram: widget.telegram,
@@ -110,16 +113,33 @@ class _SourceScreenState extends State<SourceScreen> {
           scannerName: _nameCtrl.text.trim(),
         )
       ));
+    }
+
+    if (reachable) {
+      goToScan();
     } else {
+      // Le test direct peut echouer alors que le serveur est scannable via
+      // la rotation de proxy : on n'empeche donc pas de continuer.
       showDialog(
         context: context,
-        builder: (_) => AlertDialog(
-          title: const Text('Erreur'),
-          content: const Text('Impossible de joindre le serveur.\nVérifiez l\'URL.'),
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('Serveur injoignable en direct'),
+          content: const Text(
+            'Le test n\'a pas pu joindre le serveur directement.\n'
+            'Cela arrive souvent avec les portails qui n\'acceptent que le proxy.\n\n'
+            'Tu peux quand même lancer le scan (il utilisera la rotation de proxy).',
+          ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('OK'),
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Annuler'),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogCtx);
+                goToScan();
+              },
+              child: const Text('Continuer quand même'),
             ),
           ],
         ),

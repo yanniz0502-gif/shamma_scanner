@@ -55,6 +55,18 @@ class ServerSources {
     }
     final low = u.toLowerCase();
 
+    // gist.github.com/user/ID -> gist.githubusercontent.com/user/ID/raw
+    // (source la plus robuste : raw permanent, quasi jamais down ni censure)
+    if (low.contains('gist.github.com/')) {
+      if (low.contains('/raw')) return u;
+      final path = u.replaceAll(RegExp(r'/+$'), '').split('gist.github.com/').last;
+      if (path.isNotEmpty) return 'https://gist.githubusercontent.com/$path/raw';
+    }
+    // Lien deja en gist raw : on le laisse tel quel.
+    if (low.contains('gist.githubusercontent.com/')) {
+      return u;
+    }
+
     // rentry.co/XXXX -> rentry.co/XXXX/raw
     if (low.contains('rentry.co/') && !low.endsWith('/raw')) {
       return '${u.replaceAll(RegExp(r'/+$'), '')}/raw';
