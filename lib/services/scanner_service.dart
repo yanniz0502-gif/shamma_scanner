@@ -822,6 +822,19 @@ class ScannerService {
     }
   }
 
+  /// Appelle _getWithCurl plusieurs fois jusqu'a obtenir un corps non vide
+  /// (le portail peut throttler ponctuellement l'IP directe du telephone).
+  Future<String?> _curlRetry(String url, Map<String, String> headers, {int tries = 3}) async {
+    for (var i = 0; i < tries; i++) {
+      try {
+        final (body, st) = await _getWithCurl(url, headers, proxy: null);
+        if (st == 200 && body != null && body.trim().isNotEmpty) return body;
+      } catch (_) {}
+      await Future.delayed(const Duration(milliseconds: 400));
+    }
+    return null;
+  }
+
   /// Teste la LECTURE reelle d'un flux pour une MAG, EN DIRECT (sans proxy).
   /// Regenere un lien de flux et verifie qu'on recoit vraiment de la video.
   /// Retourne { ok, streamUrl, contentType, node, channel, bytes, reason }.
@@ -858,94 +871,130 @@ class ScannerService {
     }
     final headers = _getMagHeaders(host, serv, ua, macDecode, ids['adid']!, ip, token);
 
-    // 2) Genres -> premier genre
+    // 2) Genres -> premier genre (avec ré-essais)
     String genreId = '';
-    try {
-      final (g, _) = await _getWithCurl('$host?type=itv&action=get_genres&JsHttpRequest=1-xml', headers, proxy: null);
-      final list = _parseGenreList(jsonDecode(g ?? '{}'))
-          .where((x) => x is Map && x['id'].toString() != '*' && x['id'].toString().isNotEmpty)
-          .toList();
-      if (list.isNotEmpty) genreId = list.first['id'].toString();
-    } catch (_) {}
+    final g = await _curlRetry('$host?type=itv&action=get_genres&JsHttpRequest=1-xml', headers);
+    if (g != null) {
+      try {
+        final list = _parseGenreList(jsonDecode(g))
+            .where((x) => x is Map && x['id'].toString() != '*' && x['id'].toString().isNotEmpty)
+            .toList();
+        if (list.isNotEmpty) genreId = list.first['id'].toString();
+      } catch (_) {}
+    }
 
-    // 3) Liste ordonnee -> commande (cmd) + nom de chaine
+    // 3) Liste des chaines -> commande (cmd) + nom. On essaie get_ordered_list
+    //    (avec le genre, puis sans), puis get_all_channels en dernier recours.
     String? realCmd;
     String? chName;
-    try {
-      final (ch, _) = await _getWithCurl('$host?type=itv&action=get_ordered_list&genre=$genreId&p=1&JsHttpRequest=1-xml', headers, proxy: null);
-      final chData = jsonDecode(ch ?? '{}');
-      final js = chData is Map ? chData['js'] : null;
-      final data = js is Map ? js['data'] : (js is List ? js : null);
-      if (data is List && data.isNotEmpty) {
-        realCmd = data[0]['cmd']?.toString();
-        chName = data[0]['name']?.toString();
-      }
-    } catch (_) {}
-    if (realCmd == null || realCmd.isEmpty) {
-      return {'ok': false, 'reason': 'Aucune chaine recuperee'};
+
+    void pickFrom(String? body) {
+      if (realCmd != null || body == null) return;
+      try {
+        final d = jsonDecode(body);
+        final js = d is Map ? d['js'] : null;
+        final data = js is Map ? js['data'] : (js is List ? js : null);
+        if (data is List && data.isNotEmpty) {
+          for (final c in data) {
+            final cmd = (c is Map ? c['cmd']?.toString() : null) ?? '';
+            if (cmd.isNotEmpty) {
+              realCmd = cmd;
+              chName = c['name']?.toString();
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    pickFrom(await _curlRetry('$host?type=itv&action=get_ordered_list&genre=$genreId&force_ch_link_check=&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', headers));
+    if (realCmd == null) {
+      pickFrom(await _curlRetry('$host?type=itv&action=get_ordered_list&genre=*&p=1&JsHttpRequest=1-xml', headers));
+    }
+    if (realCmd == null) {
+      pickFrom(await _curlRetry('$host?type=itv&action=get_all_channels&JsHttpRequest=1-xml', headers));
+    }
+    if (realCmd == null || realCmd!.isEmpty) {
+      return {'ok': false, 'reason': 'Aucune chaine recuperee (ton IP est peut-etre throttlee, reessaie).'};
     }
 
     // 4) create_link -> URL de flux reelle
     String streamUrl = '';
-    try {
-      final cmdEnc = Uri.encodeComponent(realCmd);
-      final (lk, _) = await _getWithCurl('$host?type=itv&action=create_link&cmd=$cmdEnc&JsHttpRequest=1-xml', headers, proxy: null);
-      final lkData = jsonDecode(lk ?? '{}');
-      final js = lkData is Map ? lkData['js'] : null;
-      final cmd = js is Map ? (js['cmd']?.toString() ?? '') : '';
-      streamUrl = cmd.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
-    } catch (_) {}
+    final cmdEnc = Uri.encodeComponent(realCmd!);
+    final lk = await _curlRetry('$host?type=itv&action=create_link&cmd=$cmdEnc&JsHttpRequest=1-xml', headers);
+    if (lk != null) {
+      try {
+        final lkData = jsonDecode(lk);
+        final js = lkData is Map ? lkData['js'] : null;
+        final cmd = js is Map ? (js['cmd']?.toString() ?? '') : '';
+        streamUrl = cmd.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
+      } catch (_) {}
+    }
     if (streamUrl.isEmpty || !streamUrl.startsWith('http')) {
-      final direct = realCmd.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
+      final direct = realCmd!.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
       if (direct.startsWith('http')) streamUrl = direct;
     }
     if (streamUrl.isEmpty) {
       return {'ok': false, 'reason': 'Lien de flux non genere'};
     }
 
-    // 5) Verifie que la video arrive VRAIMENT (direct, suit les redirections)
+    // 5) Verifie que la video arrive VRAIMENT (direct, suit les redirections).
+    //    On tente l'URL telle quelle, puis un repli http:80 si elle est en
+    //    https:443 (le flux reel de ces portails est souvent servi en http:80).
+    final candidates = <String>[streamUrl];
     try {
-      final dio = Dio(BaseOptions(
-        followRedirects: true,
-        maxRedirects: 5,
-        responseType: ResponseType.stream,
-        validateStatus: (s) => s != null && s < 400,
-        connectTimeout: const Duration(seconds: 12),
-        receiveTimeout: const Duration(seconds: 12),
-        headers: {'User-Agent': ua},
-      ));
-      final resp = await dio.get(streamUrl);
-      final ct = (resp.headers.value('content-type') ?? '').toLowerCase();
-      final node = resp.realUri.host;
-
-      int got = 0;
-      final body = resp.data as ResponseBody;
-      await for (final chunk in body.stream) {
-        got += chunk.length;
-        if (got > 8192) break;
+      final u = Uri.parse(streamUrl);
+      if (u.scheme == 'https') {
+        candidates.add(u.replace(scheme: 'http', port: 80).toString());
       }
+    } catch (_) {}
 
-      final looksVideo = ct.contains('video') || ct.contains('mp2t') ||
-          ct.contains('octet-stream') || ct.contains('mpegurl') || got > 4096;
-      if (looksVideo && got > 0) {
-        return {
-          'ok': true,
-          'streamUrl': streamUrl,
-          'contentType': ct.isEmpty ? 'video/mp2t' : ct,
+    Map<String, dynamic>? lastErr;
+    for (final url in candidates) {
+      try {
+        final dio = Dio(BaseOptions(
+          followRedirects: true,
+          maxRedirects: 5,
+          responseType: ResponseType.stream,
+          validateStatus: (s) => s != null && s < 400,
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 12),
+          headers: {'User-Agent': ua},
+        ));
+        final resp = await dio.get(url);
+        final ct = (resp.headers.value('content-type') ?? '').toLowerCase();
+        final node = resp.realUri.host;
+
+        int got = 0;
+        final body = resp.data as ResponseBody;
+        await for (final chunk in body.stream) {
+          got += chunk.length;
+          if (got > 8192) break;
+        }
+
+        final looksVideo = ct.contains('video') || ct.contains('mp2t') ||
+            ct.contains('octet-stream') || ct.contains('mpegurl') || got > 4096;
+        if (looksVideo && got > 0) {
+          return {
+            'ok': true,
+            'streamUrl': url,
+            'contentType': ct.isEmpty ? 'video/mp2t' : ct,
+            'node': node,
+            'channel': chName,
+            'bytes': got,
+          };
+        }
+        lastErr = {
+          'ok': false,
+          'reason': 'Le serveur video repond mais 0 flux -> IP filtree (coupe le proxy/VPN).',
+          'streamUrl': url,
           'node': node,
-          'channel': chName,
-          'bytes': got,
         };
+      } catch (e) {
+        lastErr = {'ok': false, 'reason': 'Flux injoignable en direct : $e', 'streamUrl': url};
       }
-      return {
-        'ok': false,
-        'reason': 'Le serveur video repond mais 0 flux -> IP filtree (coupe le proxy/VPN).',
-        'streamUrl': streamUrl,
-        'node': node,
-      };
-    } catch (e) {
-      return {'ok': false, 'reason': 'Flux injoignable en direct : $e', 'streamUrl': streamUrl};
     }
+    return lastErr ?? {'ok': false, 'reason': 'Flux injoignable', 'streamUrl': streamUrl};
   }
 
   (String, String) _parseXtreamExpiry(dynamic expVal) {
