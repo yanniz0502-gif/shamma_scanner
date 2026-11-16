@@ -91,6 +91,15 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     });
   }
 
+  /// Tap sur une puce = remplit les champs ET lance directement la lecture
+  /// (ouvre la liste des chaines en mode zapping, sans repasser par Verifier).
+  Future<void> _playSaved(Map<String, String> p) async {
+    _applySaved(p);
+    final mac = (p['combo'] ?? '').trim();
+    if (mac.isEmpty) return;
+    await _openChannels(mac, '', null);
+  }
+
   /// Recupere toute la liste de chaines et ouvre le lecteur en mode zapping.
   Future<void> _openChannels(String mac, String initialUrl, String? initialTitle) async {
     setState(() => _channelsLoading = true);
@@ -286,12 +295,17 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                     children: [
                       for (int i = 0; i < _saved.length; i++)
                         InputChip(
-                          avatar: const Icon(Icons.dns, size: 16),
+                          avatar: _channelsLoading
+                              ? const SizedBox(
+                                  width: 16, height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(Icons.play_arrow, size: 18),
                           label: Text(
                             '${Uri.tryParse(_saved[i]['server'] ?? '')?.host ?? _saved[i]['server']} · ${_saved[i]['combo']}',
                             style: const TextStyle(fontSize: 11),
                           ),
-                          onPressed: () => _applySaved(_saved[i]),
+                          // Tap = remplit les champs ET lance directement la lecture.
+                          onPressed: _channelsLoading ? null : () => _playSaved(_saved[i]),
                           onDeleted: () => _deleteSaved(i),
                         ),
                     ],
