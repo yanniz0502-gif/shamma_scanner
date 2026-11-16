@@ -54,6 +54,26 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
   String? _currentUrl;
   bool _triedHttpFallback = false;
   bool _hasRealPlayback = false;
+  String _currentType = 'itv'; // itv (live) / vod / series -> change les controles
+  double _rate = 1.0;
+
+  Future<void> _seekBy(int seconds) async {
+    var target = _player.state.position + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    await _player.seek(target);
+  }
+
+  void _cycleRate() {
+    const rates = [1.0, 1.5, 2.0, 0.5];
+    final i = (rates.indexOf(_rate) + 1) % rates.length;
+    _rate = rates[i];
+    _player.setRate(_rate);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${_rate}x'), duration: const Duration(milliseconds: 900)),
+      );
+    }
+  }
 
   // Onglets de contenu : itv (TV), vod (Films), series (Series).
   String _tab = 'itv';
@@ -162,6 +182,35 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                   const SizedBox(width: 8),
                   Expanded(child: Text(t('mp_manage_groups'),
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(children: [
+                  Expanded(
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.visibility, size: 18),
+                      label: Text(t('mp_show_all')),
+                      onPressed: () {
+                        setSheet(() => _hidden.clear());
+                        setState(() {});
+                        _saveHidden(_tab);
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.visibility_off, size: 18),
+                      label: Text(t('mp_hide_all')),
+                      onPressed: () {
+                        setSheet(() => _hidden
+                          ..clear()
+                          ..addAll(allCats));
+                        setState(() => _selectedCat = null);
+                        _saveHidden(_tab);
+                      },
+                    ),
+                  ),
                 ]),
               ),
               const Divider(height: 1),
@@ -279,6 +328,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     setState(() {
       _zapping = true;
       _currentTitle = ch['name'];
+      _currentType = ch['type'] ?? 'itv';
     });
     try {
       final url = await widget.scanner!.createMagStreamUrl(
@@ -288,6 +338,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
         token: widget.token!,
         cmd: ch['cmd'] ?? '',
         type: ch['type'] ?? 'itv',
+        episode: ch['episode'] ?? '',
       );
       if (url == null) {
         if (mounted) {
@@ -301,6 +352,81 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     } finally {
       if (mounted) setState(() => _zapping = false);
     }
+  }
+
+  // Une serie : on charge ses episodes et on les affiche pour choisir.
+  Future<void> _openEpisodes(Map<String, String> serie) async {
+    if (_zapping) return;
+    setState(() => _zapping = true);
+    Map<String, dynamic> res;
+    try {
+      res = await widget.scanner!.getMagSeriesEpisodes(
+        host: widget.host!,
+        serv: widget.serv ?? '',
+        mac: widget.mac ?? '',
+        token: widget.token!,
+        seriesId: serie['seriesId'] ?? '',
+        catId: serie['catId'] ?? '',
+      );
+    } catch (e) {
+      res = {'ok': false, 'reason': '$e'};
+    }
+    if (!mounted) return;
+    setState(() => _zapping = false);
+    if (res['ok'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t('mp_no_episodes'))),
+      );
+      return;
+    }
+    final episodes = (res['episodes'] as List)
+        .map((e) => Map<String, String>.from(e as Map))
+        .toList();
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (_, scroll) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(children: [
+                const Icon(Icons.video_library_outlined, size: 20),
+                const SizedBox(width: 8),
+                Expanded(child: Text(serie['name'] ?? t('mp_tab_series'),
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                Text('${episodes.length}', style: const TextStyle(color: Colors.grey)),
+              ]),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView.builder(
+                controller: scroll,
+                itemCount: episodes.length,
+                itemBuilder: (_, i) {
+                  final ep = episodes[i];
+                  return ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.play_circle_outline, size: 20),
+                    title: Text(ep['name'] ?? 'Episode', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () {
+                      Navigator.of(context).pop(); // ferme la feuille episodes
+                      _zapTo({...ep, 'type': 'series'});
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -399,8 +525,10 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     // Colonne droite : chaines du groupe courant.
     Widget channelRow(Map<String, String> ch, int index) {
       final selected = ch['name'] == _currentTitle;
+      // Une serie (dossier d'episodes) : fleche ">" et ouvre les episodes.
+      final isSerie = ch['type'] == 'series' && (ch['seriesId']?.isNotEmpty ?? false);
       return InkWell(
-        onTap: () => _zapTo(ch),
+        onTap: () => isSerie ? _openEpisodes(ch) : _zapTo(ch),
         child: Container(
           color: selected ? accent.withValues(alpha: 0.12) : Colors.transparent,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
@@ -417,6 +545,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                         fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                         color: selected ? accent : null)),
               ),
+              if (isSerie) const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
             ],
           ),
         ),
@@ -487,6 +616,64 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     );
   }
 
+  // Controles du lecteur, selon le type de contenu :
+  //  - live (itv) : pas de barre de progression (supprime la "ligne verte").
+  //  - film/serie (vod/series) : barre + saut -10s/+10s + vitesse.
+  MaterialVideoControlsThemeData _controlsTheme({required bool live}) {
+    if (live) {
+      return const MaterialVideoControlsThemeData(
+        displaySeekBar: false,
+        automaticallyImplySkipNextButton: false,
+        automaticallyImplySkipPreviousButton: false,
+        bottomButtonBar: [
+          MaterialPlayOrPauseButton(),
+          Spacer(),
+          MaterialFullscreenButton(),
+        ],
+      );
+    }
+    final accent = Theme.of(context).colorScheme.primary;
+    return MaterialVideoControlsThemeData(
+      automaticallyImplySkipNextButton: false,
+      automaticallyImplySkipPreviousButton: false,
+      seekOnDoubleTap: true,
+      // Barre de progression facon Netflix, bien visible.
+      displaySeekBar: true,
+      seekBarHeight: 4.5,
+      seekBarMargin: const EdgeInsets.fromLTRB(16, 0, 16, 2),
+      seekBarThumbSize: 16,
+      seekBarThumbColor: accent,
+      seekBarColor: Colors.white24,
+      seekBarPositionColor: accent,
+      seekBarBufferColor: Colors.white38,
+      // Boutons centraux : -10s / play-pause / +10s (au lieu de prec/suiv).
+      primaryButtonBar: [
+        const Spacer(),
+        MaterialCustomButton(
+          onPressed: () => _seekBy(-10),
+          icon: const Icon(Icons.replay_10, size: 34),
+        ),
+        const SizedBox(width: 24),
+        const MaterialPlayOrPauseButton(iconSize: 52),
+        const SizedBox(width: 24),
+        MaterialCustomButton(
+          onPressed: () => _seekBy(10),
+          icon: const Icon(Icons.forward_10, size: 34),
+        ),
+        const Spacer(),
+      ],
+      bottomButtonBar: [
+        const MaterialPositionIndicator(),
+        const Spacer(),
+        MaterialCustomButton(
+          onPressed: _cycleRate,
+          icon: const Icon(Icons.speed),
+        ),
+        const MaterialFullscreenButton(),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -539,10 +726,14 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                       ],
                     ),
                   )
-                : Video(
-                    controller: _controller,
-                    controls: AdaptiveVideoControls,
-                    fit: BoxFit.contain,
+                : MaterialVideoControlsTheme(
+                    normal: _controlsTheme(live: _currentType == 'itv'),
+                    fullscreen: _controlsTheme(live: _currentType == 'itv'),
+                    child: Video(
+                      controller: _controller,
+                      controls: MaterialVideoControls,
+                      fit: BoxFit.contain,
+                    ),
                   ),
           ),
           if (_zapping)

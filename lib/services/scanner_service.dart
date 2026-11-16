@@ -1184,14 +1184,28 @@ class ScannerService {
             if (c is! Map) continue;
             final cmd = c['cmd']?.toString() ?? '';
             final name = c['name']?.toString() ?? '';
-            // Les series sans cmd direct necessitent les episodes -> ignorees.
-            if (cmd.isEmpty) continue;
-            items.add({
-              'name': name.isEmpty ? 'Titre' : name,
-              'cmd': cmd,
-              'category': catTitle[cid] ?? 'Autres',
-              'type': type,
-            });
+            final id = c['id']?.toString() ?? '';
+            if (type == 'series') {
+              // Une serie = un dossier d'episodes : on la garde (meme sans cmd)
+              // avec son id pour pouvoir charger les episodes au clic.
+              if (id.isEmpty && cmd.isEmpty) continue;
+              items.add({
+                'name': name.isEmpty ? 'Serie' : name,
+                'cmd': cmd,
+                'category': catTitle[cid] ?? 'Autres',
+                'type': 'series',
+                'seriesId': id,
+                'catId': cid,
+              });
+            } else {
+              if (cmd.isEmpty) continue;
+              items.add({
+                'name': name.isEmpty ? 'Titre' : name,
+                'cmd': cmd,
+                'category': catTitle[cid] ?? 'Autres',
+                'type': type,
+              });
+            }
           }
         }
       } catch (_) {}
@@ -1205,8 +1219,63 @@ class ScannerService {
     return {'ok': true, 'channels': items, 'categories': categories};
   }
 
+  /// Recupere les episodes d'une serie (type=series) en reutilisant la session.
+  /// Retourne {ok, episodes:[{name, cmd, episode}]}.
+  Future<Map<String, dynamic>> getMagSeriesEpisodes({
+    required String host,
+    required String serv,
+    required String mac,
+    required String token,
+    required String seriesId,
+    String catId = '',
+  }) async {
+    final ids = _generateIds(mac);
+    final ip = _randomFrenchIp();
+    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
+    final episodes = <Map<String, String>>[];
+    // On parcourt quelques pages (saisons/episodes selon le portail).
+    for (int page = 1; page <= 3; page++) {
+      final body = await _curlRetry(
+          '$host?type=series&action=get_ordered_list&movie_id=$seriesId&category=$catId&season_id=0&episode_id=0&p=$page&JsHttpRequest=1-xml',
+          headers);
+      if (body == null) break;
+      int added = 0;
+      try {
+        final d = jsonDecode(body);
+        final js = d is Map ? d['js'] : null;
+        final data = js is Map ? js['data'] : (js is List ? js : null);
+        if (data is List) {
+          for (final c in data) {
+            if (c is! Map) continue;
+            final cmd = c['cmd']?.toString() ?? '';
+            final name = c['name']?.toString() ?? '';
+            final serie = c['series'];
+            if (serie is List && serie.isNotEmpty) {
+              // La chaine porte une liste de numeros d'episodes.
+              for (final ep in serie) {
+                episodes.add({
+                  'name': '${name.isEmpty ? 'Episode' : name} - Ep $ep',
+                  'cmd': cmd,
+                  'episode': ep.toString(),
+                });
+                added++;
+              }
+            } else if (cmd.isNotEmpty) {
+              episodes.add({'name': name.isEmpty ? 'Episode' : name, 'cmd': cmd, 'episode': ''});
+              added++;
+            }
+          }
+        }
+      } catch (_) {}
+      if (added == 0) break;
+      if (episodes.length > 300) break;
+    }
+    return {'ok': episodes.isNotEmpty, 'episodes': episodes};
+  }
+
   /// Genere l'URL de flux reelle d'un item choisi (create_link), avec le token
   /// de session deja obtenu. [type] = itv (live), vod (film) ou series.
+  /// [episode] = numero d'episode (series uniquement).
   Future<String?> createMagStreamUrl({
     required String host,
     required String serv,
@@ -1214,12 +1283,14 @@ class ScannerService {
     required String token,
     required String cmd,
     String type = 'itv',
+    String episode = '',
   }) async {
     final ids = _generateIds(mac);
     final ip = _randomFrenchIp();
     final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
     final cmdEnc = Uri.encodeComponent(cmd);
-    final lk = await _curlRetry('$host?type=$type&action=create_link&cmd=$cmdEnc&JsHttpRequest=1-xml', headers);
+    final epParam = (type == 'series' && episode.isNotEmpty) ? '&series=$episode' : '';
+    final lk = await _curlRetry('$host?type=$type&action=create_link&cmd=$cmdEnc$epParam&JsHttpRequest=1-xml', headers);
     String streamUrl = '';
     if (lk != null) {
       try {

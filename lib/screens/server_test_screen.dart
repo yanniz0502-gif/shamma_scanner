@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/translations.dart';
 import '../services/scanner_service.dart';
 import 'mini_player_screen.dart';
@@ -27,6 +29,67 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
   bool _streamLoading = false;
   Map<String, dynamic>? _streamResult;
   bool _channelsLoading = false;
+
+  // Portails enregistres (serveur + combo + type), persistes.
+  List<Map<String, String>> _saved = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSaved();
+  }
+
+  Future<void> _loadSaved() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final raw = p.getString('shamma_saved_portals');
+      if (raw != null && raw.isNotEmpty) {
+        final list = (jsonDecode(raw) as List)
+            .map((e) => Map<String, String>.from(e as Map))
+            .toList();
+        if (mounted) setState(() => _saved = list);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistSaved() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString('shamma_saved_portals', jsonEncode(_saved));
+    } catch (_) {}
+  }
+
+  Future<void> _savePortal() async {
+    final server = _serverCtrl.text.trim();
+    final combo = _comboCtrl.text.trim();
+    if (server.isEmpty || combo.isEmpty) return;
+    // Evite les doublons (meme serveur + combo).
+    _saved.removeWhere((e) => e['server'] == server && e['combo'] == combo);
+    _saved.insert(0, {'server': server, 'combo': combo, 'type': _type});
+    if (_saved.length > 30) _saved = _saved.sublist(0, 30);
+    setState(() {});
+    await _persistSaved();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t('ts_saved')), duration: const Duration(seconds: 1)),
+      );
+    }
+  }
+
+  Future<void> _deleteSaved(int i) async {
+    setState(() => _saved.removeAt(i));
+    await _persistSaved();
+  }
+
+  void _applySaved(Map<String, String> p) {
+    setState(() {
+      _serverCtrl.text = p['server'] ?? '';
+      _comboCtrl.text = p['combo'] ?? '';
+      _type = p['type'] ?? 'auto';
+      _result = null;
+      _streamResult = null;
+    });
+  }
 
   /// Recupere toute la liste de chaines et ouvre le lecteur en mode zapping.
   Future<void> _openChannels(String mac, String initialUrl, String? initialTitle) async {
@@ -189,16 +252,51 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  onPressed: _loading ? null : _check,
-                  icon: _loading
-                      ? const SizedBox(
-                          width: 18, height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.search),
-                  label: Text(_loading ? t('ts_checking') : t('ts_check')),
-                ),
+                Row(children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: _loading ? null : _check,
+                      icon: _loading
+                          ? const SizedBox(
+                              width: 18, height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.search),
+                      label: Text(_loading ? t('ts_checking') : t('ts_check')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: _savePortal,
+                    icon: const Icon(Icons.bookmark_add_outlined),
+                    label: Text(t('ts_save')),
+                  ),
+                ]),
+                if (_saved.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(t('ts_saved_portals'),
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (int i = 0; i < _saved.length; i++)
+                        InputChip(
+                          avatar: const Icon(Icons.dns, size: 16),
+                          label: Text(
+                            '${Uri.tryParse(_saved[i]['server'] ?? '')?.host ?? _saved[i]['server']} · ${_saved[i]['combo']}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onPressed: () => _applySaved(_saved[i]),
+                          onDeleted: () => _deleteSaved(i),
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 20),
                 if (_result != null) _buildResult(_result!),
               ],
