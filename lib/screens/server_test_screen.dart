@@ -26,6 +26,64 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
 
   bool _streamLoading = false;
   Map<String, dynamic>? _streamResult;
+  bool _channelsLoading = false;
+
+  /// Recupere toute la liste de chaines et ouvre le lecteur en mode zapping.
+  Future<void> _openChannels(String mac, String initialUrl, String? initialTitle) async {
+    setState(() => _channelsLoading = true);
+    Map<String, dynamic> res;
+    try {
+      res = await _scanner.getMagChannelList(_serverCtrl.text.trim(), mac);
+    } catch (e) {
+      res = {'ok': false, 'reason': '$e'};
+    }
+    if (!mounted) return;
+    setState(() => _channelsLoading = false);
+    if (res['ok'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res['reason']?.toString() ?? t('mp_zap_fail'))),
+      );
+      return;
+    }
+    final channels = (res['channels'] as List)
+        .map((e) => Map<String, String>.from(e as Map))
+        .toList();
+    final categories = (res['categories'] as List?)?.map((e) => e.toString()).toList();
+
+    // IMPORTANT : le nouveau handshake (getMagChannelList) a cree une nouvelle
+    // session, ce qui invalide l'URL du test (ancienne session). On regenere
+    // donc l'URL de la 1ere chaine avec le token courant pour rester coherent.
+    String startUrl = initialUrl;
+    String? startTitle = initialTitle;
+    final first = channels.first;
+    final fresh = await _scanner.createMagStreamUrl(
+      host: res['host'].toString(),
+      serv: res['serv']?.toString() ?? '',
+      mac: res['mac'].toString(),
+      token: res['token'].toString(),
+      cmd: first['cmd'] ?? '',
+    );
+    if (fresh != null) {
+      startUrl = fresh;
+      startTitle = first['name'];
+    }
+    if (!mounted) return;
+
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => MiniPlayerScreen(
+        streamUrl: startUrl,
+        language: widget.language,
+        title: startTitle,
+        scanner: _scanner,
+        host: res['host']?.toString(),
+        serv: res['serv']?.toString(),
+        mac: res['mac']?.toString(),
+        token: res['token']?.toString(),
+        channels: channels,
+        categories: categories,
+      ),
+    ));
+  }
 
   Future<void> _testStream(String mac) async {
     setState(() {
@@ -301,6 +359,16 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                 },
               ),
             ]),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _channelsLoading
+                  ? null
+                  : () => _openChannels(mac, sr['streamUrl'].toString(), sr['channel']?.toString()),
+              icon: _channelsLoading
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.live_tv),
+              label: Text(_channelsLoading ? t('sf_channels_loading') : t('sf_channels')),
+            ),
           ] else ...[
             Row(children: [
               const Icon(Icons.cancel, color: Colors.red, size: 20),
@@ -309,6 +377,35 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                   style: const TextStyle(color: Colors.red))),
             ]),
             if (sr['streamUrl'] != null) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => MiniPlayerScreen(
+                          streamUrl: sr['streamUrl'].toString(),
+                          language: widget.language,
+                          title: sr['channel']?.toString(),
+                        ),
+                      ));
+                    },
+                    icon: const Icon(Icons.play_arrow),
+                    label: Text(t('sf_play_anyway')),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: t('ts_copy'),
+                  icon: const Icon(Icons.copy),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: sr['streamUrl'].toString()));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(t('ts_copied')), duration: const Duration(seconds: 1)),
+                    );
+                  },
+                ),
+              ]),
               const SizedBox(height: 6),
               SelectableText(sr['streamUrl'].toString(), style: const TextStyle(fontSize: 11, color: Colors.grey)),
             ],

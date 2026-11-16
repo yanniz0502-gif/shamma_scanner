@@ -1,20 +1,44 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:video_player/video_player.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/translations.dart';
+import '../services/scanner_service.dart';
 
-/// Mini lecteur integre : lit un flux direct (sans proxy).
-/// Utilise pour verifier visuellement qu'un hit MAG joue bien.
+/// Mini lecteur integre (media_kit / libmpv = moteur type VLC).
+/// Lit le MPEG-TS live des portails MAG la ou ExoPlayer calait.
+///
+/// Deux modes :
+///  - simple : un seul [streamUrl] (test de flux).
+///  - zapping : fournit [scanner] + [host]/[serv]/[mac]/[token] + [channels]
+///    pour pouvoir changer de chaine depuis le panneau lateral.
 class MiniPlayerScreen extends StatefulWidget {
   final String streamUrl;
   final String language;
   final String? title;
+
+  // Mode zapping (optionnel)
+  final ScannerService? scanner;
+  final String? host;
+  final String? serv;
+  final String? mac;
+  final String? token;
+  final List<Map<String, String>>? channels;
+  final List<String>? categories;
 
   const MiniPlayerScreen({
     super.key,
     required this.streamUrl,
     required this.language,
     this.title,
+    this.scanner,
+    this.host,
+    this.serv,
+    this.mac,
+    this.token,
+    this.channels,
+    this.categories,
   });
 
   @override
@@ -22,54 +46,463 @@ class MiniPlayerScreen extends StatefulWidget {
 }
 
 class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
-  VideoPlayerController? _controller;
-  bool _loading = true;
-  String? _error;
+  late final Player _player;
+  late final VideoController _controller;
+  String? _fatalError;
+  String? _currentTitle;
+  bool _zapping = false;
+  String? _currentUrl;
+  bool _triedHttpFallback = false;
+  bool _hasRealPlayback = false;
+
+  // Onglets de contenu : itv (TV), vod (Films), series (Series).
+  String _tab = 'itv';
+  final Map<String, Map<String, dynamic>> _tabData = {}; // type -> {channels, categories}
+  bool _tabLoading = false;
+  String? _selectedCat; // groupe selectionne (style TiviMate), null = Tout
+  // Groupes masques par l'utilisateur, par onglet (persiste dans les prefs).
+  final Map<String, Set<String>> _hiddenByTab = {};
+  Set<String> get _hidden => _hiddenByTab.putIfAbsent(_tab, () => <String>{});
+
+  Future<void> _loadHidden(String type) async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      _hiddenByTab[type] = (p.getStringList('shamma_hidden_$type') ?? []).toSet();
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  Future<void> _saveHidden(String type) async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setStringList('shamma_hidden_$type', (_hiddenByTab[type] ?? {}).toList());
+    } catch (_) {}
+  }
+
+  bool get _hasChannels =>
+      widget.scanner != null &&
+      widget.channels != null &&
+      widget.channels!.isNotEmpty &&
+      widget.host != null &&
+      widget.token != null;
 
   @override
   void initState() {
     super.initState();
-    _init();
+    _currentTitle = widget.title;
+    // L'onglet TV est deja charge (passe par l'ecran de test).
+    if (widget.channels != null) {
+      _tabData['itv'] = {
+        'channels': widget.channels!,
+        'categories': widget.categories ?? const <String>[],
+      };
+    }
+    _loadHidden('itv');
+    _player = Player();
+    _controller = VideoController(_player);
+    _listenErrors();
+    _openUrl(widget.streamUrl);
   }
 
-  Future<void> _init() async {
+  Future<void> _loadTab(String type) async {
+    if (_tabData.containsKey(type)) {
+      setState(() {
+        _tab = type;
+        _selectedCat = null;
+      });
+      if (!_hiddenByTab.containsKey(type)) _loadHidden(type);
+      return;
+    }
+    setState(() => _tabLoading = true);
+    Map<String, dynamic> res;
     try {
-      final c = VideoPlayerController.networkUrl(
-        Uri.parse(widget.streamUrl),
-        httpHeaders: const {
-          'User-Agent':
-              'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 4',
-        },
+      res = await widget.scanner!.getMagCategoryList(
+        host: widget.host!,
+        serv: widget.serv ?? '',
+        mac: widget.mac ?? '',
+        token: widget.token!,
+        type: type,
       );
-      _controller = c;
-      await c.initialize();
-      await c.play();
-      if (mounted) setState(() => _loading = false);
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = '$e';
-        });
+      res = {'ok': false, 'reason': '$e'};
+    }
+    if (!mounted) return;
+    setState(() => _tabLoading = false);
+    if (res['ok'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res['reason']?.toString() ?? t('mp_zap_fail'))),
+      );
+      return;
+    }
+    final channels = (res['channels'] as List)
+        .map((e) => Map<String, String>.from(e as Map))
+        .toList();
+    final categories = (res['categories'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+    setState(() {
+      _tabData[type] = {'channels': channels, 'categories': categories};
+      _tab = type;
+      _selectedCat = null; // revient sur "Tout" en changeant d'onglet
+    });
+    if (!_hiddenByTab.containsKey(type)) _loadHidden(type);
+  }
+
+  void _openManageGroups(List<String> allCats) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Row(children: [
+                  const Icon(Icons.tune, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(t('mp_manage_groups'),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                ]),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: allCats.map((c) {
+                    final visible = !_hidden.contains(c);
+                    return SwitchListTile(
+                      dense: true,
+                      title: Text(c, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      value: visible,
+                      onChanged: (v) {
+                        setSheet(() {
+                          if (v) {
+                            _hidden.remove(c);
+                          } else {
+                            _hidden.add(c);
+                          }
+                        });
+                        setState(() {
+                          if (_selectedCat != null && _hidden.contains(_selectedCat)) {
+                            _selectedCat = null;
+                          }
+                        });
+                        _saveHidden(_tab);
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _listenErrors() {
+    // La plupart des messages mpv (force-seekable...) sont des AVERTISSEMENTS
+    // non-fatals. Tant que ca joue, on ne masque pas le lecteur.
+    _player.stream.error.listen((e) {
+      if (!mounted || e.isEmpty) return;
+      // REPLI EN PREMIER : ces portails servent la video en http:80, pas en
+      // https. On ne se fie PAS a state.playing (vrai des qu'on demande play:
+      // true, meme si la source n'a jamais charge). Des qu'une URL https
+      // echoue, on retente en http:80.
+      final u = _currentUrl == null ? null : Uri.tryParse(_currentUrl!);
+      if (u != null && u.scheme == 'https' && !_triedHttpFallback) {
+        _triedHttpFallback = true;
+        _openUrl(u.replace(scheme: 'http', port: 80).toString(), isFallback: true);
+        return;
       }
+      // Si on a deja vu defiler la video, l'erreur est transitoire -> info.
+      if (_hasRealPlayback) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('mpv: $e'), duration: const Duration(seconds: 3)),
+        );
+        return;
+      }
+      setState(() => _fatalError = e);
+    });
+    // Marque qu'on a une vraie lecture des que la position avance.
+    _player.stream.position.listen((p) {
+      if (p > const Duration(milliseconds: 500)) _hasRealPlayback = true;
+    });
+  }
+
+  Future<void> _applyLiveProps() async {
+    final native = _player.platform;
+    if (native is NativePlayer) {
+      await native.setProperty('force-seekable', 'yes');
+      // Gros cache pour amortir les coupures du flux TV live (TS).
+      await native.setProperty('cache', 'yes');
+      await native.setProperty('cache-secs', '60');          // 60 s d'avance
+      await native.setProperty('demuxer-max-bytes', '64MiB'); // buffer avant
+      await native.setProperty('demuxer-max-back-bytes', '32MiB');
+      await native.setProperty('demuxer-readahead-secs', '30');
+      // Reconnexion auto si le serveur coupe la connexion en cours.
+      await native.setProperty('demuxer-lavf-o',
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5');
+      await native.setProperty('network-timeout', '30');
+    }
+  }
+
+  Map<String, String> _streamHeaders(String url) {
+    final uri = Uri.parse(url);
+    final referer = '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}/';
+    return {
+      'User-Agent':
+          'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 4',
+      'Referer': referer,
+      'Accept': '*/*',
+    };
+  }
+
+  Future<void> _openUrl(String url, {bool isFallback = false}) async {
+    _currentUrl = url;
+    if (!isFallback) {
+      _triedHttpFallback = false; // nouvelle chaine : reset
+      _hasRealPlayback = false;
+    }
+    try {
+      await _applyLiveProps();
+      await _player.open(Media(url, httpHeaders: _streamHeaders(url)), play: true);
+      if (mounted) setState(() => _fatalError = null);
+    } catch (e) {
+      if (mounted) setState(() => _fatalError = '$e');
+    }
+  }
+
+  Future<void> _zapTo(Map<String, String> ch) async {
+    if (!_hasChannels || _zapping) return;
+    Navigator.of(context).maybePop(); // ferme le drawer
+    setState(() {
+      _zapping = true;
+      _currentTitle = ch['name'];
+    });
+    try {
+      final url = await widget.scanner!.createMagStreamUrl(
+        host: widget.host!,
+        serv: widget.serv ?? '',
+        mac: widget.mac ?? '',
+        token: widget.token!,
+        cmd: ch['cmd'] ?? '',
+        type: ch['type'] ?? 'itv',
+      );
+      if (url == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(t('mp_zap_fail')), duration: const Duration(seconds: 2)),
+          );
+        }
+      } else {
+        await _openUrl(url);
+      }
+    } finally {
+      if (mounted) setState(() => _zapping = false);
     }
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    _player.dispose();
     super.dispose();
   }
 
   String t(String key) => Translations.t(widget.language, key);
 
+  Widget _tabButton(String type, String label, IconData icon) {
+    final sel = _tab == type;
+    return Expanded(
+      child: InkWell(
+        onTap: _tabLoading ? null : () => _loadTab(type),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: sel ? Theme.of(context).colorScheme.primary : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 20, color: sel ? Theme.of(context).colorScheme.primary : Colors.grey),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(fontSize: 11,
+                  color: sel ? Theme.of(context).colorScheme.primary : Colors.grey,
+                  fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChannelDrawer() {
+    final data = _tabData[_tab];
+    final chans = (data?['channels'] as List?)?.cast<Map<String, String>>() ?? const [];
+    final tabCategories = (data?['categories'] as List?)?.cast<String>() ?? const <String>[];
+    // Groupe les chaines par categorie (dans l'ordre fourni par le portail).
+    final byCat = <String, List<Map<String, String>>>{};
+    for (final ch in chans) {
+      final cat = ch['category'] ?? 'Autres';
+      byCat.putIfAbsent(cat, () => []).add(ch);
+    }
+    final cats = tabCategories.isNotEmpty
+        ? tabCategories.where(byCat.containsKey).toList()
+        : byCat.keys.toList();
+
+    final accent = Theme.of(context).colorScheme.primary;
+
+    // Filtre les groupes masques par l'utilisateur.
+    final hidden = _hidden;
+    final visibleCats = cats.where((c) => !hidden.contains(c)).toList();
+
+    // Groupes = "Tout" + categories visibles du portail.
+    final groups = <String>[t('mp_all'), ...visibleCats];
+    final currentGroup = _selectedCat ?? t('mp_all');
+    // "Tout" exclut les chaines des groupes masques.
+    final shown = (_selectedCat == null)
+        ? chans.where((c) => !hidden.contains(c['category'] ?? 'Autres')).toList()
+        : (byCat[_selectedCat] ?? const []);
+
+    // Colonne gauche : groupes (style TiviMate).
+    Widget groupRow(String g) {
+      final sel = g == currentGroup;
+      final count = g == t('mp_all') ? shown.length : (byCat[g]?.length ?? 0);
+      return InkWell(
+        onTap: () => setState(() => _selectedCat = g == t('mp_all') ? null : g),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: sel ? accent.withValues(alpha: 0.15) : Colors.transparent,
+            border: Border(left: BorderSide(color: sel ? accent : Colors.transparent, width: 3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(g, maxLines: 2, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5,
+                      fontWeight: sel ? FontWeight.bold : FontWeight.w500,
+                      color: sel ? accent : null)),
+              const SizedBox(height: 2),
+              Text('$count', style: const TextStyle(fontSize: 10, color: Colors.grey)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Colonne droite : chaines du groupe courant.
+    Widget channelRow(Map<String, String> ch, int index) {
+      final selected = ch['name'] == _currentTitle;
+      return InkWell(
+        onTap: () => _zapTo(ch),
+        child: Container(
+          color: selected ? accent.withValues(alpha: 0.12) : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              SizedBox(width: 30,
+                  child: selected
+                      ? Icon(Icons.play_arrow, size: 18, color: accent)
+                      : Text('${index + 1}',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey))),
+              Expanded(
+                child: Text(ch['name'] ?? 'Chaine', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5,
+                        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                        color: selected ? accent : null)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final w = MediaQuery.of(context).size.width;
+    return Drawer(
+      width: w * 0.92 > 460 ? 460 : w * 0.92,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 4, 4),
+              child: Row(children: [
+                const Icon(Icons.playlist_play, size: 20),
+                const SizedBox(width: 8),
+                Expanded(child: Text('${shown.length} ${t('mp_channels').toLowerCase()}',
+                    style: const TextStyle(fontWeight: FontWeight.bold))),
+                IconButton(
+                  tooltip: t('mp_manage_groups'),
+                  icon: const Icon(Icons.tune),
+                  onPressed: cats.isEmpty ? null : () => _openManageGroups(cats),
+                ),
+              ]),
+            ),
+            Row(children: [
+              _tabButton('itv', t('mp_tab_tv'), Icons.live_tv),
+              _tabButton('vod', t('mp_tab_films'), Icons.movie_outlined),
+              _tabButton('series', t('mp_tab_series'), Icons.video_library_outlined),
+            ]),
+            const Divider(height: 1),
+            Expanded(
+              child: _tabLoading
+                  ? Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Text(t('sf_channels_loading'), style: const TextStyle(color: Colors.grey)),
+                      ]),
+                    )
+                  : chans.isEmpty
+                      ? Center(child: Text(t('mp_zap_fail'), style: const TextStyle(color: Colors.grey)))
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // GROUPES
+                            SizedBox(
+                              width: 128,
+                              child: ListView(
+                                children: groups.map(groupRow).toList(),
+                              ),
+                            ),
+                            const VerticalDivider(width: 1),
+                            // CHAINES du groupe
+                            Expanded(
+                              child: ListView.builder(
+                                itemCount: shown.length,
+                                itemBuilder: (_, i) => channelRow(shown[i], i),
+                              ),
+                            ),
+                          ],
+                        ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
+      drawer: _hasChannels ? _buildChannelDrawer() : null,
       appBar: AppBar(
-        title: Text(widget.title ?? t('mini_player')),
+        title: Text(_currentTitle ?? t('mini_player'), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (_hasChannels)
+            Builder(
+              builder: (ctx) => IconButton(
+                tooltip: t('mp_channels'),
+                icon: const Icon(Icons.list),
+                onPressed: () => Scaffold.of(ctx).openDrawer(),
+              ),
+            ),
           IconButton(
             tooltip: t('ts_copy'),
             icon: const Icon(Icons.copy),
@@ -82,17 +515,10 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
           ),
         ],
       ),
-      body: Center(
-        child: _loading
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text(t('mp_loading'), style: const TextStyle(color: Colors.white70)),
-                ],
-              )
-            : _error != null
+      body: Stack(
+        children: [
+          Center(
+            child: _fatalError != null
                 ? Padding(
                     padding: const EdgeInsets.all(24),
                     child: Column(
@@ -103,7 +529,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                         Text(t('mp_error'),
                             style: const TextStyle(color: Colors.redAccent, fontSize: 18, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 8),
-                        SelectableText(_error!,
+                        SelectableText(_fatalError!,
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: Colors.white54, fontSize: 12)),
                         const SizedBox(height: 16),
@@ -113,29 +539,19 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                       ],
                     ),
                   )
-                : AspectRatio(
-                    aspectRatio: _controller!.value.aspectRatio == 0
-                        ? 16 / 9
-                        : _controller!.value.aspectRatio,
-                    child: Stack(
-                      alignment: Alignment.bottomCenter,
-                      children: [
-                        VideoPlayer(_controller!),
-                        VideoProgressIndicator(_controller!, allowScrubbing: false),
-                      ],
-                    ),
+                : Video(
+                    controller: _controller,
+                    controls: AdaptiveVideoControls,
+                    fit: BoxFit.contain,
                   ),
+          ),
+          if (_zapping)
+            Container(
+              color: Colors.black54,
+              child: const Center(child: CircularProgressIndicator()),
+            ),
+        ],
       ),
-      floatingActionButton: (_controller != null && _error == null && !_loading)
-          ? FloatingActionButton(
-              onPressed: () {
-                setState(() {
-                  _controller!.value.isPlaying ? _controller!.pause() : _controller!.play();
-                });
-              },
-              child: Icon(_controller!.value.isPlaying ? Icons.pause : Icons.play_arrow),
-            )
-          : null,
     );
   }
 }

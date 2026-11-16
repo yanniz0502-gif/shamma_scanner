@@ -949,6 +949,16 @@ class ScannerService {
       }
     } catch (_) {}
 
+    // En-tetes que la box/TV MAG envoie au noeud video : sans eux, beaucoup
+    // de noeuds repondent une page d'erreur HTML au lieu de la video.
+    final streamHeaders = {
+      'User-Agent': ua,
+      'Referer': serv,
+      'Accept': '*/*',
+      'Cookie': 'mac=$macDecode; stb_lang=en; timezone=Europe/Paris',
+      'Authorization': 'Bearer $token',
+    };
+
     Map<String, dynamic>? lastErr;
     for (final url in candidates) {
       try {
@@ -958,8 +968,8 @@ class ScannerService {
           responseType: ResponseType.stream,
           validateStatus: (s) => s != null && s < 400,
           connectTimeout: const Duration(seconds: 12),
-          receiveTimeout: const Duration(seconds: 12),
-          headers: {'User-Agent': ua},
+          receiveTimeout: const Duration(seconds: 15),
+          headers: streamHeaders,
         ));
         final resp = await dio.get(url);
         final ct = (resp.headers.value('content-type') ?? '').toLowerCase();
@@ -972,9 +982,14 @@ class ScannerService {
           if (got > 8192) break;
         }
 
-        final looksVideo = ct.contains('video') || ct.contains('mp2t') ||
-            ct.contains('octet-stream') || ct.contains('mpegurl') || got > 4096;
-        if (looksVideo && got > 0) {
+        // Un vrai flux = n'importe quels octets d'un noeud qui ne renvoie PAS
+        // une page d'erreur HTML/JSON. Le mini lecteur reste le juge final.
+        final isErrorPage = ct.contains('text/html') || ct.contains('application/json');
+        final looksVideo = !isErrorPage && (got > 0 ||
+            ct.contains('video') || ct.contains('mp2t') ||
+            ct.contains('octet-stream') || ct.contains('mpegurl') ||
+            ct.contains('mpeg'));
+        if (looksVideo) {
           return {
             'ok': true,
             'streamUrl': url,
@@ -986,7 +1001,9 @@ class ScannerService {
         }
         lastErr = {
           'ok': false,
-          'reason': 'Le serveur video repond mais 0 flux -> IP filtree (coupe le proxy/VPN).',
+          'reason': isErrorPage
+              ? 'Le noeud video renvoie une page d\'erreur (compte peut-etre sature/limite).'
+              : 'Le serveur video repond mais 0 octet. Lance quand meme le mini lecteur, il gere mieux les flux TS/HLS.',
           'streamUrl': url,
           'node': node,
         };
@@ -995,6 +1012,227 @@ class ScannerService {
       }
     }
     return lastErr ?? {'ok': false, 'reason': 'Flux injoignable', 'streamUrl': streamUrl};
+  }
+
+  static const String _magUa =
+      'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 '
+      '(KHTML, like Gecko) MAG250 stbapp ver: 4 rev: 1612 Mobile Safari/533.3';
+
+  /// Recupere la LISTE des chaines live d'un portail MAG (pour zapper dans le
+  /// mini lecteur). Retourne {ok, host, serv, token, mac, channels:[{name,cmd}]}.
+  Future<Map<String, dynamic>> getMagChannelList(String server, String mac) async {
+    final macDecode = Uri.decodeComponent(mac).toUpperCase().replaceAll('-', ':');
+    if (!_isValidStalkerMac(macDecode)) {
+      return {'ok': false, 'reason': 'MAC invalide'};
+    }
+    final ids = _generateIds(macDecode);
+    final portal = _normalizeMagPortal(server);
+    final serv = portal['serv']!;
+    final endpoints = _magEndpointCandidates(server);
+    final ip = _randomFrenchIp();
+
+    String? token;
+    String host = endpoints.first;
+    for (final ep in endpoints) {
+      final hsUrl = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
+      final (body, st) = await _getWithCurl(
+          hsUrl, _getMagHeaders(ep, serv, _magUa, macDecode, ids['adid']!, ip, ''),
+          proxy: null);
+      if (st == 404) continue;
+      if (st == 200 && body != null) {
+        final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
+        if (m != null) { token = m.group(1); host = ep; break; }
+      }
+    }
+    if (token == null || token.isEmpty) {
+      return {'ok': false, 'reason': 'Pas de token en direct (IP peut-etre bloquee).'};
+    }
+    final headers = _getMagHeaders(host, serv, _magUa, macDecode, ids['adid']!, ip, token);
+
+    // 1) Table des genres/categories : id -> titre (dans l'ordre du portail).
+    final genreTitle = <String, String>{};
+    final genreOrder = <String>[]; // titres dans l'ordre
+    final genreIds = <String>[];   // ids (hors "*")
+    final gBody = await _curlRetry('$host?type=itv&action=get_genres&JsHttpRequest=1-xml', headers);
+    if (gBody != null) {
+      try {
+        for (final x in _parseGenreList(jsonDecode(gBody))) {
+          if (x is! Map) continue;
+          final gid = x['id']?.toString() ?? '';
+          final title = (x['title']?.toString() ?? '').trim();
+          if (gid.isEmpty || gid == '*') continue;
+          genreTitle[gid] = title.isEmpty ? 'Categorie $gid' : title;
+          genreOrder.add(genreTitle[gid]!);
+          genreIds.add(gid);
+        }
+      } catch (_) {}
+    }
+
+    final channels = <Map<String, String>>[];
+    void collect(String? body) {
+      if (body == null) return;
+      try {
+        final d = jsonDecode(body);
+        final js = d is Map ? d['js'] : null;
+        final data = js is Map ? js['data'] : (js is List ? js : null);
+        if (data is List) {
+          for (final c in data) {
+            if (c is! Map) continue;
+            final cmd = c['cmd']?.toString() ?? '';
+            final name = c['name']?.toString() ?? '';
+            if (cmd.isEmpty) continue;
+            final gid = c['tv_genre_id']?.toString() ?? '';
+            final cat = genreTitle[gid] ?? 'Autres';
+            channels.add({
+              'name': name.isEmpty ? 'Chaine' : name,
+              'cmd': cmd,
+              'category': cat,
+              'type': 'itv',
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    // get_all_channels d'abord (liste complete avec tv_genre_id).
+    collect(await _curlRetry('$host?type=itv&action=get_all_channels&JsHttpRequest=1-xml', headers));
+    // Repli : parcourir les genres un par un (la categorie est alors connue).
+    if (channels.isEmpty) {
+      for (final gid in genreIds.take(12)) {
+        final before = channels.length;
+        collect(await _curlRetry('$host?type=itv&action=get_ordered_list&genre=$gid&force_ch_link_check=&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', headers));
+        // Les chaines de ce genre n'ont pas tv_genre_id : on force la categorie.
+        for (int i = before; i < channels.length; i++) {
+          if (channels[i]['category'] == 'Autres') {
+            channels[i]['category'] = genreTitle[gid] ?? 'Autres';
+          }
+        }
+        if (channels.length > 600) break;
+      }
+    }
+    if (channels.isEmpty) {
+      return {'ok': false, 'reason': 'Aucune chaine recuperee (IP peut-etre throttlee, reessaie).'};
+    }
+
+    // Liste ordonnee des categories reellement presentes.
+    final present = <String>{for (final c in channels) c['category'] ?? 'Autres'};
+    final categories = <String>[
+      for (final t in genreOrder) if (present.contains(t)) t,
+      if (present.contains('Autres')) 'Autres',
+    ];
+
+    return {
+      'ok': true,
+      'host': host,
+      'serv': serv,
+      'token': token,
+      'mac': macDecode,
+      'channels': channels,
+      'categories': categories,
+    };
+  }
+
+  /// Recupere les categories + items d'un type de contenu (vod=films,
+  /// series=series) en REUTILISANT la session (token) deja obtenue pour le
+  /// live -> pas de nouveau handshake, donc pas de coupure de session.
+  /// Retourne {ok, channels:[{name,cmd,category,type}], categories:[...]}.
+  Future<Map<String, dynamic>> getMagCategoryList({
+    required String host,
+    required String serv,
+    required String mac,
+    required String token,
+    required String type, // 'vod' ou 'series'
+  }) async {
+    final ids = _generateIds(mac);
+    final ip = _randomFrenchIp();
+    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
+
+    final catTitle = <String, String>{};
+    final catOrder = <String>[];
+    final catIds = <String>[];
+    final cBody = await _curlRetry('$host?type=$type&action=get_categories&JsHttpRequest=1-xml', headers);
+    if (cBody != null) {
+      try {
+        final js = (jsonDecode(cBody) is Map) ? jsonDecode(cBody)['js'] : null;
+        if (js is List) {
+          for (final x in js) {
+            if (x is! Map) continue;
+            final id = x['id']?.toString() ?? '';
+            final title = (x['title']?.toString() ?? '').trim();
+            if (id.isEmpty || id == '*') continue;
+            catTitle[id] = title.isEmpty ? 'Categorie $id' : title;
+            catOrder.add(catTitle[id]!);
+            catIds.add(id);
+          }
+        }
+      } catch (_) {}
+    }
+    if (catIds.isEmpty) {
+      return {'ok': false, 'reason': 'Aucune categorie $type'};
+    }
+
+    final items = <Map<String, String>>[];
+    for (final cid in catIds) {
+      final body = await _curlRetry('$host?type=$type&action=get_ordered_list&category=$cid&sortby=added&p=1&JsHttpRequest=1-xml', headers);
+      if (body == null) continue;
+      try {
+        final d = jsonDecode(body);
+        final js = d is Map ? d['js'] : null;
+        final data = js is Map ? js['data'] : (js is List ? js : null);
+        if (data is List) {
+          for (final c in data) {
+            if (c is! Map) continue;
+            final cmd = c['cmd']?.toString() ?? '';
+            final name = c['name']?.toString() ?? '';
+            // Les series sans cmd direct necessitent les episodes -> ignorees.
+            if (cmd.isEmpty) continue;
+            items.add({
+              'name': name.isEmpty ? 'Titre' : name,
+              'cmd': cmd,
+              'category': catTitle[cid] ?? 'Autres',
+              'type': type,
+            });
+          }
+        }
+      } catch (_) {}
+      if (items.length > 800) break;
+    }
+    if (items.isEmpty) {
+      return {'ok': false, 'reason': 'Aucun contenu $type recupere'};
+    }
+    final present = <String>{for (final c in items) c['category'] ?? 'Autres'};
+    final categories = <String>[for (final t in catOrder) if (present.contains(t)) t];
+    return {'ok': true, 'channels': items, 'categories': categories};
+  }
+
+  /// Genere l'URL de flux reelle d'un item choisi (create_link), avec le token
+  /// de session deja obtenu. [type] = itv (live), vod (film) ou series.
+  Future<String?> createMagStreamUrl({
+    required String host,
+    required String serv,
+    required String mac,
+    required String token,
+    required String cmd,
+    String type = 'itv',
+  }) async {
+    final ids = _generateIds(mac);
+    final ip = _randomFrenchIp();
+    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
+    final cmdEnc = Uri.encodeComponent(cmd);
+    final lk = await _curlRetry('$host?type=$type&action=create_link&cmd=$cmdEnc&JsHttpRequest=1-xml', headers);
+    String streamUrl = '';
+    if (lk != null) {
+      try {
+        final js = (jsonDecode(lk) is Map) ? jsonDecode(lk)['js'] : null;
+        final c = js is Map ? (js['cmd']?.toString() ?? '') : '';
+        streamUrl = c.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
+      } catch (_) {}
+    }
+    if (streamUrl.isEmpty || !streamUrl.startsWith('http')) {
+      final direct = cmd.replaceAll('ffmpeg ', '').replaceAll('ffmpeg', '').trim();
+      if (direct.startsWith('http')) streamUrl = direct;
+    }
+    return streamUrl.startsWith('http') ? streamUrl : null;
   }
 
   (String, String) _parseXtreamExpiry(dynamic expVal) {

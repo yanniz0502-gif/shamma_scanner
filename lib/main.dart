@@ -1,11 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 import 'screens/language_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/ai_manager.dart';
 import 'services/telegram_notifier.dart';
 import 'services/proxy_manager.dart';
 
-void main() => runApp(const ShammaApp());
+void main() {
+  // media_kit (libmpv/FFmpeg) : moteur type VLC pour lire le MPEG-TS live
+  // des portails MAG dans le mini lecteur, la ou ExoPlayer calait.
+  WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
+  runApp(const ShammaApp());
+}
 
 class ShammaApp extends StatefulWidget {
   const ShammaApp({super.key});
