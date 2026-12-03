@@ -32,6 +32,10 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+# /await requis globalement pour C++/WinRT sur MSVC 14.x (VS 2019/2022)
+# sans ça, winrt::impl::wait_for manque dans les headers SDK 19041
+add_compile_options(/await)
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
@@ -41,6 +45,8 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
   target_compile_options(${TARGET} PRIVATE /W4 /WX /wd"4100")
   target_compile_options(${TARGET} PRIVATE /EHsc)
+  # /await : requis pour <experimental/coroutine> sur MSVC 14.29 (VS 2019)
+  target_compile_options(${TARGET} PRIVATE /await)
   target_compile_definitions(${TARGET} PRIVATE "_HAS_EXCEPTIONS=0")
   target_compile_definitions(${TARGET} PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
 endfunction()
@@ -57,6 +63,30 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# --- Fix SDK 19041 : impl::wait_for manquant dans Windows.Foundation.0.h ---
+# audioplayers_windows 4.x déclenche un bug SDK 19041 où Windows.Foundation.0.h
+# appelle impl::wait_for qui n'est pas défini dans le base.h de ce SDK.
+# cppwinrt.exe v2.0 (déjà téléchargé via WIL) génère des headers corrigés où
+# impl::wait_for est défini dans Windows.Foundation.h avant d'être utilisé.
+file(GLOB _CPPWINRT_EXE_LIST "${CMAKE_BINARY_DIR}/packages/Microsoft.Windows.CppWinRT*/bin/cppwinrt.exe")
+if(_CPPWINRT_EXE_LIST AND TARGET audioplayers_windows_plugin)
+  list(GET _CPPWINRT_EXE_LIST 0 _CPPWINRT_EXE)
+  set(_CPPWINRT_GEN_DIR "${CMAKE_BINARY_DIR}/cppwinrt_sdk_gen")
+  if(NOT EXISTS "${_CPPWINRT_GEN_DIR}/winrt/Windows.Foundation.h")
+    message(STATUS "Fix SDK 19041 : génération des headers C++/WinRT via cppwinrt.exe v2.0...")
+    execute_process(
+      COMMAND ${_CPPWINRT_EXE} -input sdk -output ${_CPPWINRT_GEN_DIR}
+      RESULT_VARIABLE _cw_ret
+    )
+    if(NOT _cw_ret EQUAL 0)
+      message(WARNING "cppwinrt.exe a échoué (code ${_cw_ret}) — headers SDK 19041 utilisés")
+    endif()
+  endif()
+  if(EXISTS "${_CPPWINRT_GEN_DIR}/winrt/Windows.Foundation.h")
+    target_include_directories(audioplayers_windows_plugin BEFORE PRIVATE ${_CPPWINRT_GEN_DIR})
+    message(STATUS "Fix SDK 19041 : headers C++/WinRT générés ajoutés à audioplayers_windows_plugin")
+  endif()
+endif()
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'thread_screen.dart';
 import '../services/translations.dart';
 import '../services/proxy_scraper.dart';
+import '../services/proxy_checker.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
@@ -16,168 +17,691 @@ class ProxyScreen extends StatefulWidget {
   final AIManager aiManager;
   final TelegramNotifier telegram;
   final ProxyManager proxyManager;
-  final String scannerName; // <-- NOUVEAU
+  final String scannerName;
+  final String? comboFileName;
+  final String? portalEndpoint;
+  final String? forcedUaName;
 
   const ProxyScreen({
-    super.key, 
-    required this.server, 
-    required this.serverType, 
-    required this.combos, 
+    super.key,
+    required this.server,
+    required this.serverType,
+    required this.combos,
     required this.language,
     required this.aiManager,
     required this.telegram,
     required this.proxyManager,
     required this.scannerName,
+    this.comboFileName,
+    this.portalEndpoint,
+    this.forcedUaName,
   });
-  
+
   @override
   State<ProxyScreen> createState() => _ProxyScreenState();
 }
 
 class _ProxyScreenState extends State<ProxyScreen> {
+  final _pasteCtrl = TextEditingController();
+  final _checkLimitCtrl = TextEditingController(text: '5000');
+  final _checker = ProxyChecker();
+
   int _proxyCount = 0;
   bool _isScraping = false;
+  bool _isChecking = false;
   bool _wantProxies = true;
-  final _pasteCtrl = TextEditingController();
+
+  // Types sélectionnés pour le scraping
+  final Set<String> _selectedTypes = {'http', 'https', 'elite', 'socks4', 'socks5'};
+
+  // Progression du check
+  int _checkDone = 0;
+  int _checkTotal = 0;
+  int _checkActive = 0;
+  int _checkDead = 0;  // proxies morts après vérification
 
   @override
   void dispose() {
     _pasteCtrl.dispose();
+    _checkLimitCtrl.dispose();
+    _checker.cancel();
     super.dispose();
   }
 
+  void _unfocus() => FocusScope.of(context).requestFocus(FocusNode());
+
+  // ── Chargement ────────────────────────────────────────────────
+
   void _loadPastedProxies() {
-    FocusScope.of(context).requestFocus(FocusNode());
+    _unfocus();
     final lines = _pasteCtrl.text.split(RegExp(r'[\r\n]+'));
     widget.proxyManager.loadFromLines(lines);
     setState(() => _proxyCount = widget.proxyManager.total);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$_proxyCount ${Translations.t(widget.language, 'proxy_loaded')}')),
-      );
-    }
+    _snack('$_proxyCount ${Translations.t(widget.language, 'proxy_loaded')}');
   }
 
-  Future<void> _loadProxies() async {
-    FilePickerResult? result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['txt']);
+  Future<void> _loadProxiesFromFile() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['txt'],
+    );
     if (result != null && result.files.single.path != null) {
-      final file = File(result.files.single.path!);
-      final lines = await file.readAsLines();
-      
+      final lines = await File(result.files.single.path!).readAsLines();
       widget.proxyManager.loadFromLines(lines);
-      setState(() {
-        _proxyCount = widget.proxyManager.total;
-      });
+      setState(() => _proxyCount = widget.proxyManager.total);
     }
   }
 
   Future<void> _autoScrape() async {
-    setState(() => _isScraping = true);
-    final scraped = await ProxyScraper.scrapeProxies();
-    
+    _unfocus();
+    setState(() { _isScraping = true; });
+    final scraped = await ProxyScraper.scrapeByTypes(_selectedTypes.toList());
     widget.proxyManager.loadFromLines(scraped);
-    setState(() {
-      _proxyCount = widget.proxyManager.total;
-      _isScraping = false;
-    });
-    
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$_proxyCount proxies téléchargés !')),
-      );
+      setState(() {
+        _proxyCount = widget.proxyManager.total;
+        _isScraping = false;
+      });
+      _snack('$_proxyCount proxies récupérés — appuyez sur Vérifier pour filtrer les actifs');
     }
   }
+
+  // ── Vérification ──────────────────────────────────────────────
+
+  Future<void> _checkProxies() async {
+    _unfocus();
+    if (_proxyCount == 0) return;
+    final limit = int.tryParse(_checkLimitCtrl.text.trim());
+    final all = widget.proxyManager.proxyList.toList();
+    final raw = (limit != null && limit > 0 && limit < all.length) ? all.take(limit).toList() : all;
+    setState(() {
+      _isChecking = true;
+      _checkDone = 0;
+      _checkTotal = raw.length;
+      _checkActive = 0;
+    });
+
+    final checked = await _checker.checkAll(
+      raw,
+      concurrency: 100,
+      onProgress: (done, total, active) {
+        if (mounted) setState(() { _checkDone = done; _checkActive = active; });
+      },
+    );
+
+    widget.proxyManager.loadChecked(checked, totalChecked: raw.length);
+    if (mounted) {
+      setState(() {
+        _proxyCount = widget.proxyManager.total;
+        _isChecking = false;
+        _checkDead = _checkTotal - checked.length;
+      });
+      if (checked.isEmpty) {
+        _snack('Aucun proxy actif trouvé. Essayez d\'en récupérer d\'autres.', error: true);
+      } else {
+        _snack('${checked.length} proxies actifs conservés ✓');
+      }
+    }
+  }
+
+  void _cancelCheck() {
+    _checker.cancel();
+    if (mounted) setState(() => _isChecking = false);
+  }
+
+  // ── Navigation ────────────────────────────────────────────────
 
   void _nextStep() {
     Navigator.push(context, MaterialPageRoute(
       builder: (_) => ThreadScreen(
-        server: widget.server, 
-        serverType: widget.serverType, 
-        combos: widget.combos, 
+        server: widget.server,
+        serverType: widget.serverType,
+        combos: widget.combos,
         proxyManager: widget.proxyManager,
         language: widget.language,
         aiManager: widget.aiManager,
         telegram: widget.telegram,
         useProxies: _wantProxies && _proxyCount > 0,
-        scannerName: widget.scannerName, // <-- PROPAGATION
-      )
+        scannerName: widget.scannerName,
+        comboFileName: widget.comboFileName,
+        portalEndpoint: widget.portalEndpoint,
+        forcedUaName: widget.forcedUaName,
+      ),
     ));
   }
+
+  void _snack(String msg, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: error ? Colors.red[800] : null,
+    ));
+  }
+
+  // ── UI ────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     String t(String key) => Translations.t(widget.language, key);
-    return Scaffold(
-      appBar: AppBar(title: Text(t('proxy_title'))),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('Voulez-vous utiliser des proxies ?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    final busy = _isScraping || _isChecking;
+
+    return GestureDetector(
+      onTap: _unfocus,
+      child: Scaffold(
+        appBar: AppBar(title: Text(t('proxy_title'))),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ChoiceChip(
-                  label: const Text('OUI'),
-                  selected: _wantProxies,
-                  onSelected: (_) => setState(() => _wantProxies = true),
+                // ── Panneau stats proxies ─────────────────────
+                _buildProxyStatsPanel(),
+                const SizedBox(height: 16),
+                const Divider(),
+
+                // ── Vouloir des proxies ? ──────────────────────
+                Text('Voulez-vous utiliser des proxies ?',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('OUI'),
+                      selected: _wantProxies,
+                      onSelected: (_) => setState(() => _wantProxies = true),
+                    ),
+                    ChoiceChip(
+                      label: const Text('NON'),
+                      selected: !_wantProxies,
+                      onSelected: (_) => setState(() => _wantProxies = false),
+                    ),
+                  ],
                 ),
-                ChoiceChip(
-                  label: const Text('NON'),
-                  selected: !_wantProxies,
-                  onSelected: (_) => setState(() => _wantProxies = false),
+
+                if (_wantProxies) ...[
+                  const SizedBox(height: 20),
+                  const Divider(),
+
+                  // ── Sélection des types ────────────────────────
+                  Text('Types de proxies à récupérer :',
+                      style: TextStyle(fontWeight: FontWeight.w600, color: Colors.grey.shade300)),
+                  const SizedBox(height: 8),
+                  _buildTypeSelector(),
+                  const SizedBox(height: 14),
+
+                  // ── Auto-scrape ───────────────────────────────
+                  ElevatedButton.icon(
+                    icon: _isScraping
+                        ? const SizedBox(width: 18, height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.download),
+                    label: Text(_isScraping ? 'Téléchargement...' : 'Auto-Scrape (récupérer des proxies)'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blue[900],
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: busy ? null : _autoScrape,
+                  ),
+                  const SizedBox(height: 8),
+
+                  // ── Charger fichier ───────────────────────────
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.folder_open),
+                    label: Text(t('load_proxy')),
+                    onPressed: busy ? null : _loadProxiesFromFile,
+                  ),
+                  const SizedBox(height: 8),
+
+                  // ── Coller ────────────────────────────────────
+                  TextField(
+                    controller: _pasteCtrl,
+                    maxLines: 3,
+                    minLines: 2,
+                    style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                    decoration: InputDecoration(
+                      labelText: t('paste_proxies'),
+                      hintText: 'host:port  ou  user:pass@host:port',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.content_paste_go, size: 18),
+                    label: Text(t('use_pasted_proxies')),
+                    onPressed: busy ? null : _loadPastedProxies,
+                  ),
+
+                  const SizedBox(height: 16),
+                  const Divider(),
+
+                  // ── Badge compte ──────────────────────────────
+                  if (_proxyCount > 0) ...[
+                    _buildCountBadge(),
+                    const SizedBox(height: 10),
+
+                    // ── Quantité à vérifier ───────────────────────
+                    Row(children: [
+                      const Icon(Icons.tune, size: 14, color: Colors.orangeAccent),
+                      const SizedBox(width: 6),
+                      Text('Quantité à vérifier (sur $_proxyCount) :',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    ]),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _checkLimitCtrl,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(fontSize: 13),
+                      decoration: InputDecoration(
+                        hintText: 'ex: 5000  (vide = tous)',
+                        border: const OutlineInputBorder(),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        suffixText: '/ $_proxyCount',
+                        suffixStyle: const TextStyle(color: Colors.grey, fontSize: 11),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  // ── Bouton Vérifier ───────────────────────────
+                  if (_proxyCount > 0 && !_isChecking)
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.verified_outlined),
+                      label: const Text('Vérifier les proxies (filtrer actifs)'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green[700],
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: _isScraping ? null : _checkProxies,
+                    ),
+
+                  // ── Barre de progression check ─────────────────
+                  if (_isChecking) _buildCheckProgress(),
+
+                  // ── Liste proxies ─────────────────────────────
+                  if (_proxyCount > 0 && !_isChecking) ...[
+                    const SizedBox(height: 10),
+                    _buildProxyList(),
+                  ],
+                ],
+
+                const SizedBox(height: 20),
+                ElevatedButton(
+                  onPressed: busy ? null : _nextStep,
+                  style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),
+                  child: Text(t('next')),
                 ),
               ],
             ),
-            const SizedBox(height: 20),
+          ),
+        ),
+      ),
+    );
+  }
 
-            if (_wantProxies) ...[
-              TextField(
-                controller: _pasteCtrl,
-                maxLines: 4,
-                minLines: 2,
-                style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-                decoration: InputDecoration(
-                  labelText: t('paste_proxies'),
-                  hintText: 'host:port:user:pass\nou user:pass@host:port\nou host:port',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.content_paste_go),
-                label: Text(t('use_pasted_proxies')),
-                onPressed: _isScraping ? null : _loadPastedProxies,
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.folder_open),
-                label: Text(t('load_proxy')),
-                onPressed: _isScraping ? null : _loadProxies
-              ),
-              const SizedBox(height: 10),
-              ElevatedButton.icon(
-                icon: _isScraping ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.download),
-                label: Text(_isScraping ? 'Téléchargement...' : 'Auto-Scrape (Proxies)'),
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[900]),
-                onPressed: _isScraping ? null : _autoScrape,
-              ),
-              const SizedBox(height: 10),
-              if (_proxyCount > 0)
-                Text('✅ $_proxyCount ${t('proxy_loaded')}', style: const TextStyle(color: Colors.green, fontSize: 16)),
-            ],
-            
-            const Spacer(),
-            ElevatedButton(
-              onPressed: _isScraping ? null : _nextStep,
-              style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),
-              child: Text(t('next')),
+  // ── Widgets helpers ───────────────────────────────────────────
+
+  Widget _buildProxyStatsPanel() {
+    final pm = widget.proxyManager;
+    final total = pm.total;
+    final verified = pm.verifiedCount;
+    final unverified = pm.unverifiedCount;
+    final used = pm.usedCount;
+    final last = pm.lastUsed;
+    final hasAny = total > 0;
+    final wasChecked = _checkTotal > 0;
+    final dead = wasChecked ? _checkDead : unverified;
+
+    // Latence moyenne sur les vérifiés
+    int avgLatency = 0;
+    if (verified > 0) {
+      final proxies = pm.proxyList;
+      int sum = 0;
+      int count = 0;
+      for (final p in proxies) {
+        final lat = pm.latencyOf(p);
+        if (lat != null) { sum += lat; count++; }
+      }
+      if (count > 0) avgLatency = sum ~/ count;
+    }
+
+    final latColor = avgLatency == 0
+        ? Colors.grey
+        : avgLatency < 500 ? Colors.greenAccent : avgLatency < 1500 ? Colors.orangeAccent : Colors.redAccent;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.blue.withValues(alpha: 0.04),
+        border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.vpn_lock, color: Colors.blueAccent, size: 15),
+            const SizedBox(width: 8),
+            const Text('ÉTAT DES PROXIES', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+          ]),
+          const SizedBox(height: 10),
+
+          // ── 4 tuiles stats ────────────────────────────────
+          Row(children: [
+            _proxyStatBox(
+              wasChecked ? '$_checkTotal' : '$total',
+              'Total',
+              Colors.blueAccent,
+              Icons.format_list_numbered,
             ),
+            const SizedBox(width: 6),
+            _proxyStatBox(
+              '$verified',
+              'Actifs ✓',
+              verified > 0 ? Colors.greenAccent : Colors.grey,
+              Icons.check_circle_outline,
+            ),
+            const SizedBox(width: 6),
+            _proxyStatBox(
+              '$dead',
+              wasChecked ? 'Morts ✗' : 'Non vérif.',
+              dead > 0 ? Colors.redAccent : Colors.grey,
+              wasChecked ? Icons.cancel_outlined : Icons.help_outline,
+            ),
+            const SizedBox(width: 6),
+            _proxyStatBox('$used', 'Utilisés', Colors.cyanAccent, Icons.swap_horiz),
+          ]),
+
+          if (hasAny) ...[
+            const SizedBox(height: 10),
+            const Divider(color: Colors.white12, height: 1),
+            const SizedBox(height: 8),
+
+            // Latence moyenne
+            if (verified > 0)
+              Row(children: [
+                Icon(Icons.speed, size: 13, color: latColor),
+                const SizedBox(width: 6),
+                Text('Latence moy. : ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                Text('${avgLatency}ms',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: latColor, fontFamily: 'monospace')),
+              ]),
+
+            // Barre active/total
+            if (total > 0) ...[
+              const SizedBox(height: 6),
+              () {
+                final denom = wasChecked ? _checkTotal : total;
+                final pct = denom > 0 ? verified / denom : 0.0;
+                return Row(children: [
+                  Text('Actifs : ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  Text('$verified / $denom',
+                      style: const TextStyle(fontSize: 11, color: Colors.white60, fontFamily: 'monospace')),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: pct,
+                        minHeight: 6,
+                        backgroundColor: Colors.grey.shade800,
+                        valueColor: const AlwaysStoppedAnimation<Color>(Colors.greenAccent),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('${(pct * 100).toStringAsFixed(0)}%',
+                      style: const TextStyle(fontSize: 11, color: Colors.greenAccent)),
+                ]);
+              }(),
+            ],
+
+            // Dernier proxy utilisé
+            if (last != null) ...[
+              const SizedBox(height: 6),
+              Row(children: [
+                Icon(Icons.arrow_right_alt, size: 13, color: Colors.grey.shade600),
+                const SizedBox(width: 6),
+                Text('Dernier utilisé : ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                Expanded(
+                  child: Text(
+                    last,
+                    style: const TextStyle(fontSize: 11, color: Colors.cyanAccent, fontFamily: 'monospace'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ]),
+            ],
+          ] else
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Aucun proxy chargé — utilisez le scraping ou chargez un fichier ci-dessous.',
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _proxyStatBox(String value, String label, Color color, IconData icon) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.07),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(height: 2),
+            Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
+            Text(label, style: const TextStyle(fontSize: 8, color: Colors.grey), textAlign: TextAlign.center),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildTypeSelector() {
+    const labels = {
+      'http': 'HTTP',
+      'https': 'HTTPS',
+      'elite': 'Élite',
+      'residential': 'Résidentiel',
+      'mobile': 'Mobile',
+      'forge': 'Forge',
+      'socks4': 'SOCKS4',
+      'socks5': 'SOCKS5',
+    };
+    const colors = {
+      'http':        Colors.blue,
+      'https':       Colors.teal,
+      'elite':       Colors.cyanAccent,
+      'residential': Colors.green,
+      'mobile':      Colors.lightBlue,
+      'forge':       Colors.deepOrange,
+      'socks4':      Colors.orange,
+      'socks5':      Colors.purple,
+    };
+    return Wrap(
+      spacing: 8,
+      children: ProxyScraper.types.map((type) {
+        final selected = _selectedTypes.contains(type);
+        return FilterChip(
+          label: Text(labels[type] ?? type),
+          selected: selected,
+          selectedColor: (colors[type] ?? Colors.blue).withValues(alpha: 0.3),
+          checkmarkColor: colors[type],
+          labelStyle: TextStyle(
+            color: selected ? colors[type] : Colors.grey,
+            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+          ),
+          onSelected: (_isScraping || _isChecking) ? null : (val) {
+            setState(() {
+              if (val) _selectedTypes.add(type); else _selectedTypes.remove(type);
+            });
+          },
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildCountBadge() {
+    final hasLatency = widget.proxyManager.latencyOf(widget.proxyManager.proxyList.first) != null;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.green.withValues(alpha: 0.12),
+        border: Border.all(color: Colors.green.withValues(alpha: 0.5)),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.check_circle, color: Colors.green, size: 15),
+          const SizedBox(width: 6),
+          Text(
+            '$_proxyCount ${Translations.t(widget.language, 'proxy_loaded')}',
+            style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold),
+          ),
+          if (hasLatency) ...[
+            const SizedBox(width: 10),
+            const Icon(Icons.verified, color: Colors.greenAccent, size: 13),
+            const SizedBox(width: 3),
+            const Text('vérifiés', style: TextStyle(color: Colors.greenAccent, fontSize: 11)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCheckProgress() {
+    final pct = _checkTotal > 0 ? _checkDone / _checkTotal : 0.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Vérification : $_checkDone / $_checkTotal  •  $_checkActive actifs',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.stop, size: 16, color: Colors.redAccent),
+              label: const Text('Annuler', style: TextStyle(color: Colors.redAccent)),
+              onPressed: _cancelCheck,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        LinearProgressIndicator(
+          value: pct,
+          backgroundColor: Colors.grey.shade800,
+          valueColor: const AlwaysStoppedAnimation<Color>(Colors.greenAccent),
+          minHeight: 6,
+          borderRadius: BorderRadius.circular(3),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${(pct * 100).toStringAsFixed(1)} %  —  taux : ${_checkDone > 0 ? (_checkActive * 100 ~/ _checkDone) : 0} % actifs',
+          style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+        ),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+
+  Widget _buildProxyList() {
+    final list = widget.proxyManager.proxyList;
+    final shown = list.take(80).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: 200,
+          decoration: BoxDecoration(
+            color: const Color(0xFF141414),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.grey.shade800, width: 0.5),
+          ),
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            itemCount: shown.length,
+            itemBuilder: (ctx, i) {
+              final proxy = shown[i];
+              final latency = widget.proxyManager.latencyOf(proxy);
+              final latColor = latency == null
+                  ? Colors.grey
+                  : latency < 1500 ? Colors.greenAccent : Colors.orangeAccent;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 22, height: 18,
+                      decoration: BoxDecoration(
+                        color: Colors.blue.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                      child: Center(
+                        child: Text('${i + 1}',
+                            style: const TextStyle(color: Colors.blueAccent, fontSize: 9)),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        proxy,
+                        style: TextStyle(
+                          fontFamily: 'monospace', fontSize: 11,
+                          color: Colors.grey.shade300,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (latency != null) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: latColor.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '${latency}ms',
+                          style: TextStyle(fontSize: 9, color: latColor, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ] else
+                      Container(
+                        width: 8, height: 8,
+                        decoration: const BoxDecoration(
+                          color: Colors.grey, shape: BoxShape.circle,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        if (list.length > 80)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '... et ${list.length - 80} autres',
+              style: const TextStyle(color: Colors.grey, fontSize: 11),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -1,10 +1,35 @@
+import 'dart:math';
+import 'proxy_checker.dart';
+
 class ProxyManager {
   final List<String> _proxies = [];
+  final Map<String, int> _latencies = {};
+  final Set<String> _blacklist = {};
+  final Map<String, int> _failCounts = {};
+  final Map<String, int> _consecutiveFails = {};
+  final Map<String, int> _successCounts = {};  // score de succès par proxy
+  final Map<String, DateTime> _cooldowns = {};
   int _index = 0;
+  int _used = 0;
+  int _deadCount = 0;  // proxies morts lors de la vérification
   bool enabled = false;
+
+  // Quarantaine exponentielle (façon Red_Bleu) : 20s→40s→80s→…→300s max
+  static const int _maxFails = 8;           // blacklist permanente après 8 échecs cumulatifs
+  static const int _maxConsecFails = 3;     // blacklist rapide après 3 échecs consécutifs
+  static const int _quarantineBaseSec = 20; // base exponentielle échec réseau
+  static const int _ratelimitBaseSec = 30;  // base exponentielle rate-limit
 
   void loadFromLines(List<String> lines) {
     _proxies.clear();
+    _latencies.clear();
+    _blacklist.clear();
+    _failCounts.clear();
+    _consecutiveFails.clear();
+    _successCounts.clear();
+    _cooldowns.clear();
+    _index = 0;
+    _used = 0;
     for (var line in lines) {
       final clean = line.trim();
       if (clean.isNotEmpty && !clean.startsWith('#')) {
@@ -14,16 +39,108 @@ class ProxyManager {
     enabled = _proxies.isNotEmpty;
   }
 
-  // Retourne le proxy sous forme de Map pour dio
+  /// Charge les proxies vérifiés, triés par latence croissante (plus rapide = premier utilisé).
+  /// [totalChecked] = nombre total testés (actifs + morts) pour calculer deadCount.
+  void loadChecked(List<CheckedProxy> checked, {int? totalChecked}) {
+    _proxies.clear();
+    _latencies.clear();
+    _blacklist.clear();
+    _failCounts.clear();
+    _consecutiveFails.clear();
+    _successCounts.clear();
+    _index = 0;
+    _used = 0;
+    final sorted = List<CheckedProxy>.from(checked)
+      ..sort((a, b) => a.latency.compareTo(b.latency));
+    _cooldowns.clear();
+    for (final c in sorted) {
+      _proxies.add(c.proxy);
+      _latencies[c.proxy] = c.latency;
+    }
+    _deadCount = (totalChecked ?? 0) - sorted.length;
+    if (_deadCount < 0) _deadCount = 0;
+    enabled = _proxies.isNotEmpty;
+  }
+
+  /// Retourne le prochain proxy actif (hors blacklist et cooldown).
+  /// Préférence : proxies avec le meilleur score de succès.
   Map<String, String>? getProxy() {
     if (!enabled || _proxies.isEmpty) return null;
-    
-    // Rotation simple
-    final p = _proxies[_index % _proxies.length];
+    final now = DateTime.now();
+    var active = _proxies.where((p) =>
+      !_blacklist.contains(p) &&
+      (_cooldowns[p] == null || now.isAfter(_cooldowns[p]!))
+    ).toList();
+    if (active.isEmpty) return null;
+    // Tri par score (succès - échecs) décroissant pour favoriser les bons proxies
+    active.sort((a, b) {
+      final sa = (_successCounts[a] ?? 0) - (_failCounts[a] ?? 0);
+      final sb = (_successCounts[b] ?? 0) - (_failCounts[b] ?? 0);
+      return sb.compareTo(sa);
+    });
+    // Top 25% en rotation rapide, reste en round-robin
+    final topN = (active.length * 0.25).ceil().clamp(1, active.length);
+    final top = active.take(topN).toList();
+    final p = top[_index % top.length];
     _index++;
-    
+    _used++;
     return {'http': p, 'https': p};
   }
 
+  /// Signale un succès : incrémente le score, réinitialise les échecs consécutifs.
+  void reportSuccess(String proxy) {
+    if (proxy.isEmpty) return;
+    _consecutiveFails[proxy] = 0;
+    _successCounts[proxy] = (_successCounts[proxy] ?? 0) + 1;
+  }
+
+  /// Signale un échec réseau : quarantaine exponentielle 20→40→80→…→300 s.
+  /// Blacklist définitive après [_maxFails] cumulatifs OU [_maxConsecFails] consécutifs.
+  void reportFailure(String proxy) {
+    if (proxy.isEmpty || !_proxies.contains(proxy)) return;
+    final fails = (_failCounts[proxy] ?? 0) + 1;
+    final consec = (_consecutiveFails[proxy] ?? 0) + 1;
+    _failCounts[proxy] = fails;
+    _consecutiveFails[proxy] = consec;
+    if (fails >= _maxFails || consec >= _maxConsecFails) {
+      _blacklist.add(proxy);
+    } else {
+      final exp = fails.clamp(1, 14);
+      final delaySec = min(_quarantineBaseSec * (1 << (exp - 1)), 300);
+      _cooldowns[proxy] = DateTime.now().add(Duration(seconds: delaySec));
+    }
+  }
+
+  /// Mise en cooldown exponentielle après un 429 / 503 (rate-limit serveur).
+  void reportRateLimit(String proxy) {
+    if (proxy.isEmpty) return;
+    final fails = _failCounts[proxy] ?? 0;
+    final exp = fails.clamp(0, 13);
+    final delaySec = min(_ratelimitBaseSec * (1 << exp), 300);
+    _cooldowns[proxy] = DateTime.now().add(Duration(seconds: delaySec));
+  }
+
+  int? latencyOf(String proxy) => _latencies[proxy];
+
   int get total => _proxies.length;
+  int get usedCount => _used;
+  int get verifiedCount => _latencies.length;
+  int get unverifiedCount => _proxies.where((p) => !_latencies.containsKey(p)).length;
+  int get blacklistedCount => _blacklist.length;
+  int get deadCount => _deadCount;
+  int get cooledDownCount {
+    final now = DateTime.now();
+    return _cooldowns.values.where((d) => now.isBefore(d)).length;
+  }
+  int get activeCount {
+    final now = DateTime.now();
+    return _proxies.where((p) =>
+      !_blacklist.contains(p) &&
+      (_cooldowns[p] == null || now.isAfter(_cooldowns[p]!))
+    ).length;
+  }
+  String? get lastUsed => (_used > 0 && _proxies.isNotEmpty)
+      ? _proxies[(_index - 1) % _proxies.length]
+      : null;
+  List<String> get proxyList => List.unmodifiable(_proxies);
 }

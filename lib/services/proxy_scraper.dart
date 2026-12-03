@@ -1,47 +1,249 @@
+import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ProxyScraper {
-  static const List<String> _sources = [
-    'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt',
-    'https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt',
-    'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt',
-    'https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt',
-    'https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/http.txt',
-    'https://raw.githubusercontent.com/mmpx12/proxy-list/master/http.txt',
-    'https://raw.githubusercontent.com/rdavydov/proxy-list/main/proxies/http.txt',
-    'https://raw.githubusercontent.com/prxchk/proxy-list/main/http.txt',
-    'https://api.proxyscrape.com/v2/?request=getproxies&protocol=http&timeout=5000&country=all&ssl=all&anonymity=all',
-    'https://www.proxy-list.download/api/v1/get?type=http',
+  // ── HTTP / HTTPS ──────────────────────────────────────────────────────────
+  static const List<_Src> _httpSources = [
+    _Src('https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt'),
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt'),
+    _Src('https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt'),
+    _Src('https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/mmpx12/proxy-list/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/http.txt'),
+    _Src('https://raw.githubusercontent.com/rdavydov/proxy-list/main/proxies/http.txt'),
+    _Src('https://raw.githubusercontent.com/BlackSnowDot/proxylist/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/Jh123x/free-proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/saschazesiger/Free-Proxies/master/proxies/http.txt'),
+    _Src('https://raw.githubusercontent.com/prxchk/proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/MuRongPIG/Proxy-Master/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/HTTP.txt'),
+    _Src('https://raw.githubusercontent.com/caliphdev/Proxy-List/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/Anonym0usWork1221/Free-Proxies/main/proxy_files/http_proxies.txt'),
+    _Src('https://raw.githubusercontent.com/Thordata/awesome-proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/proxy4parsing/proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/Dinoosauro/proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/zevtyardt/proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/roma8ok/free-proxy/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/hanwayTech/free-proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/Zaeem20/FREE_PROXIES_LIST/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/mertguvencli/http-proxy-list/main/proxy-list/data.txt'),
+    _Src('https://raw.githubusercontent.com/Volt-auth/proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/sunny9577/proxy-scraper/master/proxies.txt'),
+    _Src('https://raw.githubusercontent.com/komutan234/Proxy-List-Free/main/proxies.txt'),
+    _Src('https://raw.githubusercontent.com/zloi-user/hideip.me/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/databay-labs/free-proxy-list/master/http.txt'),
+    _Src('https://api.proxyscrape.com/v2/?request=getproxies&protocol=http&timeout=5000&country=all&ssl=all&anonymity=all'),
+    _Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all'),
+    _Src('https://www.proxy-list.download/api/v1/get?type=http'),
+    _Src('https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc&protocols=http', isJson: true),
   ];
 
-  static Future<List<String>> scrapeProxies() async {
-    Set<String> allProxies = {};
-    final regex = RegExp(r'^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$');
+  // ── ELITE (anonymat renforcé) ─────────────────────────────────────────────
+  static const List<_Src> _eliteSources = [
+    _Src('https://www.proxy-list.download/api/v1/get?type=http&anon=elite'),
+    _Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=elite'),
+    _Src('https://raw.githubusercontent.com/VPSLabCloud/VPSLab-Free-Proxy-List/main/http_elite.txt'),
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies_anonymous/http.txt'),
+  ];
 
-    // On lance toutes les requêtes en parallèle
-    final futures = _sources.map((url) => _fetchSource(url));
-    final results = await Future.wait(futures);
+  // ── RÉSIDENTIEL ───────────────────────────────────────────────────────────
+  static const List<_Src> _residentialSources = [
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies_geolocation/http.txt'),
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies_geolocation/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/proxydb/proxy-list/main/proxy-list.txt'),
+    _Src('https://raw.githubusercontent.com/OpenProxySpace/SOCKS-Proxy-List/main/http.txt'),
+    _Src('https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.txt'),
+    _Src('https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-http.txt'),
+    _Src('https://raw.githubusercontent.com/jetkai/proxy-list/main/online-proxies/txt/proxies-https.txt'),
+    _Src('https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc', isJson: true),
+    _Src('https://proxylist.geonode.com/api/proxy-list?limit=500&page=2&sort_by=lastChecked&sort_type=desc', isJson: true),
+  ];
 
-    for (var list in results) {
-      for (var line in list) {
-        final clean = line.trim();
-        // On garde uniquement les lignes qui ressemblent à IP:PORT
-        if (regex.hasMatch(clean)) {
-          allProxies.add(clean);
-        }
+  // ── MOBILE / CELLULAIRE ───────────────────────────────────────────────────
+  static const List<_Src> _mobileSources = [
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt'),
+    _Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all'),
+    _Src('https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc&filter_upTimeMin=80', isJson: true),
+  ];
+
+  // ── FORGE (multi-source brute) ────────────────────────────────────────────
+  static const List<_Src> _forgeSources = [
+    _Src('https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt'),
+    _Src('https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt'),
+    _Src('https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt'),
+    _Src('https://raw.githubusercontent.com/sidneydobber/Proxy-List/main/http.txt'),
+  ];
+
+  // ── SOCKS4 ────────────────────────────────────────────────────────────────
+  static const List<_Src> _socks4Sources = [
+    _Src('https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS4_RAW.txt'),
+    _Src('https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/Zaeem20/FREE_PROXIES_LIST/master/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/mmpx12/proxy-list/master/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/Dinoosauro/proxy-list/main/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/roma8ok/free-proxy/master/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks4.txt'),
+    _Src('https://raw.githubusercontent.com/proxy4parsing/proxy-list/main/socks4.txt'),
+    _Src('https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks4/data.txt'),
+    _Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=10000&country=all'),
+    _Src('https://www.proxy-list.download/api/v1/get?type=socks4'),
+  ];
+
+  // ── SOCKS5 ────────────────────────────────────────────────────────────────
+  static const List<_Src> _socks5Sources = [
+    _Src('https://raw.githubusercontent.com/VPSLabCloud/VPSLab-Free-Proxy-List/main/socks5_elite.txt'),
+    _Src('https://raw.githubusercontent.com/VPSLabCloud/VPSLab-Free-Proxy-List/main/socks5_all.txt'),
+    _Src('https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/ShiftyTR/Proxy-List/master/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/officialputuid/KangProxy/KangProxy/socks5/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt'),
+    _Src('https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS5_RAW.txt'),
+    _Src('https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/Zaeem20/FREE_PROXIES_LIST/master/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/mmpx12/proxy-list/master/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/rdavydov/proxy-list/main/proxies/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/BlackSnowDot/proxylist/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/Jh123x/free-proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/saschazesiger/Free-Proxies/master/proxies/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/prxchk/proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/MuRongPIG/Proxy-Master/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/SOCKS5.txt'),
+    _Src('https://raw.githubusercontent.com/elliottophellia/yakumo/master/results/socks5/global/socks5_checked.txt'),
+    _Src('https://raw.githubusercontent.com/caliphdev/Proxy-List/master/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/Anonym0usWork1221/Free-Proxies/main/proxy_files/socks5_proxies.txt'),
+    _Src('https://raw.githubusercontent.com/yemixzy/proxy-list/main/proxies/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/Thordata/awesome-proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/proxy4parsing/proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/Dinoosauro/proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/zevtyardt/proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/roma8ok/free-proxy/master/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/hanwayTech/free-proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/Volt-auth/proxy-list/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks5.txt'),
+    _Src('https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt'),
+    _Src('https://api.proxyscrape.com/v2/?request=getproxies&protocol=socks5&timeout=5000&country=all'),
+    _Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=10000&country=all'),
+    _Src('https://www.proxy-list.download/api/v1/get?type=socks5'),
+  ];
+
+  /// Toutes les catégories disponibles (clé → label d'affichage)
+  static const Map<String, String> typeLabels = {
+    'http':        'HTTP',
+    'https':       'HTTPS',
+    'elite':       'Élite',
+    'residential': 'Résidentiel',
+    'mobile':      'Mobile',
+    'forge':       'Forge',
+    'socks4':      'SOCKS4',
+    'socks5':      'SOCKS5',
+  };
+
+  static const List<String> types = [
+    'http', 'https', 'elite', 'residential', 'mobile', 'forge', 'socks4', 'socks5',
+  ];
+
+  // ── Cache 30 minutes (évite de re-scraper à chaque scan) ────────────────
+  static List<String>? _cachedProxies;
+  static String? _cachedKey;
+  static DateTime? _cacheExpiry;
+
+  static void invalidateCache() {
+    _cachedProxies = null;
+    _cacheExpiry = null;
+  }
+
+  /// Scrape les types demandés (en parallèle), retourne une liste dédupliquée ip:port
+  static Future<List<String>> scrapeByTypes(List<String> selectedTypes) async {
+    final cacheKey = selectedTypes.toSet().toList()..sort();
+    final keyStr = cacheKey.join(',');
+    if (_cachedProxies != null &&
+        _cachedKey == keyStr &&
+        _cacheExpiry != null &&
+        DateTime.now().isBefore(_cacheExpiry!)) {
+      return List<String>.from(_cachedProxies!);
+    }
+
+    final Set<_Src> sources = {};
+    for (final t in selectedTypes) {
+      switch (t) {
+        case 'http':
+        case 'https':
+          sources.addAll(_httpSources);
+        case 'elite':
+          sources.addAll(_eliteSources);
+        case 'residential':
+          sources.addAll(_residentialSources);
+        case 'mobile':
+          sources.addAll(_mobileSources);
+        case 'forge':
+          sources.addAll(_forgeSources);
+        case 'socks4':
+          sources.addAll(_socks4Sources);
+        case 'socks5':
+          sources.addAll(_socks5Sources);
       }
     }
 
-    return allProxies.toList();
+    final results = await Future.wait(sources.map(_fetchSource));
+    final regex = RegExp(r'^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$');
+    final Set<String> all = {};
+    for (final list in results) {
+      for (final line in list) {
+        final clean = line.trim();
+        if (regex.hasMatch(clean)) all.add(clean);
+      }
+    }
+    final result = all.toList();
+    _cachedProxies = result;
+    _cachedKey = keyStr;
+    _cacheExpiry = DateTime.now().add(const Duration(minutes: 30));
+    return result;
   }
 
-  static Future<List<String>> _fetchSource(String url) async {
+  static Future<List<String>> _fetchSource(_Src src) async {
     try {
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 10));
-      if (response.statusCode == 200) {
-        return response.body.split('\n');
+      final response = await http
+          .get(Uri.parse(src.url))
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) return [];
+
+      if (src.isJson) {
+        // Format geonode : {"data": [{"ip": "...", "port": "..."}]}
+        final decoded = jsonDecode(response.body);
+        final data = decoded is Map ? decoded['data'] : null;
+        if (data is List) {
+          return data
+              .whereType<Map>()
+              .map((e) => '${e['ip']}:${e['port']}')
+              .where((s) => s.contains(':'))
+              .toList();
+        }
+        return [];
       }
-    } catch (_) {}
-    return [];
+
+      return response.body.split(RegExp(r'[\r\n]+'));
+    } catch (_) {
+      return [];
+    }
   }
+}
+
+class _Src {
+  final String url;
+  final bool isJson;
+  const _Src(this.url, {this.isJson = false});
+
+  @override
+  bool operator ==(Object other) => other is _Src && other.url == url;
+
+  @override
+  int get hashCode => url.hashCode;
 }

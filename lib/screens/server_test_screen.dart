@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
 import '../services/translations.dart';
 import '../services/scanner_service.dart';
 import 'mini_player_screen.dart';
+import 'player_screen.dart';
 
 /// Ecran "Tester un serveur" : verifie un seul compte / MAC a la main
 /// et affiche le status detaille (le meme moteur que le scan complet).
@@ -19,7 +21,9 @@ class ServerTestScreen extends StatefulWidget {
 
 class _ServerTestScreenState extends State<ServerTestScreen> {
   final _serverCtrl = TextEditingController();
-  final _comboCtrl = TextEditingController();
+  final _comboCtrl  = TextEditingController(); // MAG: MAC, Xtream auto: user:pass
+  final _userCtrl   = TextEditingController(); // Xtream: username séparé
+  final _passCtrl   = TextEditingController(); // Xtream: password séparé
   final _scanner = ScannerService();
 
   String _type = 'auto';
@@ -61,8 +65,8 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
 
   Future<void> _savePortal() async {
     final server = _serverCtrl.text.trim();
-    final combo = _comboCtrl.text.trim();
-    if (server.isEmpty || combo.isEmpty) return;
+    final combo = _effectiveCombo;
+    if (server.isEmpty || combo.isEmpty || combo == ':') return;
     // Evite les doublons (meme serveur + combo).
     _saved.removeWhere((e) => e['server'] == server && e['combo'] == combo);
     _saved.insert(0, {'server': server, 'combo': combo, 'type': _type});
@@ -91,13 +95,20 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     });
   }
 
-  /// Tap sur une puce = remplit les champs ET lance directement la lecture
-  /// (ouvre la liste des chaines en mode zapping, sans repasser par Verifier).
+  /// Tap sur une puce = remplit les champs.
+  /// MAG → lance la lecture directement ; Xtream → lance juste la vérification.
   Future<void> _playSaved(Map<String, String> p) async {
     _applySaved(p);
-    final mac = (p['combo'] ?? '').trim();
-    if (mac.isEmpty) return;
-    await _openChannels(mac, '', null);
+    final combo = (p['combo'] ?? '').trim();
+    if (combo.isEmpty) return;
+    final isMac = RegExp(r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')
+        .hasMatch(combo.replaceAll('-', ':'));
+    if (isMac) {
+      await _openChannels(combo, '', null);
+    } else {
+      // Xtream ou M3U → vérifier les identifiants
+      await _check();
+    }
   }
 
   /// Recupere toute la liste de chaines et ouvre le lecteur en mode zapping.
@@ -175,10 +186,25 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     });
   }
 
+  // Vrai pour les modes qui affichent user+pass séparés
+  bool get _isSplitMode => _type == 'xtream' || _type == 'm3u';
+
+  // Combo final envoyé au scanner
+  String get _effectiveCombo {
+    if (_isSplitMode) {
+      final u = _userCtrl.text.trim();
+      final p = _passCtrl.text.trim();
+      return '$u:$p';
+    }
+    return _comboCtrl.text.trim();
+  }
+
   @override
   void dispose() {
     _serverCtrl.dispose();
     _comboCtrl.dispose();
+    _userCtrl.dispose();
+    _passCtrl.dispose();
     super.dispose();
   }
 
@@ -187,8 +213,8 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
   Future<void> _check() async {
     FocusScope.of(context).requestFocus(FocusNode());
     final server = _serverCtrl.text.trim();
-    final combo = _comboCtrl.text.trim();
-    if (server.isEmpty || combo.isEmpty) return;
+    final combo = _effectiveCombo;
+    if (server.isEmpty || combo.isEmpty || combo == ':') return;
 
     setState(() {
       _loading = true;
@@ -232,15 +258,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _comboCtrl,
-                  decoration: InputDecoration(
-                    labelText: t('ts_combo'),
-                    hintText: 'MAC  ou  user:pass',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
+                // Sélecteur de type
                 InputDecorator(
                   decoration: InputDecoration(
                     labelText: t('ts_type'),
@@ -251,15 +269,51 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                       value: _type,
                       isExpanded: true,
                       items: const [
-                        DropdownMenuItem(value: 'auto', child: Text('Auto (detection)')),
-                        DropdownMenuItem(value: 'mag', child: Text('MAG / Stalker')),
+                        DropdownMenuItem(value: 'auto',   child: Text('Auto (détection)')),
                         DropdownMenuItem(value: 'xtream', child: Text('Xtream Codes')),
-                        DropdownMenuItem(value: 'm3u', child: Text('M3U')),
+                        DropdownMenuItem(value: 'mag',    child: Text('MAG / Stalker')),
+                        DropdownMenuItem(value: 'm3u',    child: Text('M3U')),
                       ],
-                      onChanged: (v) => setState(() => _type = v ?? 'auto'),
+                      onChanged: (v) => setState(() {
+                        _type = v ?? 'auto';
+                        _result = null;
+                        _streamResult = null;
+                      }),
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                // Champs identifiants selon le type
+                if (_isSplitMode) ...[
+                  TextField(
+                    controller: _userCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nom d\'utilisateur (Username)',
+                      hintText: 'mon_user',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _passCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Mot de passe (Password)',
+                      hintText: 'mon_pass',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.lock_outline),
+                    ),
+                  ),
+                ] else
+                  TextField(
+                    controller: _comboCtrl,
+                    decoration: InputDecoration(
+                      labelText: _type == 'mag' ? 'Adresse MAC' : t('ts_combo'),
+                      hintText: _type == 'mag' ? '00:1A:79:XX:XX:XX' : 'MAC  ou  user:pass',
+                      border: const OutlineInputBorder(),
+                      prefixIcon: Icon(_type == 'mag' ? Icons.router_outlined : Icons.vpn_key_outlined),
+                    ),
+                  ),
                 const SizedBox(height: 16),
                 Row(children: [
                   Expanded(
@@ -350,21 +404,33 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
       ));
     }
 
+    final detectedType = (r['type'] ?? _type).toString().toLowerCase();
     add(t('ts_type'), type);
     if (valid) {
       if (r['mac'] != null) add('MAC', r['mac']);
-      if (r['user'] != null) add('User', r['user']);
-      if (r['pass'] != null) add('Pass', r['pass']);
+      if (detectedType != 'mag' && r['user'] != null) add('Username', r['user']);
+      if (detectedType != 'mag' && r['pass'] != null) add('Password', r['pass']);
       add(t('ts_server'), r['host']);
       add(t('ts_expire'), r['exp']);
       if (r['days'] != null) add(t('ts_days'), r['days']);
       if (r['max_conn'] != null) add(t('ts_maxconn'), r['max_conn']);
-      add('Live', r['live']);
-      add('VOD', r['vod']);
-      add(t('ts_series'), r['series']);
+      add('Live', '${r['live'] ?? 0} catégories');
+      add('VOD', '${r['vod'] ?? 0} catégories');
+      add(t('ts_series'), '${r['series'] ?? 0} catégories');
       if (r['m3u'] != null) add('M3U', r['m3u']);
     } else {
-      add(t('ts_reason'), r['reason']);
+      // Traduire les codes MAG en messages compréhensibles pour Xtream
+      String reason = r['reason']?.toString() ?? '';
+      final comboUsed = _effectiveCombo;
+      final comboIsXtream = !RegExp(r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')
+          .hasMatch(comboUsed.replaceAll('-', ':'));
+      if (_isSplitMode || detectedType == 'xtream' || comboIsXtream) {
+        if (reason.toLowerCase().contains('mac') || reason.toLowerCase().contains('inconnu')
+            || reason.toLowerCase().contains('invalide')) {
+          reason = 'Identifiants incorrects ou serveur inaccessible';
+        }
+      }
+      add(t('ts_reason'), reason.isNotEmpty ? reason : code);
     }
     add(t('ts_code'), code);
 
@@ -410,8 +476,70 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
             const Divider(),
             _buildStreamSection(r['mac'].toString()),
           ],
+          if (valid && detectedType == 'xtream') ...[
+            const SizedBox(height: 12),
+            const Divider(),
+            _buildXtreamPlaySection(r),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildXtreamPlaySection(Map<String, dynamic> r) {
+    final m3u = r['m3u']?.toString();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Lecture', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        // Bouton principal : ouvrir le lecteur (Live + VOD + Séries)
+        ElevatedButton.icon(
+          icon: const Icon(Icons.play_circle_fill, color: Colors.black),
+          label: const Text('OUVRIR LE LECTEUR',
+              style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.cyanAccent,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onPressed: () {
+            Navigator.push(context, MaterialPageRoute(
+              builder: (_) => PlayerScreen(hit: Map<String, dynamic>.from(r)),
+            ));
+          },
+        ),
+        if (m3u != null) ...[
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('Copier M3U'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: m3u));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('M3U copié !'), duration: Duration(seconds: 2)),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.share, size: 16),
+                label: const Text('Partager'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
+                onPressed: () {
+                  final cred = '${r['user'] ?? ''}:${r['pass'] ?? ''}';
+                  Share.share('🎯 Xtream VALIDE\n$cred\n🌐 ${r['host'] ?? ''}\n📺 M3U: $m3u');
+                },
+              ),
+            ),
+          ]),
+        ],
+      ],
     );
   }
 

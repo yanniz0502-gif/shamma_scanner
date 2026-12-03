@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
+import '../widgets/info_row.dart';
 import '../services/translations.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
@@ -14,21 +15,27 @@ class ThreadScreen extends StatefulWidget {
   final AIManager aiManager;
   final TelegramNotifier telegram;
   final bool useProxies;
-  final String scannerName; // <-- NOUVEAU
+  final String scannerName;
+  final String? comboFileName;
+  final String? portalEndpoint;
+  final String? forcedUaName;
 
   const ThreadScreen({
-    super.key, 
-    required this.server, 
-    required this.serverType, 
-    required this.combos, 
-    required this.proxyManager, 
+    super.key,
+    required this.server,
+    required this.serverType,
+    required this.combos,
+    required this.proxyManager,
     required this.language,
     required this.aiManager,
     required this.telegram,
     required this.useProxies,
     required this.scannerName,
+    this.comboFileName,
+    this.portalEndpoint,
+    this.forcedUaName,
   });
-  
+
   @override
   State<ThreadScreen> createState() => _ThreadScreenState();
 }
@@ -120,67 +127,314 @@ class _ThreadScreenState extends State<ThreadScreen> {
   @override
   Widget build(BuildContext context) {
     String t(String key) => Translations.t(widget.language, key);
+    final combos = widget.combos;
+    final preview = combos.take(5).toList();
+    final typeColor = widget.serverType == 'xtream'
+        ? Colors.deepPurple
+        : widget.serverType == 'mag'
+            ? Colors.blue
+            : Colors.teal;
+
+    // Estimation durée (très approximative : 1 combo ≈ 300ms/thread)
+    final estSec = combos.isEmpty || _threads == 0
+        ? 0
+        : (combos.length * 0.3 / _threads).ceil();
+    final estStr = estSec < 60
+        ? '~${estSec}s'
+        : estSec < 3600
+            ? '~${estSec ~/ 60}m ${estSec % 60}s'
+            : '~${estSec ~/ 3600}h ${(estSec % 3600) ~/ 60}m';
+
     return Scaffold(
       appBar: AppBar(title: Text(t('thread_title'))),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(t('thread_count'), style: const TextStyle(fontSize: 18)),
-            const SizedBox(height: 10),
-            Text('$_threads ${t('threads')}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.cyan)),
-            Slider(
-              value: _threads.toDouble(),
-              min: 1, max: 50, divisions: 49,
-              onChanged: (v) => setState(() => _threads = v.round()),
-            ),
-            
-            const SizedBox(height: 20),
-            Text(
-              widget.useProxies ? '🌐 Mode : Avec Proxies' : '📡 Mode : Sans Proxy (Direct)',
-              style: TextStyle(color: widget.useProxies ? Colors.blue : Colors.green, fontWeight: FontWeight.bold),
-            ),
 
-            const SizedBox(height: 8),
-            InkWell(
-              onTap: _showTelegramDialog,
-              child: Row(
+            // ── Panneau résumé Combos ─────────────────────────
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.deepPurple.withValues(alpha: 0.06),
+                border: Border.all(color: Colors.deepPurple.withValues(alpha: 0.5)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    _telegramEnabled ? '📨 Mode : Telegram Activé' : '🔕 Mode : Telegram Désactivé',
-                    style: TextStyle(color: _telegramEnabled ? Colors.cyan : Colors.grey, fontWeight: FontWeight.bold),
+                  Row(children: [
+                    const Icon(Icons.list_alt, color: Colors.deepPurpleAccent, size: 16),
+                    const SizedBox(width: 8),
+                    const Text('RÉSUMÉ COMBOS', style: TextStyle(color: Colors.deepPurpleAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: typeColor,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(widget.serverType.toUpperCase(),
+                          style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                    ),
+                  ]),
+                  const SizedBox(height: 10),
+
+                  // Total + estimation
+                  Row(children: [
+                    _statBox('Combos', '${combos.length}', Colors.deepPurpleAccent),
+                    const SizedBox(width: 8),
+                    _statBox('Durée estimée', estStr, Colors.cyanAccent),
+                    const SizedBox(width: 8),
+                    _statBox('Threads', '$_threads', Colors.orangeAccent),
+                  ]),
+                  const SizedBox(height: 10),
+
+                  // Serveur
+                  _infoRow(Icons.dns_outlined, 'Portail', widget.server, Colors.yellow),
+                  _infoRow(Icons.person_outline, 'Scanner', widget.scannerName, Colors.white70),
+                  if (widget.comboFileName != null)
+                    _infoRow(Icons.insert_drive_file_outlined, 'Fichier', widget.comboFileName!, Colors.amberAccent),
+                  _infoRow(
+                    widget.useProxies ? Icons.vpn_lock : Icons.wifi,
+                    'Mode',
+                    widget.useProxies ? 'Via Proxy  (${widget.proxyManager.total} dispo)' : 'Direct (sans proxy)',
+                    widget.useProxies ? Colors.blueAccent : Colors.greenAccent,
                   ),
-                  const SizedBox(width: 6),
-                  Icon(Icons.edit, size: 16, color: _telegramEnabled ? Colors.cyan : Colors.grey),
+                  _infoRow(
+                    _telegramEnabled ? Icons.notifications_active : Icons.notifications_off,
+                    'Telegram',
+                    _telegramEnabled ? 'Activé ✓' : 'Désactivé',
+                    _telegramEnabled ? Colors.cyanAccent : Colors.grey,
+                  ),
+
+                  // Aperçu des 5 premiers combos
+                  if (preview.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    const Divider(color: Colors.white12, height: 1),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      const Icon(Icons.preview, size: 13, color: Colors.grey),
+                      const SizedBox(width: 6),
+                      Text('Aperçu des ${preview.length} premiers combos :',
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                    ]),
+                    const SizedBox(height: 4),
+                    ...preview.asMap().entries.map((e) {
+                      final idx = e.key + 1;
+                      final combo = e.value;
+                      final display = combo.length > 42 ? '${combo.substring(0, 42)}…' : combo;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 1.5),
+                        child: Row(children: [
+                          Container(
+                            width: 20, height: 16,
+                            decoration: BoxDecoration(
+                              color: Colors.deepPurple.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Center(
+                              child: Text('$idx',
+                                  style: const TextStyle(color: Colors.deepPurpleAccent, fontSize: 9)),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            display,
+                            style: const TextStyle(
+                              fontFamily: 'monospace', fontSize: 11, color: Colors.white60),
+                          ),
+                        ]),
+                      );
+                    }),
+                    if (combos.length > 5)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '  … et ${combos.length - 5} autres combos',
+                          style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),
 
-            const Spacer(),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => DashboardScreen(
-                    server: widget.server, 
-                    serverType: widget.serverType, 
-                    combos: widget.combos, 
-                    proxyManager: widget.proxyManager, 
-                    threads: _threads, 
-                    language: widget.language,
-                    aiManager: widget.aiManager,
-                    telegram: widget.telegram,
-                    useProxies: widget.useProxies,
-                    scannerName: widget.scannerName, // <-- PROPAGATION
-                  )
-                ));
-              },
-              style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),
-              child: Text(t('start_scan')),
+            const SizedBox(height: 20),
+
+            // ── Slider threads ────────────────────────────────
+            Text(t('thread_count'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Row(children: [
+              Text('$_threads ${t('threads')}',
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
+              const Spacer(),
+              Text(estStr, style: const TextStyle(color: Colors.orangeAccent, fontSize: 13)),
+            ]),
+            Slider(
+              value: _threads.toDouble(),
+              min: 1, max: 50, divisions: 49,
+              activeColor: Colors.cyanAccent,
+              onChanged: (v) => setState(() => _threads = v.round()),
             ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _threadPreset(1, '🐢 Lent'),
+                _threadPreset(10, '⚡ Normal'),
+                _threadPreset(25, '🔥 Rapide'),
+                _threadPreset(50, '🚀 Max'),
+              ],
+            ),
+
+            const SizedBox(height: 20),
+
+            // ── Mode telegram ─────────────────────────────────
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _showTelegramDialog,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _telegramEnabled
+                      ? Colors.cyan.withValues(alpha: 0.08)
+                      : Colors.grey.withValues(alpha: 0.06),
+                  border: Border.all(
+                    color: _telegramEnabled
+                        ? Colors.cyan.withValues(alpha: 0.4)
+                        : Colors.grey.withValues(alpha: 0.2),
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(_telegramEnabled ? Icons.notifications_active : Icons.notifications_off,
+                      color: _telegramEnabled ? Colors.cyanAccent : Colors.grey, size: 18),
+                  const SizedBox(width: 10),
+                  Text(
+                    _telegramEnabled ? 'Telegram Activé — appuyer pour modifier' : 'Configurer Telegram (optionnel)',
+                    style: TextStyle(color: _telegramEnabled ? Colors.cyanAccent : Colors.grey),
+                  ),
+                  const Spacer(),
+                  Icon(Icons.edit, size: 15, color: _telegramEnabled ? Colors.cyanAccent : Colors.grey),
+                ]),
+              ),
+            ),
+
+            const SizedBox(height: 24),
+
+            // ── Boutons démarrer ──────────────────────────────
+            Row(children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => DashboardScreen(
+                        server: widget.server,
+                        serverType: widget.serverType,
+                        combos: widget.combos,
+                        proxyManager: widget.proxyManager,
+                        threads: _threads,
+                        language: widget.language,
+                        aiManager: widget.aiManager,
+                        telegram: widget.telegram,
+                        useProxies: widget.useProxies,
+                        scannerName: widget.scannerName,
+                        comboFileName: widget.comboFileName,
+                        portalEndpoint: widget.portalEndpoint,
+                        forcedUaName: widget.forcedUaName,
+                      ),
+                    ));
+                  },
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(t('start_scan')),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.all(16),
+                    backgroundColor: Colors.green[700],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => DashboardScreen(
+                        server: widget.server,
+                        serverType: widget.serverType,
+                        combos: widget.combos,
+                        proxyManager: widget.proxyManager,
+                        threads: 500,
+                        language: widget.language,
+                        aiManager: widget.aiManager,
+                        telegram: widget.telegram,
+                        useProxies: false,
+                        scannerName: widget.scannerName,
+                        comboFileName: widget.comboFileName,
+                        isExtreme: true,
+                        portalEndpoint: widget.portalEndpoint,
+                        forcedUaName: widget.forcedUaName,
+                      ),
+                    ));
+                  },
+                  icon: const Icon(Icons.bolt, color: Colors.yellowAccent),
+                  label: const Text('EXTRÊME', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.1)),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.all(16),
+                    backgroundColor: const Color(0xFF8B0000),
+                    foregroundColor: Colors.yellowAccent,
+                  ),
+                ),
+              ),
+            ]),
           ],
         ),
       ),
     );
   }
+
+  Widget _threadPreset(int n, String label) {
+    final selected = _threads == n;
+    return GestureDetector(
+      onTap: () => setState(() => _threads = n),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.transparent,
+          border: Border.all(
+            color: selected ? Colors.cyanAccent.withValues(alpha: 0.7) : Colors.grey.withValues(alpha: 0.2),
+          ),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(label,
+            style: TextStyle(
+              fontSize: 11,
+              color: selected ? Colors.cyanAccent : Colors.grey,
+              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+            )),
+      ),
+    );
+  }
+
+  Widget _statBox(String label, String value, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          children: [
+            Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color)),
+            Text(label, style: const TextStyle(fontSize: 9, color: Colors.grey)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoRow(IconData icon, String label, String value, Color valueColor) =>
+      infoRow(icon, label, value, valueColor, labelWidth: 60);
 }

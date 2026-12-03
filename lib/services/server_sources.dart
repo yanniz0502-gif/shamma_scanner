@@ -5,39 +5,65 @@ import 'package:html/parser.dart' as html;
 
 class ServerSources {
   // ==========================================
-  // 1. URLSCAN.IO (Recherche d'URLs)
+  // 1. URLSCAN.IO (Recherche de portails IPTV)
   // ==========================================
-  static Future<List<String>> getUrlsFromUrlscan() async {
+
+  // Signatures connues des portails Stalker/MAG/Xtream dans urlscan
+  static const _queries = [
+    'filename:"usbdisk.js"',
+    'filename:"portal.php" page.url:*/c/*',
+    'page.url:*/stalker_portal/c/*',
+    'page.url:*/get.php?username=* AND page.url:*/get.php?password=*',
+  ];
+
+  static const _blocklist = [
+    'google.', 'facebook.', 'youtube.', 'github.', 'cloudflare.',
+    'amazonaws.', 'microsoft.', 'apple.', 'twitter.', 'instagram.',
+  ];
+
+  static String? _extractPortalBase(String rawUrl) {
     try {
-      // On utilise une requête plus large pour avoir des résultats récents
-      final query = 'filename:"usbdisk.js"';
-      final url = Uri.parse('https://urlscan.io/api/v1/search/?q=${Uri.encodeComponent(query)}&size=100');
-      
-      final response = await http.get(url);
-      if (response.statusCode == 200) {
-        // Décodage du JSON renvoyé par urlscan
-        final Map<String, dynamic> data = jsonDecode(response.body);
-        final List results = data['results'] ?? [];
-        
-        final Set<String> urls = {};
-        for (var result in results) {
-          // On récupère l'URL principale de la tâche
-          if (result['task'] != null && result['task']['url'] != null) {
-            urls.add(result['task']['url']);
-          }
-          // On récupère aussi les URLs listées par urlscan
-          if (result['lists'] != null && result['lists']['urls'] != null) {
-            for (var u in result['lists']['urls']) {
-              urls.add(u.toString());
-            }
+      final uri = Uri.parse(rawUrl.trim());
+      if (!uri.hasScheme || uri.host.isEmpty) return null;
+      final host = uri.host.toLowerCase();
+      if (_blocklist.any((b) => host.contains(b))) return null;
+      final port = uri.hasPort ? ':${uri.port}' : '';
+      return '${uri.scheme}://${uri.host}$port';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<List<String>> getUrlsFromUrlscan() async {
+    final Set<String> seen = {};
+    final List<String> portals = [];
+
+    for (final query in _queries) {
+      try {
+        final endpoint = Uri.parse(
+          'https://urlscan.io/api/v1/search/?q=${Uri.encodeComponent(query)}&size=100',
+        );
+        final response = await http.get(endpoint, headers: {'Accept': 'application/json'}).timeout(const Duration(seconds: 15));
+        if (response.statusCode != 200) continue;
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        for (final r in (data['results'] as List? ?? [])) {
+          for (final src in [
+            r['task']?['url'],
+            r['page']?['url'],
+          ]) {
+            if (src == null) continue;
+            final base = _extractPortalBase(src.toString());
+            if (base != null && seen.add(base)) portals.add(base);
           }
         }
-        return urls.toList();
+      } catch (e) {
+        print('urlscan [$query]: $e');
       }
-    } catch (e) {
-      print('Erreur urlscan: $e');
     }
-    return [];
+
+    portals.sort();
+    return portals;
   }
 
   // ==========================================
@@ -143,8 +169,4 @@ class ServerSources {
     return [];
   }
 
-  /// Compatibilite : ancien appel. Prend desormais un lien en parametre.
-  static Future<List<String>> extractUrlsFromRentry([String? pasteUrl]) {
-    return extractUrlsFromPaste(pasteUrl ?? '');
-  }
 }

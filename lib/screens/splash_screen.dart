@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 class SplashScreen extends StatefulWidget {
   final Widget next;
@@ -20,10 +21,14 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3000))..repeat();
   late final DateTime _t0 = DateTime.now();
   bool _done = false;
+  String _version = '';
 
   @override
   void initState() {
     super.initState();
+    PackageInfo.fromPlatform().then((info) {
+      if (mounted) setState(() => _version = info.version);
+    });
     Future.delayed(const Duration(milliseconds: 3200), () {
       if (mounted) setState(() => _done = true);
     });
@@ -52,7 +57,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                     fit: StackFit.expand,
                     children: [
                       CustomPaint(painter: _BurstPainter(el)),
-                      Center(child: _GlowLogo(t: _c.value, elapsed: el)),
+                      Center(child: _GlowLogo(t: _c.value, elapsed: el, version: _version)),
                     ],
                   );
                 },
@@ -167,7 +172,8 @@ class _GlowLogo extends StatelessWidget {
 
   final double t;
   final double elapsed;
-  const _GlowLogo({required this.t, this.elapsed = 9});
+  final String version;
+  const _GlowLogo({required this.t, this.elapsed = 9, this.version = ''});
 
   @override
   Widget build(BuildContext context) {
@@ -246,10 +252,17 @@ class _GlowLogo extends StatelessWidget {
               opacity: titleA,
               child: Transform.translate(
                 offset: Offset(0, 12 * (1 - titleA)),
-                child: Text(
-                  'SHAMMA SCANNER',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: 6 + 6 * (1 - titleA), color: Colors.white.withValues(alpha: 0.92)),
-                ),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(
+                    'SHAMMA SCANNER',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: 6 + 6 * (1 - titleA), color: Colors.white.withValues(alpha: 0.92)),
+                  ),
+                  if (version.isNotEmpty)
+                    Text(
+                      'v$version',
+                      style: TextStyle(fontSize: 11, letterSpacing: 2, color: Colors.white.withValues(alpha: 0.45)),
+                    ),
+                ]),
               ),
             ),
           ),

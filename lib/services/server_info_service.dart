@@ -1,0 +1,852 @@
+// ignore_for_file: avoid_print
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+
+class ServerInfo {
+  // Réseau
+  final String ip;
+  final int latencyMs;
+  final String serverSoftware;   // nginx, apache, ...
+  final int httpStatus;
+
+  // Géo
+  final String country;
+  final String countryCode;
+  final String region;
+  final String city;
+  final String isp;
+  final String org;
+  final String timezone;
+  final double lat;
+  final double lon;
+
+  // Xtream (optionnel)
+  final int? activeCons;
+  final int? maxCons;
+  final String? xtreamVersion;
+  final String? xtreamTimezone;
+  final String? xtreamTime;
+
+  // Type détecté
+  final String detectedType;   // xtream | mag | unknown
+  final List<String> openPorts;
+  final String panelSoftware;  // XUI, PPH, EVO, Stalker, FalconX, ...
+
+  // Compatibilité MAG UA : nom modèle → code HTTP (0 = pas de réponse)
+  final Map<String, int> uaCompatibility;
+  // Temps de réponse UA en ms : nom modèle → ms (-1 = erreur)
+  final Map<String, int> uaLatencyMs;
+  // Version portail Stalker (si détectée)
+  final String portalVersion;
+  // Chemin portail actif détecté (ex: '/portal.php', '/c/portal.php')
+  final String detectedPortalPath;
+  // UAs observés par URLScan.io pour ce domaine (nom court → meilleur code HTTP)
+  final Map<String, int> urlscanUas;
+
+  /// Type à pré-sélectionner dans ServerTypeScreen.
+  /// Combine detectedType ET panelSoftware pour les cas où les probes
+  /// ont échoué mais la page d'accueil a révélé le panel (PPH, XUI, etc.).
+  /// Priorité MAG si un portail Stalker a été trouvé (detectedPortalPath rempli).
+  String? get suggestedScanType {
+    // Un chemin portail détecté = serveur Stalker → MAG en priorité
+    if (detectedPortalPath.isNotEmpty) return 'mag';
+    if (detectedType == 'mag') return 'mag';
+    if (detectedType == 'xtream') return 'xtream';
+    final ps = panelSoftware.toLowerCase();
+    if (ps.contains('stalker') || ps.contains('ministra') || ps.contains('infinity')) return 'mag';
+    if (ps.isNotEmpty) return 'xtream'; // XUI, PPH, EVO, FalconX → Xtream
+    return null;
+  }
+
+  const ServerInfo({
+    required this.ip,
+    required this.latencyMs,
+    required this.serverSoftware,
+    required this.httpStatus,
+    required this.country,
+    required this.countryCode,
+    required this.region,
+    required this.city,
+    required this.isp,
+    required this.org,
+    required this.timezone,
+    required this.lat,
+    required this.lon,
+    this.activeCons,
+    this.maxCons,
+    this.xtreamVersion,
+    this.xtreamTimezone,
+    this.xtreamTime,
+    required this.detectedType,
+    required this.openPorts,
+    this.panelSoftware = '',
+    this.uaCompatibility = const {},
+    this.uaLatencyMs = const {},
+    this.portalVersion = '',
+    this.detectedPortalPath = '',
+    this.urlscanUas = const {},
+  });
+}
+
+class ServerInfoService {
+  static const _timeout       = Duration(seconds: 15);
+  static const _timeoutFast   = Duration(seconds: 8);  // geo, DNS
+
+  // ── Cache 1 heure ─────────────────────────────────────────────────────────
+  static final Map<String, ServerInfo> _cache = {};
+  static final Map<String, DateTime> _cacheExpiry = {};
+
+  static void invalidateCache([String? url]) {
+    if (url != null) {
+      _cache.remove(_normalize(url));
+      _cacheExpiry.remove(_normalize(url));
+    } else {
+      _cache.clear();
+      _cacheExpiry.clear();
+    }
+  }
+
+  // Tous les modèles MAG à tester (nom court → User-Agent)
+  static const Map<String, String> magUas = {
+    'MAG200':    'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 191 Safari/533.3',
+    'MAG250':    'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 2 rev: 190 Safari/533.3',
+    'MAG254':    'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG254 stbapp ver: 2 rev: 190 Safari/533.3',
+    'MAG256':    'Mozilla/5.0 (Linux; Android 7.0; MAG256 Build/NRD90M) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.125 Safari/537.36',
+    'MAG270':    'Mozilla/5.0 (Linux; Android 7.0; MAG270 Build/NRD90M) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.125 Safari/537.36',
+    'MAG322':    'Mozilla/5.0 (Linux; Android 7.1.2; MAG322 Build/N2G48H) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.125 Safari/537.36',
+    'MAG324':    'Mozilla/5.0 (Linux; Android 7.1.2; MAG324 Build/N2G48H) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.125 Safari/537.36',
+    'MAG349':    'Mozilla/5.0 (Linux; Android 11; MAG349 Build/RKQ1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.212 Safari/537.36',
+    'MAG351':    'Mozilla/5.0 (Linux; Android 11; MAG351 Build/RKQ1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.212 Safari/537.36',
+    'MAG250r200':'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250r200 stbapp ver: 2 rev: 250 Safari/533.3',
+    'MAG254r200':'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG254r200 stbapp ver: 2 rev: 250 Safari/533.3',
+    'Tizen4':    'Mozilla/5.0 (SMART-TV; Linux; Tizen 4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/4.0 TV Safari/538.1',
+    'Tizen5':    'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/5.0 TV Safari/538.1',
+    'MAG250s':   'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250s stbapp ver: 2 rev: 250 Safari/533.3',
+    'MAG254s':   'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG254s stbapp ver: 2 rev: 250 Safari/533.3',
+    'MAG322s':   'Mozilla/5.0 (Linux; Android 7.1.2; MAG322s Build/N2G48H) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.125 Safari/537.36',
+    // Smart TV (non-MAG)
+    'WebOS4':    'Mozilla/5.0 (Web0S; Linux) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/5.6.3 Chrome/56.0.2924.0 Safari/537.36 WebAppManager',
+    'WebOS5':    'Mozilla/5.0 (Web0S; Linux) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/5.9.1 Chrome/61.0.3163.100 Safari/537.36 WebAppManager',
+    'Tizen6':    'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1',
+    'AndroidTV': 'Mozilla/5.0 (Linux; Android 9; SHIELD Android TV Build/PPR1.180610.011) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36',
+    // Navigateurs classiques (passent souvent Cloudflare / WAF)
+    'CF/Safari': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.1 Safari/605.1.15',
+    'Chr.120':   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'VLC':       'VLC/3.0.21 LibVLC/3.0.21',
+    'Formuler':  'Mozilla/5.0 (Linux; Android 9; Formuler Z10 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36',
+  };
+
+  static Future<ServerInfo> analyze(String rawServer) async {
+    final portalHint = _detectPortalFromPath(rawServer);
+    final serverUrl = _normalize(rawServer);
+
+    // ── Cache 1 heure ─────────────────────────────────────────────────────
+    final cached = _cache[serverUrl];
+    final expiry = _cacheExpiry[serverUrl];
+    if (cached != null && expiry != null && DateTime.now().isBefore(expiry)) {
+      return cached;
+    }
+
+    final uri = Uri.parse(serverUrl);
+    final host = uri.host;
+
+    // URLScan.io : UAs observés sur ce domaine (lancé en parallèle dès le départ)
+    final urlscanFuture = _fetchUrlScanUas(host);
+
+    // ── 1. Résolution IP ─────────────────────────────────────
+    String ip = host;
+    try {
+      final addrs = await InternetAddress.lookup(host)
+          .timeout(const Duration(seconds: 5));
+      if (addrs.isNotEmpty) ip = addrs.first.address;
+    } catch (_) {}
+
+    // ── 2. Géolocalisation (ip-api.com, sans clé) ─────────────
+    String country = '?', countryCode = '?', region = '?', city = '?';
+    String isp = '?', org = '?', timezone = '?';
+    double lat = 0, lon = 0;
+    try {
+      final geoRes = await http
+          .get(Uri.parse(
+              'http://ip-api.com/json/$ip?fields=status,country,countryCode,regionName,city,isp,org,timezone,lat,lon'))
+          .timeout(_timeoutFast);
+      if (geoRes.statusCode == 200) {
+        final j = jsonDecode(geoRes.body) as Map<String, dynamic>;
+        if (j['status'] == 'success') {
+          country     = j['country']    ?? '?';
+          countryCode = j['countryCode'] ?? '?';
+          region      = j['regionName'] ?? '?';
+          city        = j['city']       ?? '?';
+          isp         = j['isp']        ?? '?';
+          org         = j['org']        ?? '?';
+          timezone    = j['timezone']   ?? '?';
+          lat         = (j['lat'] as num?)?.toDouble() ?? 0;
+          lon         = (j['lon'] as num?)?.toDouble() ?? 0;
+        }
+      }
+    } catch (_) {}
+
+    // ── 3. Ping / headers du portail ──────────────────────────
+    int latencyMs = -1;
+    String serverSoftware = '?';
+    int httpStatus = 0;
+    final sw = Stopwatch()..start();
+    try {
+      final headRes = await http
+          .head(Uri.parse(serverUrl))
+          .timeout(_timeout);
+      sw.stop();
+      latencyMs      = sw.elapsedMilliseconds;
+      httpStatus     = headRes.statusCode;
+      serverSoftware = headRes.headers['server'] ?? '?';
+    } catch (_) {
+      // HEAD échoue → GET sur la racine
+      try {
+        final getRes = await http
+            .get(Uri.parse(serverUrl))
+            .timeout(_timeout);
+        sw.stop();
+        latencyMs      = sw.elapsedMilliseconds;
+        httpStatus     = getRes.statusCode;
+        serverSoftware = getRes.headers['server'] ?? '?';
+      } catch (_) {
+        sw.stop();
+        latencyMs = sw.elapsedMilliseconds;
+      }
+    }
+
+    // ── 4. Détection type + info Xtream ───────────────────────
+    String detectedType = 'unknown';
+    String panelSoftware = '';
+    int? activeCons, maxCons;
+    String? xtreamVersion, xtreamTimezone, xtreamTime;
+
+    // Récupère la page d'accueil pour détecter les signatures panel
+    String homepageBody = '';
+    Map<String, String> homepageHeaders = {};
+    try {
+      final homeRes = await http.get(Uri.parse(serverUrl)).timeout(_timeout);
+      homepageBody = homeRes.body.toLowerCase();
+      homepageHeaders = homeRes.headers;
+    } catch (_) {}
+
+    // Xtream + Stalker détectés en parallèle
+    bool isXtreamCompat = false;
+    bool isStalkerCompat = false;
+    String _stalkerFoundPath = '';
+    String _stalkerFoundVersion = '';
+
+    await Future.wait([
+      // Xtream : player_api.php retourne server_info ou user_info
+      () async {
+        bool found = false;
+        // Sonde 1 : player_api.php (Xtream standard)
+        try {
+          final xtUrl = '$serverUrl/player_api.php?username=&password=';
+          final xtRes = await http.get(Uri.parse(xtUrl)).timeout(_timeout);
+          // Toute réponse JSON Map venant de player_api.php = Xtream.
+          // Les serveurs légitimes n'exposent JAMAIS ce chemin sans être Xtream.
+          if (xtRes.statusCode == 200 || xtRes.statusCode == 401 ||
+              xtRes.statusCode == 403 || xtRes.statusCode == 404 ||
+              xtRes.statusCode == 512) {
+            try {
+              final j = jsonDecode(xtRes.body);
+              if (j is Map && j.isNotEmpty) {
+                isXtreamCompat = true;
+                found = true;
+                final si = (j['server_info'] as Map<String, dynamic>?) ?? {};
+                activeCons     = _parseInt(si['active_cons']);
+                maxCons        = _parseInt(si['max_connections']);
+                xtreamVersion  = si['server_protocol']?.toString() ?? si['version']?.toString();
+                xtreamTimezone = si['timezone']?.toString();
+                xtreamTime     = si['time_now']?.toString();
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
+        // Sonde 2 : /get.php (certains serveurs Xtream ne répondent qu'à ça)
+        if (!found) {
+          try {
+            final getUrl = '$serverUrl/get.php?username=&password=&type=m3u';
+            final getRes = await http.get(Uri.parse(getUrl)).timeout(_timeout);
+            if (getRes.statusCode == 200) {
+              final body = getRes.body;
+              if (body.startsWith('#EXTM3U') || body.startsWith('#extm3u')
+                  || body.contains('tvg-id') || body.contains('group-title')) {
+                isXtreamCompat = true;
+                found = true;
+              }
+            }
+          } catch (_) {}
+        }
+        // Sonde 3 : /api/index.php (XUI.One)
+        if (!found) {
+          try {
+            final apiUrl = '$serverUrl/api/index.php?username=&password=&action=get_vod_info';
+            final apiRes = await http.get(Uri.parse(apiUrl)).timeout(const Duration(seconds: 8));
+            if (apiRes.statusCode == 200) {
+              try {
+                final j = jsonDecode(apiRes.body);
+                if (j is Map && j.isNotEmpty) {
+                  isXtreamCompat = true;
+                }
+              } catch (_) {}
+            }
+          } catch (_) {}
+        }
+      }(),
+      // Stalker : approche PROTO — version.js sur toutes les bases de portail connues
+      () async {
+        final result = await _detectStalkerPortal(serverUrl, portalHint);
+        if (result.path.isNotEmpty) {
+          isStalkerCompat = true;
+          _stalkerFoundPath = result.path;
+          _stalkerFoundVersion = result.version;
+        }
+      }(),
+    ]);
+
+    // Résoudre le type détecté selon les deux sondes
+    if (isXtreamCompat && isStalkerCompat) {
+      detectedType = 'xtream'; // Xtream est le protocole principal de scan
+    } else if (isXtreamCompat) {
+      detectedType = 'xtream';
+    } else if (isStalkerCompat) {
+      detectedType = 'mag';
+    }
+
+    // ── 4b-bis : ports alternatifs si rien détecté sur port principal ──────
+    final curPort = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+    final altPorts = [8000, 8080, 25461].where((p) => p != curPort).toList();
+    if (!isStalkerCompat && altPorts.isNotEmpty) {
+      final altResults = await Future.wait<({String path, String version})?>(
+        altPorts.map((p) async {
+          final altBase = '${uri.scheme}://$host:$p';
+          final r = await _detectStalkerPortal(altBase, '');
+          return r.path.isNotEmpty ? (path: r.path, version: r.version) : null;
+        }).toList(),
+      );
+      for (final r in altResults) {
+        if (r != null) {
+          isStalkerCompat = true;
+          _stalkerFoundPath = r.path;
+          _stalkerFoundVersion = r.version;
+          break;
+        }
+      }
+    }
+    if (!isXtreamCompat && altPorts.isNotEmpty) {
+      await Future.any([
+        Future.wait(altPorts.map((p) async {
+          try {
+            final altBase = '${uri.scheme}://$host:$p';
+            final xr = await http.get(Uri.parse('$altBase/player_api.php?username=&password='))
+                .timeout(const Duration(seconds: 4));
+            if (xr.statusCode == 200) {
+              final j = jsonDecode(xr.body);
+              if (j is Map && (j.containsKey('server_info') || j.containsKey('user_info'))) {
+                isXtreamCompat = true;
+              }
+            }
+          } catch (_) {}
+        }).toList()),
+        Future.delayed(const Duration(seconds: 5)),
+      ]);
+    }
+
+    // ── 4b. Détection du logiciel de panel ──────────────────────
+    final hp = homepageBody;
+    final xpBy = (homepageHeaders['x-powered-by'] ?? '').toLowerCase();
+    final xpPanel = (homepageHeaders['x-panel'] ?? '').toLowerCase();
+    // Header x-powered-by peut trahir un Stalker même sur un port Xtream
+    final hasStalkerHeader = xpBy.contains('stalker') || xpBy.contains('ministra')
+        || xpPanel.contains('stalker') || xpPanel.contains('ministra');
+
+    // Heuristique domaine : certains noms de domaine révèlent le type de panel
+    final domainLower = uri.host.toLowerCase();
+    if (panelSoftware.isEmpty) {
+      // XUI / XUI.One
+      if (hp.contains('xui.one') || hp.contains('xuione') || hp.contains('xui panel')
+          || xpBy.contains('xui') || xpPanel.contains('xui')
+          || domainLower.contains('xui')) {
+        panelSoftware = 'XUI.One';
+      }
+      // PPH — Perfect Panel Host
+      else if (hp.contains('perfect panel') || hp.contains('perfectpanel')
+          || hp.contains('pph panel') || hp.contains('p-p-h')
+          || domainLower.contains('perfectpanel')) {
+        panelSoftware = 'PPH (Perfect Panel)';
+      }
+      // Panel Infinity
+      else if (hp.contains('panel infinity') || hp.contains('panel-infinity')
+          || hp.contains('panelinfinity')
+          || domainLower.contains('panel-infinity') || domainLower.contains('panelinfinity')) {
+        panelSoftware = 'Panel Infinity';
+      }
+      // EVO Codes
+      else if (hp.contains('evo codes') || hp.contains('evocodes')
+          || hp.contains('evo panel') || xpBy.contains('evo')
+          || domainLower.contains('evocodes') || domainLower.contains('evo-codes')) {
+        panelSoftware = 'EVO Codes';
+      }
+      // FalconX
+      else if (hp.contains('falconx') || hp.contains('falcon codes')
+          || hp.contains('falconxtream') || xpBy.contains('falcon')
+          || domainLower.contains('falconx')) {
+        panelSoftware = 'FalconX';
+      }
+      // MiniStra / Stalker Middleware (page ou header)
+      else if (hp.contains('ministra') || hp.contains('stalker middleware')
+          || hp.contains('infomir') || hasStalkerHeader) {
+        panelSoftware = 'MiniStra (Stalker)';
+      }
+      // Ninja Panel
+      else if (hp.contains('ninja panel') || hp.contains('ninjapanel')
+          || xpBy.contains('ninja') || domainLower.contains('ninja')) {
+        panelSoftware = 'NinjaPanel';
+      }
+      // IPTVPRO / IPTVCPro
+      else if (hp.contains('iptvpro') || hp.contains('iptvcp') || hp.contains('iptvcpro')) {
+        panelSoftware = 'IPTVCPro';
+      }
+      // AHD Codes
+      else if (hp.contains('ahd codes') || hp.contains('ahdcodes')
+          || xpBy.contains('ahd')) {
+        panelSoftware = 'AHD Codes';
+      }
+      // Giga Panel / GigaStream
+      else if (hp.contains('giga panel') || hp.contains('gigapanel')
+          || hp.contains('gigastream') || domainLower.contains('gigapanel')) {
+        panelSoftware = 'GigaPanel';
+      }
+      // Liveproxy / LiveXtream
+      else if (hp.contains('liveproxy') || hp.contains('live-proxy')
+          || hp.contains('livextream') || domainLower.contains('liveproxy')) {
+        panelSoftware = 'LiveProxy';
+      }
+      // Xtream Codes classic (reconnu via API mais pas de panel identifié)
+      else if (isXtreamCompat) {
+        // Vérifier XUI via /api/
+        try {
+          final apiRes = await http.get(Uri.parse('$serverUrl/api/')).timeout(const Duration(seconds: 4));
+          if (apiRes.statusCode != 404 && apiRes.body.toLowerCase().contains('xui')) {
+            panelSoftware = 'XUI.One';
+          }
+        } catch (_) {}
+        if (panelSoftware.isEmpty) {
+          // Dual Xtream + Stalker ?
+          panelSoftware = isStalkerCompat ? 'Xtream + Stalker' : 'Xtream Codes';
+        }
+      }
+      // Stalker pur (pas Xtream)
+      else if (isStalkerCompat) {
+        panelSoftware = hasStalkerHeader ? 'MiniStra (Stalker)' : 'Stalker Portal';
+      }
+    }
+
+    // Si panel déjà identifié mais dual détecté, annoter
+    if (isStalkerCompat && isXtreamCompat
+        && panelSoftware.isNotEmpty
+        && !panelSoftware.contains('Stalker')
+        && !panelSoftware.contains('Xtream')) {
+      panelSoftware = '$panelSoftware + Stalker';
+    }
+
+    // ── Heuristique de dernier recours ───────────────────────────────────────
+    // Si rien n'a été détecté mais que le serveur répond HTTP 200 sur un port
+    // typiquement IPTV (8000, 25461, 8080), il y a de fortes chances que ce
+    // soit un panel Xtream non identifié par signature.
+    if (panelSoftware.isEmpty && detectedType == 'unknown' && httpStatus == 200) {
+      const iptv_ports = {8000, 25461, 8080, 2082};
+      final serverPort = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+      if (iptv_ports.contains(serverPort)) {
+        panelSoftware = 'Xtream (inconnu)';
+        isXtreamCompat = true;
+        detectedType = 'xtream';
+      }
+    }
+
+    // ── 5. Scan des ports courants (TCP connect) ──────────────
+    final ports = [80, 8080, 25461, 8000, 443, 2082];
+    final openPorts = <String>[];
+    await Future.wait(ports.map((port) async {
+      try {
+        final sock = await Socket.connect(ip, port,
+            timeout: const Duration(seconds: 3));
+        sock.destroy();
+        openPorts.add('$port');
+      } catch (_) {}
+    }));
+    openPorts.sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+
+    // ── 6. Matrice compatibilité UA MAG (Stalker ET Xtream) ──
+    final uaCompat = <String, int>{};
+    final uaLatency = <String, int>{};
+    String portalVersion = '';
+    String activePortalPath = '';
+
+    // URL cible pour le test UA : portail Stalker si détecté, sinon player_api Xtream, sinon racine
+    if (isStalkerCompat) {
+      activePortalPath = _stalkerFoundPath.isNotEmpty ? _stalkerFoundPath : '/portal.php';
+      portalVersion = _stalkerFoundVersion;
+
+      // Si version non trouvée via version.js, essayer le handshake
+      if (portalVersion.isEmpty) {
+        try {
+          final vUrl = '$serverUrl$activePortalPath?action=handshake&type=stb&token=&JsHttpRequest=1-xml';
+          final vRes = await http.get(Uri.parse(vUrl),
+              headers: {'User-Agent': magUas['MAG254']!})
+              .timeout(const Duration(seconds: 5));
+          if (vRes.statusCode == 200) {
+            final j = jsonDecode(vRes.body) as Map<String, dynamic>? ?? {};
+            final js = j['js'] as Map<String, dynamic>? ?? {};
+            portalVersion = js['version']?.toString() ?? '';
+          }
+        } catch (_) {}
+      }
+    } else if (isXtreamCompat) {
+      activePortalPath = '/player_api.php';
+    } else {
+      activePortalPath = '/';
+    }
+
+    // Test UA en parallèle pour tout type de serveur détecté
+    // GET (pas HEAD) : beaucoup de portails Stalker rejettent HEAD sur .php
+    if (isStalkerCompat || isXtreamCompat) {
+      await Future.wait(magUas.entries.map((entry) async {
+        final sw2 = Stopwatch()..start();
+        try {
+          final r = await http.get(
+            Uri.parse('$serverUrl$activePortalPath'),
+            headers: {'User-Agent': entry.value},
+          ).timeout(const Duration(seconds: 8));
+          sw2.stop();
+          uaCompat[entry.key] = r.statusCode;
+          uaLatency[entry.key] = sw2.elapsedMilliseconds;
+        } catch (_) {
+          sw2.stop();
+          uaCompat[entry.key] = 0;
+          uaLatency[entry.key] = -1;
+        }
+      }));
+    }
+
+    final urlscanUas = await urlscanFuture;
+
+    final result = ServerInfo(
+      ip: ip,
+      latencyMs: latencyMs,
+      serverSoftware: serverSoftware,
+      httpStatus: httpStatus,
+      country: country,
+      countryCode: countryCode,
+      region: region,
+      city: city,
+      isp: isp,
+      org: org,
+      timezone: timezone,
+      lat: lat,
+      lon: lon,
+      activeCons: activeCons,
+      maxCons: maxCons,
+      xtreamVersion: xtreamVersion,
+      xtreamTimezone: xtreamTimezone,
+      xtreamTime: xtreamTime,
+      detectedType: detectedType,
+      openPorts: openPorts,
+      panelSoftware: panelSoftware,
+      uaCompatibility: uaCompat,
+      uaLatencyMs: uaLatency,
+      portalVersion: portalVersion,
+      detectedPortalPath: activePortalPath,
+      urlscanUas: urlscanUas,
+    );
+    // Stocker en cache 1 heure
+    _cache[serverUrl] = result;
+    _cacheExpiry[serverUrl] = DateTime.now().add(const Duration(hours: 1));
+    return result;
+  }
+
+  /// Approche PROTO/ScannerV5 : version.js + xpcom.common.js en parallèle sur
+  /// toutes les bases connues. Retourne le chemin portail détecté et la version.
+  static Future<({String path, String version})> _detectStalkerPortal(
+      String origin, String portalHint) async {
+    const hdr = <String, String>{
+      'User-Agent': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 2 rev: 250 Safari/533.3',
+      'Accept': '*/*',
+      'Connection': 'keep-alive',
+    };
+
+    // (baseSuffix, defaultPortalPath) — ordre = priorité
+    final bases = <(String, String)>[
+      // ── Bases PROTO.2026.py ───────────────────────────────────────────────
+      ('', '/c/portal.php'),
+      ('/stalker_portal', '/stalker_portal/server/load.php'),
+      ('/magportal', '/magportal/portal.php'),
+      ('/portalstb', '/portalstb/portal.php'),
+      ('/maglove', '/maglove/portal.php'),
+      ('/magaccess', '/magaccess/portal.php'),
+      ('/client', '/client/portal.php'),
+      ('/ministra', '/ministra/portal.php'),
+      ('/portalmega', '/portalmega/portal.php'),
+      ('/rmxportal', '/rmxportal/portal.php'),
+      ('/cmdforex', '/cmdforex/portal.php'),
+      ('/powerfull', '/powerfull/portal.php'),
+      ('/blowportal', '/blowportal/portal.php'),
+      ('/bStream', '/bStream/portal.php'),
+      ('/delko', '/delko/portal.php'),
+      ('/Link_OK', '/Link_OK/portal.php'),
+      ('/magLoad', '/magLoad/portal.php'),
+      ('/ghandi_portal', '/ghandi_portal/portal.php'),
+      ('/extraportal', '/extraportal.php'),
+      ('/k', '/k/portal.php'),
+      ('/p', '/p/portal.php'),
+      // ── Bases supplémentaires ScannerV5 ──────────────────────────────────
+      ('/cp', '/cp/server/load.php'),
+      ('/emu', '/emu/server/load.php'),
+      ('/emu2', '/emu2/server/load.php'),
+      ('/korisnici', '/korisnici/server/load.php'),
+      ('/serveur', '/serveur/load.php'),
+      ('/tek', '/tek/server/load.php'),
+      ('/xyc', '/xyc/server/load.php'),
+      ('/nettvmag', '/nettvmag/portal.php'),
+      ('/BoSSxxxx', '/BoSSxxxx/portal.php'),
+      ('/Link_Ok', '/Link_Ok/portal.php'),
+    ];
+
+    if (portalHint.isNotEmpty) {
+      final cIdx = portalHint.indexOf('/c/');
+      final hintBase = cIdx > 0 ? portalHint.substring(0, cIdx) : '';
+      bases.removeWhere((b) => b.$1 == hintBase);
+      bases.insert(0, (hintBase, portalHint));
+    }
+
+    final versionRx = RegExp(r'''(?:version|ver)["'\s:=]+([0-9]+\.[0-9]+(?:\.[0-9]+)?)''');
+
+    // ── 1. Sondes version.js + xpcom.common.js en parallèle ───────────────
+    // ScannerV5 "Step 0: Prefetch /c/ + /c/version.js + /c/xpcom.common.js"
+    final probeResults = await Future.wait<({String path, String version})?>(
+      bases.map((entry) async {
+        final (baseSuffix, defaultPortalPath) = entry;
+        try {
+          final fetches = await Future.wait([
+            http.get(Uri.parse('$origin$baseSuffix/c/version.js'), headers: hdr)
+                .timeout(const Duration(seconds: 4)),
+            http.get(Uri.parse('$origin$baseSuffix/c/xpcom.common.js'), headers: hdr)
+                .timeout(const Duration(seconds: 4)),
+          ]);
+          final vjsOk = fetches[0].statusCode == 200;
+          final xpcomOk = fetches[1].statusCode == 200;
+          if (!vjsOk && !xpcomOk) return null;
+
+          // Version extraite depuis version.js (regex + fallback split)
+          String version = '';
+          if (vjsOk) {
+            final body = fetches[0].body;
+            final m = versionRx.firstMatch(body);
+            if (m != null) {
+              version = m.group(1) ?? '';
+            } else if (body.contains("ver='")) {
+              version = body.split("ver='")[1].split("'")[0].trim();
+            } else if (body.contains('ver="')) {
+              version = body.split('ver="')[1].split('"')[0].trim();
+            }
+          }
+
+          // Lire <title> de /c/ pour affiner portal.php vs server/load.php
+          String portalPath = defaultPortalPath;
+          try {
+            final tr = await http.get(Uri.parse('$origin$baseSuffix/c/'), headers: hdr)
+                .timeout(const Duration(seconds: 3));
+            if (tr.body.contains('<title>')) {
+              final title = tr.body
+                  .split('<title>')[1]
+                  .split('</title>')[0]
+                  .toLowerCase();
+              if (title.contains('stalker')) {
+                portalPath = baseSuffix.isEmpty
+                    ? '/server/load.php'
+                    : '$baseSuffix/server/load.php';
+              }
+            }
+          } catch (_) {}
+
+          return (path: portalPath, version: version);
+        } catch (_) {
+          return null;
+        }
+      }).toList(),
+    );
+
+    for (final r in probeResults) {
+      if (r != null) return r;
+    }
+
+    // ── 2. Repli : handshake MAG sur chemins communs (parallèle) ──────────
+    final fallbackPaths = <String>[
+      if (portalHint.isNotEmpty) portalHint,
+      '/portal.php',
+      '/c/portal.php',
+      '/stalker_portal/server/load.php',
+      '/stalker_portal/load.php',
+      '/c/server/load.php',
+      '/server/load.php',
+      '/load.php',
+      '/cp/server/load.php',
+      '/emu/server/load.php',
+      '/korisnici/server/load.php',
+    ];
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final fallbackResults = await Future.wait<String?>(
+      fallbackPaths.map((path) async {
+        try {
+          final handshakes = await Future.wait([
+            http.get(Uri.parse('$origin$path?action=handshake&type=stb&token=&JsHttpRequest=1-xml'),
+                    headers: hdr)
+                .timeout(const Duration(seconds: 5))
+                .catchError((_) => http.Response('', 0)),
+            http.get(Uri.parse('$origin$path?action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$ts'),
+                    headers: hdr)
+                .timeout(const Duration(seconds: 5))
+                .catchError((_) => http.Response('', 0)),
+          ]);
+          for (final r in handshakes) {
+            if ((r.statusCode == 200 || r.statusCode == 512) &&
+                (r.body.contains('"token"') || r.body.contains('"js"'))) {
+              return path;
+            }
+          }
+        } catch (_) {}
+        return null;
+      }).toList(),
+    );
+    for (final found in fallbackResults) {
+      if (found != null) return (path: found, version: '');
+    }
+
+    return (path: '', version: '');
+  }
+
+  static String _normalize(String raw) {
+    var s = raw.trim();
+    if (!s.startsWith('http://') && !s.startsWith('https://')) {
+      s = 'http://$s';
+    }
+    // Garder SEULEMENT l'origine (scheme + host + port).
+    // Les chemins comme /c/ ou /stalker_portal/ font partie du portail,
+    // pas de la clé de cache — et les ajouter aux sondes les duplique.
+    try {
+      final uri = Uri.parse(s);
+      final isDefault = (uri.scheme == 'http' && uri.port == 80) ||
+                        (uri.scheme == 'https' && uri.port == 443);
+      if (uri.hasPort && !isDefault) {
+        return '${uri.scheme}://${uri.host}:${uri.port}';
+      }
+      return '${uri.scheme}://${uri.host}';
+    } catch (_) {
+      return s.replaceAll(RegExp(r'/+$'), '');
+    }
+  }
+
+  /// Extrait un chemin de portail depuis l'URL saisie par l'utilisateur.
+  /// Exemple : "http://server:port/c/" → "/c/portal.php"
+  ///           "http://server:port/portal.php" → "/portal.php"
+  ///           "http://server:port" → ""
+  static String _detectPortalFromPath(String raw) {
+    try {
+      var s = raw.trim();
+      if (!s.startsWith('http://') && !s.startsWith('https://')) {
+        s = 'http://$s';
+      }
+      final path = Uri.parse(s).path.replaceAll(RegExp(r'/+$'), '');
+      if (path.isEmpty) return '';
+      if (path.endsWith('.php')) return path;
+      return '$path/portal.php';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static int? _parseInt(dynamic v) {
+    if (v == null) return null;
+    return int.tryParse(v.toString());
+  }
+
+  /// Interroge URLScan.io pour récupérer les UAs observés sur ce domaine.
+  /// Retourne: nom court → meilleur code HTTP observé (200 prioritaire sur 5xx).
+  static Future<Map<String, int>> _fetchUrlScanUas(String host) async {
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('https://urlscan.io/api/v1/search/?q=domain:$host&size=50'),
+            headers: {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return {};
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final rawResults = data['results'];
+      if (rawResults is! List) return {};
+
+      final uaMap = <String, int>{};
+      for (final item in rawResults) {
+        final ua = item['task']?['useragent']?.toString() ?? '';
+        if (ua.isEmpty) continue;
+        final statusStr = item['page']?['status']?.toString() ?? '0';
+        final status = int.tryParse(statusStr) ?? 0;
+        final name = _uaShortName(ua);
+        final existing = uaMap[name];
+        // Garder le meilleur statut (succès > erreur)
+        if (existing == null ||
+            (status > 0 && status < 400 && !(existing > 0 && existing < 400))) {
+          uaMap[name] = status;
+        }
+      }
+      return uaMap;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Nom court lisible à partir d'un User-Agent brut.
+  static String _uaShortName(String ua) {
+    // Correspondance exacte avec nos UA connus
+    for (final e in magUas.entries) {
+      if (e.value == ua) return e.key;
+    }
+    if (ua.startsWith('VLC/')) return 'VLC';
+    final magM = RegExp(r'(MAG\d+[a-zA-Z]*)').firstMatch(ua);
+    if (magM != null) return magM.group(1)!;
+    if (ua.contains('Formuler')) return 'Formuler';
+    if (ua.contains('FireTV') || ua.contains('AFTM') || ua.contains('Amazon')) return 'FireTV';
+    if (ua.contains('Tizen')) {
+      final tM = RegExp(r'Tizen (\d+)').firstMatch(ua);
+      return 'Tizen${tM?.group(1) ?? ''}';
+    }
+    if (ua.contains('Web0S') || ua.contains('WebOS')) return 'WebOS';
+    final chrM = RegExp(r'Chrome/(\d+)').firstMatch(ua);
+    if (chrM != null && ua.contains('Mobile')) return 'Chr.m/${chrM.group(1)}';
+    if (chrM != null) return 'Chr.${chrM.group(1)}';
+    if (ua.contains('Firefox/')) {
+      final ffM = RegExp(r'Firefox/(\d+)').firstMatch(ua);
+      return 'FF.${ffM?.group(1) ?? '?'}';
+    }
+    if (ua.contains('Safari/') && ua.contains('Version/')) {
+      final sfM = RegExp(r'Version/(\d+)').firstMatch(ua);
+      return 'Safari${sfM?.group(1) ?? ''}';
+    }
+    if (ua.startsWith('python')) return 'python';
+    if (ua.contains('bot') || ua.contains('Bot') || ua.contains('spider')) return 'Bot';
+    if (ua.contains('curl')) return 'curl';
+    final clean = ua.replaceAll(RegExp(r'[^a-zA-Z0-9./]'), '');
+    return clean.length > 12 ? clean.substring(0, 12) : clean;
+  }
+
+  /// Drapeau emoji à partir du code pays ISO-2
+  static String flagEmoji(String code) {
+    if (code.length != 2) return '';
+    final a = code.toUpperCase().codeUnitAt(0) - 0x41 + 0x1F1E6;
+    final b = code.toUpperCase().codeUnitAt(1) - 0x41 + 0x1F1E6;
+    return String.fromCharCode(a) + String.fromCharCode(b);
+  }
+}

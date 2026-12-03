@@ -3,8 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:async';
+import 'package:url_launcher/url_launcher.dart';
 import '../services/translations.dart';
 import '../services/scanner_service.dart';
+import '../services/tmdb_service.dart';
+import '../widgets/iptv_controls_overlay.dart';
 
 /// Mini lecteur integre (media_kit / libmpv = moteur type VLC).
 /// Lit le MPEG-TS live des portails MAG la ou ExoPlayer calait.
@@ -55,7 +59,34 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
   bool _triedHttpFallback = false;
   bool _hasRealPlayback = false;
   String _currentType = 'itv'; // itv (live) / vod / series -> change les controles
-  double _rate = 1.0;
+
+  // ── Overlay IPTV ─────────────────────────────────────────────────────────
+  BoxFit _videoFit = BoxFit.contain;
+  String _currentLogo = '';
+  String _currentCmd = '';
+
+  // EPG
+  Map<String, dynamic>? _epgNow;
+  Map<String, dynamic>? _epgNext;
+  bool _epgLoading = false;
+  int _currentChIdx = -1; // index dans la liste itv courante
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  // ── Historique des chaînes (10 max, plus récent en tête) ─────────────────
+  final List<Map<String, String>> _channelHistory = [];
+
+  // ── Favoris ───────────────────────────────────────────────────────────────
+  Set<String> _favorites = {};
+
+  // ── Sleep timer ───────────────────────────────────────────────────────────
+  Timer? _sleepTimer;
+  int _sleepRemaining = 0; // secondes restantes, 0 = off
+
+  // Cache de futures TMDB pour éviter les requêtes dupliquées lors des rebuild.
+  final Map<String, Future<String?>> _posterFutures = {};
+  Future<String?> _poster(String name, bool isSeries) =>
+      _posterFutures.putIfAbsent('${isSeries ? 'tv' : 'mv'}:$name',
+          () => TmdbService.posterUrl(name, isSeries: isSeries));
 
   Future<void> _seekBy(int seconds) async {
     var target = _player.state.position + Duration(seconds: seconds);
@@ -63,16 +94,56 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     await _player.seek(target);
   }
 
-  void _cycleRate() {
-    const rates = [1.0, 1.5, 2.0, 0.5];
-    final i = (rates.indexOf(_rate) + 1) % rates.length;
-    _rate = rates[i];
-    _player.setRate(_rate);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${_rate}x'), duration: const Duration(milliseconds: 900)),
-      );
+  Future<void> _openExternal() async {
+    final uri = Uri.parse(widget.streamUrl);
+    // Essaye d'abord avec un lecteur non-navigateur (VLC, MX Player…)
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalNonBrowserApplication);
+    } else {
+      // Fallback : ouvre avec n'importe quelle app (navigateur inclus)
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
+  }
+
+  List<Map<String, String>> get _itvChannels {
+    final data = _tabData['itv'];
+    return (data?['channels'] as List?)?.cast<Map<String, String>>()
+        ?? widget.channels ?? [];
+  }
+
+  Future<void> _fetchEpg(String chId) async {
+    if (widget.scanner == null || widget.host == null || widget.token == null || chId.isEmpty) return;
+    setState(() { _epgLoading = true; _epgNow = null; _epgNext = null; });
+    try {
+      final res = await widget.scanner!.getMagEpg(
+        host: widget.host!,
+        serv: widget.serv ?? '',
+        mac: widget.mac ?? '',
+        token: widget.token!,
+        chId: chId,
+      );
+      if (mounted) setState(() {
+        _epgNow  = res['now']  != null ? Map<String, dynamic>.from(res['now']  as Map) : null;
+        _epgNext = res['next'] != null ? Map<String, dynamic>.from(res['next'] as Map) : null;
+        _epgLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _epgLoading = false);
+    }
+  }
+
+  Future<void> _zapPrev() async {
+    final chans = _itvChannels;
+    if (chans.isEmpty || _currentChIdx <= 0) return;
+    _currentChIdx--;
+    await _zapTo(chans[_currentChIdx]);
+  }
+
+  Future<void> _zapNext() async {
+    final chans = _itvChannels;
+    if (chans.isEmpty || _currentChIdx < 0 || _currentChIdx >= chans.length - 1) return;
+    _currentChIdx++;
+    await _zapTo(chans[_currentChIdx]);
   }
 
   // Onglets de contenu : itv (TV), vod (Films), series (Series).
@@ -121,7 +192,16 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     _player = Player();
     _controller = VideoController(_player);
     _listenErrors();
+    _loadFavorites();
     _openUrl(widget.streamUrl);
+    // Initialiser l'index de la 1ère chaîne et son EPG
+    if (widget.channels != null && widget.channels!.isNotEmpty) {
+      _currentChIdx = 0;
+      final first = widget.channels!.first;
+      if (first['id']?.isNotEmpty == true) {
+        Future.delayed(const Duration(seconds: 2), () => _fetchEpg(first['id']!));
+      }
+    }
   }
 
   Future<void> _loadTab(String type) async {
@@ -324,11 +404,33 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
 
   Future<void> _zapTo(Map<String, String> ch) async {
     if (!_hasChannels || _zapping) return;
-    Navigator.of(context).maybePop(); // ferme le drawer
+    // Ferme le drawer si ouvert, sans quitter l'écran.
+    if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+      _scaffoldKey.currentState!.closeDrawer();
+    }
+    // Pousse la chaîne courante dans l'historique avant de zapper
+    if (_currentCmd.isNotEmpty && _currentTitle != null) {
+      final entry = {
+        'name': _currentTitle ?? '',
+        'cmd': _currentCmd,
+        'type': _currentType,
+        'logo': _currentLogo,
+      };
+      _channelHistory.removeWhere((h) => h['cmd'] == _currentCmd);
+      _channelHistory.insert(0, entry);
+      if (_channelHistory.length > 10) _channelHistory.removeLast();
+    }
+    // Mettre à jour l'index dans la liste itv
+    final chans = _itvChannels;
+    final idx = chans.indexWhere((c) => c['cmd'] == ch['cmd']);
+    if (idx >= 0) _currentChIdx = idx;
     setState(() {
       _zapping = true;
       _currentTitle = ch['name'];
       _currentType = ch['type'] ?? 'itv';
+      _currentLogo = ch['logo']?.toString() ?? '';
+      _currentCmd = ch['cmd']?.toString() ?? ch['name']?.toString() ?? '';
+      _epgNow = null; _epgNext = null;
     });
     try {
       final url = await widget.scanner!.createMagStreamUrl(
@@ -348,10 +450,21 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
         }
       } else {
         await _openUrl(url);
+        // Fetch EPG après lecture réussie (en arrière-plan, non bloquant)
+        if ((ch['type'] ?? 'itv') == 'itv') {
+          _fetchEpg(ch['id'] ?? '');
+        }
       }
     } finally {
       if (mounted) setState(() => _zapping = false);
     }
+  }
+
+  void _zapToIndex(int i) {
+    final channels = (_tabData[_tab]?['channels'] as List?)?.cast<Map<String, String>>() ?? const [];
+    if (i < 0 || i >= channels.length) return;
+    _currentChIdx = i;
+    _zapTo(channels[i]);
   }
 
   // Une serie : on charge ses episodes et on les affiche pour choisir.
@@ -431,6 +544,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _player.dispose();
     super.dispose();
   }
@@ -487,13 +601,21 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     final hidden = _hidden;
     final visibleCats = cats.where((c) => !hidden.contains(c)).toList();
 
-    // Groupes = "Tout" + categories visibles du portail.
-    final groups = <String>[t('mp_all'), ...visibleCats];
+    // Groupes = "⭐ Favoris" (si dispo) + "Tout" + categories visibles.
+    final favKey = '⭐ ${t('mp_all')}';
+    final hasFavs = _favorites.isNotEmpty &&
+        chans.any((c) => _favorites.contains(c['cmd'] ?? c['name']));
+    final groups = <String>[
+      if (hasFavs) favKey,
+      t('mp_all'), ...visibleCats,
+    ];
     final currentGroup = _selectedCat ?? t('mp_all');
-    // "Tout" exclut les chaines des groupes masques.
-    final shown = (_selectedCat == null)
-        ? chans.where((c) => !hidden.contains(c['category'] ?? 'Autres')).toList()
-        : (byCat[_selectedCat] ?? const []);
+    // "Tout" exclut les chaines des groupes masques. "Favoris" filtre.
+    final shown = _selectedCat == favKey
+        ? chans.where((c) => _favorites.contains(c['cmd'] ?? c['name'])).toList()
+        : (_selectedCat == null)
+            ? chans.where((c) => !hidden.contains(c['category'] ?? 'Autres')).toList()
+            : (byCat[_selectedCat] ?? const []);
 
     // Colonne gauche : groupes (style TiviMate).
     Widget groupRow(String g) {
@@ -523,6 +645,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     }
 
     // Colonne droite : chaines du groupe courant.
+    final showPosters = _tab == 'vod' || _tab == 'series';
     Widget channelRow(Map<String, String> ch, int index) {
       final selected = ch['name'] == _currentTitle;
       // Une serie (dossier d'episodes) : fleche ">" et ouvre les episodes.
@@ -531,21 +654,107 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
         onTap: () => isSerie ? _openEpisodes(ch) : _zapTo(ch),
         child: Container(
           color: selected ? accent.withValues(alpha: 0.12) : Colors.transparent,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          padding: EdgeInsets.symmetric(
+              horizontal: 10, vertical: showPosters ? 5 : 11),
           child: Row(
             children: [
-              SizedBox(width: 30,
-                  child: selected
-                      ? Icon(Icons.play_arrow, size: 18, color: accent)
-                      : Text('${index + 1}',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey))),
+              // ── Affiche TMDB (VOD / Séries uniquement) ──────────────
+              if (showPosters)
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: GestureDetector(
+                    onTap: () => _showTmdbDetail(ch, _tab == 'series'),
+                    child: FutureBuilder<String?>(
+                      future: _poster(ch['name'] ?? '', _tab == 'series'),
+                      builder: (_, snap) {
+                        final url = snap.data;
+                        if (url != null) {
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: Image.network(
+                              url,
+                              width: 38, height: 56,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) =>
+                                  _posterPlaceholder(isSerie),
+                            ),
+                          );
+                        }
+                        if (snap.connectionState == ConnectionState.waiting) {
+                          return SizedBox(
+                            width: 38, height: 56,
+                            child: Center(
+                              child: SizedBox(
+                                width: 16, height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 1.5,
+                                    color: accent.withValues(alpha: 0.5)),
+                              ),
+                            ),
+                          );
+                        }
+                        return _posterPlaceholder(isSerie);
+                      },
+                    ),
+                  ),
+                )
+              else
+                (() {
+                  final logo = ch['logo'] ?? '';
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: logo.isNotEmpty
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(3),
+                            child: Image.network(logo,
+                                width: 36, height: 24,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) =>
+                                    Icon(Icons.live_tv, size: 18,
+                                        color: selected ? accent : Colors.white24)),
+                          )
+                        : (selected
+                            ? Icon(Icons.play_arrow, size: 18, color: accent)
+                            : const Icon(Icons.live_tv, size: 18, color: Colors.white24)),
+                  );
+                })(),
               Expanded(
-                child: Text(ch['name'] ?? 'Chaine', maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5,
-                        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                        color: selected ? accent : null)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(ch['name'] ?? 'Chaine',
+                        maxLines: showPosters ? 2 : 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13,
+                            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                            color: selected ? accent : null)),
+                    if (selected && showPosters)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(Icons.play_arrow, size: 14, color: accent),
+                      ),
+                  ],
+                ),
               ),
-              if (isSerie) const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
+              if (isSerie)
+                const Icon(Icons.chevron_right, size: 18, color: Colors.grey)
+              else
+                GestureDetector(
+                  onTap: () => _toggleFavorite(ch['cmd'] ?? ch['name'] ?? ''),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: Icon(
+                      _favorites.contains(ch['cmd'] ?? ch['name'])
+                          ? Icons.star_rounded
+                          : Icons.star_outline_rounded,
+                      size: 18,
+                      color: _favorites.contains(ch['cmd'] ?? ch['name'])
+                          ? Colors.amber
+                          : Colors.grey.shade600,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -555,7 +764,11 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     final w = MediaQuery.of(context).size.width;
     return Drawer(
       width: w * 0.92 > 460 ? 460 : w * 0.92,
-      child: SafeArea(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: Container(
+        color: const Color(0xD90D1A2A), // 85 % opaque
+        child: SafeArea(
         child: Column(
           children: [
             Padding(
@@ -577,6 +790,10 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
               _tabButton('vod', t('mp_tab_films'), Icons.movie_outlined),
               _tabButton('series', t('mp_tab_series'), Icons.video_library_outlined),
             ]),
+            const Divider(height: 1),
+            // ── EPG (programme en cours) ─────────────────────────
+            if (_tab == 'itv' && (_epgNow != null || _epgLoading))
+              _buildEpgBar(),
             const Divider(height: 1),
             Expanded(
               child: _tabLoading
@@ -613,70 +830,139 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
-  // Controles du lecteur, selon le type de contenu :
-  //  - live (itv) : pas de barre de progression (supprime la "ligne verte").
-  //  - film/serie (vod/series) : barre + saut -10s/+10s + vitesse.
-  MaterialVideoControlsThemeData _controlsTheme({required bool live}) {
-    if (live) {
-      return const MaterialVideoControlsThemeData(
-        displaySeekBar: false,
-        automaticallyImplySkipNextButton: false,
-        automaticallyImplySkipPreviousButton: false,
-        bottomButtonBar: [
-          MaterialPlayOrPauseButton(),
-          Spacer(),
-          MaterialFullscreenButton(),
-        ],
+  String _fmtSleep(int s) {
+    final m = s ~/ 60, sec = s % 60;
+    return m > 0 ? '${m}m${sec.toString().padLeft(2, '0')}' : '${sec}s';
+  }
+
+  void _showTmdbDetail(Map<String, String> ch, bool isSeries) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _TmdbDetailSheet(ch: ch, isSeries: isSeries, onPlay: () {
+        Navigator.of(context).pop();
+        _zapTo(ch);
+      }),
+    );
+  }
+
+  Widget _posterPlaceholder(bool isSerie) => Container(
+        width: 38, height: 56,
+        decoration: BoxDecoration(
+          color: Colors.white10,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Icon(isSerie ? Icons.video_library_outlined : Icons.movie_outlined,
+            size: 20, color: Colors.white30),
+      );
+
+  Widget _buildEpgBar() {
+    if (_epgLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+        child: Row(children: [
+          SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+          SizedBox(width: 8),
+          Text('EPG...', style: TextStyle(fontSize: 11, color: Colors.grey)),
+        ]),
       );
     }
+    final now = _epgNow;
+    if (now == null) return const SizedBox.shrink();
+    final progress = (now['progress'] as double? ?? 0.0);
+    final timeFrom = now['timeFrom'] as String? ?? '';
+    final timeTo   = now['timeTo']   as String? ?? '';
+    final name     = now['name']     as String? ?? '';
+    final nextName = (_epgNext?['name'] as String?) ?? '';
+    final nextTime = (_epgNext?['timeFrom'] as String?) ?? '';
     final accent = Theme.of(context).colorScheme.primary;
-    return MaterialVideoControlsThemeData(
-      automaticallyImplySkipNextButton: false,
-      automaticallyImplySkipPreviousButton: false,
-      seekOnDoubleTap: true,
-      // Barre de progression facon Netflix, bien visible.
-      displaySeekBar: true,
-      seekBarHeight: 4.5,
-      seekBarMargin: const EdgeInsets.fromLTRB(16, 0, 16, 2),
-      seekBarThumbSize: 16,
-      seekBarThumbColor: accent,
-      seekBarColor: Colors.white24,
-      seekBarPositionColor: accent,
-      seekBarBufferColor: Colors.white38,
-      // Boutons centraux : -10s / play-pause / +10s (au lieu de prec/suiv).
-      primaryButtonBar: [
-        const Spacer(),
-        MaterialCustomButton(
-          onPressed: () => _seekBy(-10),
-          icon: const Icon(Icons.replay_10, size: 34),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.tv, size: 12, color: Colors.grey),
+          const SizedBox(width: 4),
+          Expanded(child: Text(
+            name.isNotEmpty ? name : 'Programme inconnu',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          )),
+          if (timeFrom.isNotEmpty)
+            Text('$timeFrom–$timeTo',
+                style: const TextStyle(fontSize: 10, color: Colors.grey)),
+        ]),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: progress,
+            minHeight: 3,
+            backgroundColor: Colors.white12,
+            valueColor: AlwaysStoppedAnimation(accent),
+          ),
         ),
-        const SizedBox(width: 24),
-        const MaterialPlayOrPauseButton(iconSize: 52),
-        const SizedBox(width: 24),
-        MaterialCustomButton(
-          onPressed: () => _seekBy(10),
-          icon: const Icon(Icons.forward_10, size: 34),
-        ),
-        const Spacer(),
-      ],
-      bottomButtonBar: [
-        const MaterialPositionIndicator(),
-        const Spacer(),
-        MaterialCustomButton(
-          onPressed: _cycleRate,
-          icon: const Icon(Icons.speed),
-        ),
-        const MaterialFullscreenButton(),
-      ],
+        if (nextName.isNotEmpty) ...[
+          const SizedBox(height: 3),
+          Text(
+            '▸ $nextName${nextTime.isNotEmpty ? '  $nextTime' : ''}',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10, color: Colors.grey),
+          ),
+        ],
+      ]),
     );
+  }
+
+  // ── Favoris ───────────────────────────────────────────────────────────────
+  Future<void> _loadFavorites() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (mounted) setState(() => _favorites = (p.getStringList('shamma_favs') ?? []).toSet());
+    } catch (_) {}
+  }
+
+  Future<void> _saveFavorites() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setStringList('shamma_favs', _favorites.toList());
+    } catch (_) {}
+  }
+
+  void _toggleFavorite(String id) {
+    setState(() {
+      if (_favorites.contains(id)) _favorites.remove(id);
+      else _favorites.add(id);
+    });
+    _saveFavorites();
+  }
+
+  // ── Sleep timer ───────────────────────────────────────────────────────────
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    if (minutes == 0) { setState(() => _sleepRemaining = 0); return; }
+    setState(() => _sleepRemaining = minutes * 60);
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() => _sleepRemaining--);
+      if (_sleepRemaining <= 0) {
+        t.cancel();
+        _player.pause();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('⏾ Arrêt automatique'), duration: Duration(seconds: 3)),
+        );
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: Colors.black,
       drawer: _hasChannels ? _buildChannelDrawer() : null,
       appBar: AppBar(
@@ -691,6 +977,11 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
               ),
             ),
           IconButton(
+            tooltip: 'Lecteur externe',
+            icon: const Icon(Icons.open_in_new),
+            onPressed: _openExternal,
+          ),
+          IconButton(
             tooltip: t('ts_copy'),
             icon: const Icon(Icons.copy),
             onPressed: () {
@@ -702,47 +993,306 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
           ),
         ],
       ),
-      body: Stack(
+      body: Column(
         children: [
-          Center(
+          Expanded(
             child: _fatalError != null
-                ? Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.error_outline, color: Colors.redAccent, size: 48),
-                        const SizedBox(height: 12),
-                        Text(t('mp_error'),
-                            style: const TextStyle(color: Colors.redAccent, fontSize: 18, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 8),
-                        SelectableText(_fatalError!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                        const SizedBox(height: 16),
-                        Text(t('mp_hint'),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.white70)),
-                      ],
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.error_outline, color: Colors.redAccent, size: 48),
+                          const SizedBox(height: 12),
+                          Text(t('mp_error'),
+                              style: const TextStyle(color: Colors.redAccent, fontSize: 18, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 8),
+                          SelectableText(_fatalError!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                          const SizedBox(height: 20),
+                          FilledButton.icon(
+                            icon: const Icon(Icons.open_in_new),
+                            label: const Text('Ouvrir dans VLC / lecteur externe'),
+                            onPressed: _openExternal,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(t('mp_hint'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                        ],
+                      ),
                     ),
                   )
-                : MaterialVideoControlsTheme(
-                    normal: _controlsTheme(live: _currentType == 'itv'),
-                    fullscreen: _controlsTheme(live: _currentType == 'itv'),
-                    child: Video(
-                      controller: _controller,
-                      controls: MaterialVideoControls,
-                      fit: BoxFit.contain,
-                    ),
+                : Stack(
+                    children: [
+                      Video(
+                        controller: _controller,
+                        controls: null,
+                        fit: _videoFit,
+                      ),
+                      IptvControlsOverlay(
+                        player: _player,
+                        isLive: _currentType == 'itv',
+                        title: _currentTitle ?? '',
+                        logoUrl: _currentLogo,
+                        epgNow: _epgNow?['name']?.toString(),
+                        epgNext: _epgNext?['name']?.toString(),
+                        epgProgress: (_epgNow?['progress'] as double?) ?? 0.0,
+                        epgNowFull: _epgNow,
+                        epgNextFull: _epgNext,
+                        channels: (_tabData[_tab]?['channels'] as List?)?.cast<Map>() ?? const [],
+                        currentIndex: _currentChIdx,
+                        isFavorite: _favorites.contains(_currentCmd),
+                        sleepSecs: _sleepRemaining,
+                        videoFit: _videoFit,
+                        history: _channelHistory,
+                        onBack: () => Navigator.pop(context),
+                        onZap: _zapToIndex,
+                        onFavoriteToggle: () => _toggleFavorite(_currentCmd),
+                        onSleepTimer: _setSleepTimer,
+                        onFitChange: (f) => setState(() => _videoFit = f),
+                        onZapHistory: (ch) => _zapTo(ch),
+                      ),
+                      if (_zapping)
+                        Container(
+                          color: Colors.black54,
+                          child: const Center(child: CircularProgressIndicator()),
+                        ),
+                    ],
                   ),
           ),
-          if (_zapping)
+          // ── Barre EPG (programme en cours) toujours visible sous la vidéo ──
+          if (_currentType == 'itv' && (_epgNow != null || _epgLoading))
             Container(
-              color: Colors.black54,
-              child: const Center(child: CircularProgressIndicator()),
+              width: double.infinity,
+              color: Colors.black,
+              child: _buildEpgBar(),
             ),
         ],
       ),
     );
+  }
+}
+
+// ── Fiche détail TMDB (bottom sheet) ─────────────────────────────────────────
+class _TmdbDetailSheet extends StatefulWidget {
+  final Map<String, String> ch;
+  final bool isSeries;
+  final VoidCallback onPlay;
+  const _TmdbDetailSheet({required this.ch, required this.isSeries, required this.onPlay});
+
+  @override
+  State<_TmdbDetailSheet> createState() => _TmdbDetailSheetState();
+}
+
+class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
+  TmdbFullDetails? _details;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    TmdbService.getFullDetails(widget.ch['name'] ?? '', isSeries: widget.isSeries)
+        .then((d) { if (mounted) setState(() { _details = d; _loading = false; }); });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      initialChildSize: 0.72,
+      maxChildSize: 0.95,
+      minChildSize: 0.4,
+      expand: false,
+      builder: (_, scroll) => Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFF0D1A2A),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: _loading
+            ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))
+            : _details == null
+                ? _noResult()
+                : _content(scroll),
+      ),
+    );
+  }
+
+  Widget _noResult() => Padding(
+    padding: const EdgeInsets.all(32),
+    child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(Icons.search_off, size: 48, color: Colors.grey),
+      const SizedBox(height: 12),
+      Text(widget.ch['name'] ?? '',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+      const SizedBox(height: 8),
+      const Text('Aucune fiche TMDB trouvée', style: TextStyle(color: Colors.grey)),
+      const SizedBox(height: 20),
+      ElevatedButton.icon(
+        icon: const Icon(Icons.play_arrow_rounded, color: Colors.black),
+        label: const Text('REGARDER', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+        style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent,
+            minimumSize: const Size(double.infinity, 48),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+        onPressed: widget.onPlay,
+      ),
+    ]),
+  );
+
+  Widget _content(ScrollController scroll) {
+    final d = _details!;
+    final posterUrl = d.posterLargeUrl?.isNotEmpty == true
+        ? d.posterLargeUrl
+        : (widget.ch['logo']?.isNotEmpty == true ? widget.ch['logo'] : null);
+    return ListView(controller: scroll, children: [
+      Center(child: Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 4),
+        child: Container(width: 40, height: 4,
+            decoration: BoxDecoration(color: Colors.grey.shade700, borderRadius: BorderRadius.circular(2))),
+      )),
+      // Backdrop
+      if (d.backdropUrl != null || posterUrl != null)
+        SizedBox(
+          height: 170,
+          child: Stack(children: [
+            Positioned.fill(child: Image.network(
+              d.backdropUrl ?? posterUrl!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(color: const Color(0xFF0A1520)),
+            )),
+            Positioned.fill(child: Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0xFF0D1A2A)],
+                ),
+              ),
+            )),
+          ]),
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // Affiche + méta
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (posterUrl != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.network(posterUrl, width: 76, height: 112, fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(width: 76, height: 112,
+                        color: Colors.white10,
+                        child: Icon(widget.isSeries ? Icons.video_library_outlined : Icons.movie_outlined,
+                            size: 32, color: Colors.white30))),
+              )
+            else
+              Container(width: 76, height: 112, decoration: BoxDecoration(
+                  color: Colors.white10, borderRadius: BorderRadius.circular(8)),
+                  child: Icon(widget.isSeries ? Icons.video_library_outlined : Icons.movie_outlined,
+                      size: 32, color: Colors.white30)),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(d.title,
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
+                  maxLines: 2, overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 6),
+              Wrap(spacing: 10, runSpacing: 2, children: [
+                if (d.year.isNotEmpty)
+                  Text(d.year, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                if (d.rating > 0)
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.star_rounded, color: Colors.amber, size: 13),
+                    const SizedBox(width: 2),
+                    Text(d.rating.toStringAsFixed(1),
+                        style: const TextStyle(color: Colors.amber, fontSize: 12)),
+                  ]),
+                if (d.runtime != null && d.runtime! > 0)
+                  Text('${d.runtime}min', style: const TextStyle(color: Colors.grey, fontSize: 12)),
+              ]),
+              if (d.genres.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(spacing: 5, runSpacing: 4, children: d.genres.take(3).map((g) =>
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.45)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(g, style: const TextStyle(color: Colors.cyanAccent, fontSize: 9)),
+                  )
+                ).toList()),
+              ],
+            ])),
+          ]),
+          // Synopsis
+          if (d.overview.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text('SYNOPSIS', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+            const SizedBox(height: 6),
+            Text(d.overview, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5)),
+          ],
+          // Réalisateur
+          if (d.director != null) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 14),
+              const SizedBox(width: 6),
+              Expanded(child: Text('Réalisateur : ${d.director}',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12))),
+            ]),
+          ],
+          // Casting
+          if (d.cast.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text('CASTING', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 108,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: d.cast.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, i) {
+                  final actor = d.cast[i];
+                  return SizedBox(
+                    width: 68,
+                    child: Column(children: [
+                      CircleAvatar(
+                        radius: 27,
+                        backgroundColor: Colors.white12,
+                        backgroundImage: actor.photoUrl != null
+                            ? NetworkImage(actor.photoUrl!) : null,
+                        child: actor.photoUrl == null
+                            ? const Icon(Icons.person, color: Colors.white38, size: 24) : null,
+                      ),
+                      const SizedBox(height: 5),
+                      Text(actor.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600)),
+                      Text(actor.character, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white38, fontSize: 9)),
+                    ]),
+                  );
+                },
+              ),
+            ),
+          ],
+          const SizedBox(height: 18),
+          ElevatedButton.icon(
+            icon: const Icon(Icons.play_arrow_rounded, color: Colors.black),
+            label: const Text('REGARDER',
+                style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.cyanAccent,
+              minimumSize: const Size(double.infinity, 48),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: widget.onPlay,
+          ),
+        ]),
+      ),
+    ]);
   }
 }

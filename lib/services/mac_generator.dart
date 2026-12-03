@@ -1,41 +1,61 @@
 import 'dart:math';
 
 class MacGenerator {
-  // La liste exacte de ton script Python
+  // Marques MAG prédéfinies (3 octets = OUI)
   static const List<String> prefixes = [
-    '00:1A:79:', '78:A3:52:', '10:27:BE:', '6C:0D:C4:', 'A0:BB:3E:', 
-    'D0:9F:D9:', '04:D6:AA:', '11:33:01:', '00:1C:19:', '1A:00:6A:', 
+    '00:1A:79:', '78:A3:52:', '10:27:BE:', '6C:0D:C4:', 'A0:BB:3E:',
+    'D0:9F:D9:', '04:D6:AA:', '11:33:01:', '00:1C:19:', '1A:00:6A:',
     '1A:00:FB:', '00:A1:79:', '00:1B:79:', '00:2A:79:'
   ];
 
+  /// Valide un préfixe MAC saisi manuellement.
+  /// Accepte 1–5 octets hex séparés par ':' (ex: "00:1A:79:A1").
+  /// Retourne le préfixe normalisé avec ':' final, ou null si invalide.
+  static String? normalizePrefix(String input) {
+    final clean = input.trim().toUpperCase().replaceAll('-', ':');
+    final parts = clean.split(':').where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty || parts.length > 5) return null;
+    for (final p in parts) {
+      if (p.length > 2 || int.tryParse(p, radix: 16) == null) return null;
+      if (p.isEmpty) return null;
+    }
+    final normalized = parts.map((p) => p.padLeft(2, '0')).join(':');
+    return '$normalized:';
+  }
+
+  /// Génère [count] adresses MAC en complétant [prefix] jusqu'à 6 octets.
+  /// [prefix] doit se terminer par ':' et contenir 1–5 octets.
   static List<String> generate(String prefix, int count, {bool sequential = false}) {
     final macs = <String>[];
     final random = Random();
-    
-    // Si mode séquentiel, on commence à 00:00:00
-    int startNum = 0;
+
+    // Nombre d'octets déjà fixés dans le préfixe
+    final cleanPrefix = prefix.endsWith(':') ? prefix : '$prefix:';
+    final fixedParts = cleanPrefix.split(':').where((s) => s.isNotEmpty).toList();
+    final remaining = (6 - fixedParts.length).clamp(1, 6);
 
     for (int i = 0; i < count; i++) {
-      int b1, b2, b3;
-      
-      if (sequential) {
-        int current = startNum + i;
-        b1 = (current >> 16) & 0xFF;
-        b2 = (current >> 8) & 0xFF;
-        b3 = current & 0xFF;
-      } else {
-        b1 = random.nextInt(256);
-        b2 = random.nextInt(256);
-        b3 = random.nextInt(256);
+      final parts = <String>[];
+      for (int j = 0; j < remaining; j++) {
+        final int b;
+        if (sequential) {
+          final shift = (remaining - 1 - j) * 8;
+          b = (i >> shift) & 0xFF;
+        } else {
+          b = random.nextInt(256);
+        }
+        parts.add(b.toRadixString(16).padLeft(2, '0').toUpperCase());
       }
-
-      // Formatage en hexadécimal (ex: A0:BB:3E:XX:XX:XX)
-      String hex1 = b1.toRadixString(16).padLeft(2, '0').toUpperCase();
-      String hex2 = b2.toRadixString(16).padLeft(2, '0').toUpperCase();
-      String hex3 = b3.toRadixString(16).padLeft(2, '0').toUpperCase();
-
-      macs.add('$prefix$hex1:$hex2:$hex3');
+      macs.add('$cleanPrefix${parts.join(':')}');
     }
     return macs;
+  }
+
+  /// Prévisualise à quoi ressemblera un MAC généré (pour l'UI).
+  static String preview(String prefix) {
+    final clean = prefix.endsWith(':') ? prefix : '$prefix:';
+    final fixed = clean.split(':').where((s) => s.isNotEmpty).length;
+    final wildcards = List.generate(6 - fixed, (_) => 'XX').join(':');
+    return '$clean$wildcards';
   }
 }

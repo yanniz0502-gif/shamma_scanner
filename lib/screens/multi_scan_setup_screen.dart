@@ -1,0 +1,360 @@
+import 'dart:collection';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
+import '../services/urlscan_service.dart';
+import '../services/translations.dart';
+import '../services/ai_manager.dart';
+import '../services/telegram_notifier.dart';
+import '../services/proxy_manager.dart';
+import 'multi_dashboard_screen.dart';
+
+class MultiScanSetupScreen extends StatefulWidget {
+  final String language;
+  final AIManager aiManager;
+  final TelegramNotifier telegram;
+  final ProxyManager proxyManager;
+  final String scannerName;
+  final List<UrlScanResult>? urlScanResults; // pré-rempli depuis URLScan
+
+  const MultiScanSetupScreen({
+    super.key,
+    required this.language,
+    required this.aiManager,
+    required this.telegram,
+    required this.proxyManager,
+    required this.scannerName,
+    this.urlScanResults,
+  });
+
+  @override
+  State<MultiScanSetupScreen> createState() => _MultiScanSetupScreenState();
+}
+
+class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
+  // Serveurs
+  final List<_SrvEntry> _servers = [];
+  final _manualCtrl = TextEditingController();
+
+  // Combos
+  List<String> _combos = [];
+  String? _comboFile;
+
+  // Config
+  int _threads = 50;
+  bool _useProxies = false;
+  bool _extremeMode = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFromUrlScan();
+  }
+
+  @override
+  void dispose() {
+    _manualCtrl.dispose();
+    super.dispose();
+  }
+
+  void _loadFromUrlScan() {
+    final results = widget.urlScanResults;
+    if (results == null) return;
+    final seen = <String>{};
+    for (final r in results) {
+      if (seen.add(r.baseServer)) {
+        _servers.add(_SrvEntry(
+          url: r.baseServer,
+          domain: r.domain,
+          status: r.status,
+          hasSlashC: r.hasSlashC,
+          selected: r.hasSlashC || r.status == '200',
+        ));
+      }
+    }
+  }
+
+  Future<void> _loadComboFile() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['txt']);
+    if (result != null && result.files.single.path != null) {
+      final lines = await File(result.files.single.path!).readAsLines();
+      final raw = lines.map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+      final unique = LinkedHashSet<String>.from(raw).toList();
+      setState(() {
+        _combos = unique;
+        _comboFile = result.files.single.name;
+      });
+    }
+  }
+
+  void _addManual() {
+    final raw = _manualCtrl.text.trim();
+    if (raw.isEmpty) return;
+    final lines = raw.split(RegExp(r'[\r\n,;]+'));
+    for (final l in lines) {
+      final url = l.trim();
+      if (url.isEmpty) continue;
+      final full = url.startsWith('http') ? url : 'http://$url';
+      final uri = Uri.tryParse(full);
+      if (uri == null) continue;
+      final port = uri.hasPort ? ':${uri.port}' : '';
+      final base = '${uri.scheme}://${uri.host}$port';
+      if (_servers.any((s) => s.url == base)) continue;
+      _servers.add(_SrvEntry(url: base, domain: uri.host, status: '?', hasSlashC: false, selected: true));
+    }
+    _manualCtrl.clear();
+    setState(() {});
+  }
+
+  int get _selectedCount => _servers.where((s) => s.selected).length;
+
+  void _launch() {
+    final selected = _servers.where((s) => s.selected).map((s) => s.url).toList();
+    if (selected.isEmpty || _combos.isEmpty) return;
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => MultiDashboardScreen(
+        servers: selected,
+        combos: _combos,
+        threads: _extremeMode ? 500 : _threads,
+        language: widget.language,
+        aiManager: widget.aiManager,
+        telegram: widget.telegram,
+        proxyManager: widget.proxyManager,
+        useProxies: _useProxies && !_extremeMode,
+        scannerName: widget.scannerName,
+        isExtreme: _extremeMode,
+      ),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canLaunch = _selectedCount > 0 && _combos.isNotEmpty;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF080D12),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0D1A2A),
+        title: const Row(children: [
+          Icon(Icons.blur_on, color: Colors.cyanAccent, size: 18),
+          SizedBox(width: 8),
+          Text('Multi-Scan', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+        ]),
+      ),
+      body: Column(children: [
+        // ── Résumé config ──────────────────────────────────────────────────
+        Container(
+          color: const Color(0xFF0A1520),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(children: [
+            _chip('${_selectedCount} serveurs', Colors.cyanAccent),
+            const SizedBox(width: 8),
+            _chip('${_combos.length} combos', Colors.greenAccent),
+            const SizedBox(width: 8),
+            if (_extremeMode) _chip('⚡ EXTRÊME', Colors.redAccent),
+            const Spacer(),
+            ElevatedButton.icon(
+              onPressed: canLaunch ? _launch : null,
+              icon: const Icon(Icons.play_arrow, size: 18),
+              label: Text('Lancer $_selectedCount serveurs'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: canLaunch ? Colors.green[700] : Colors.grey[800],
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              ),
+            ),
+          ]),
+        ),
+
+        Expanded(child: SingleChildScrollView(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+
+            // ── 1. Combo file ──────────────────────────────────────────────
+            _sectionTitle('1. Fichier de combos (user:pass)'),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.greenAccent, side: const BorderSide(color: Colors.greenAccent, width: 0.8)),
+              onPressed: _loadComboFile,
+              icon: const Icon(Icons.file_open, size: 16),
+              label: Text(_comboFile != null ? '$_comboFile  (${_combos.length})' : 'Charger combos.txt'),
+            ),
+
+            const SizedBox(height: 20),
+
+            // ── 2. Serveurs ────────────────────────────────────────────────
+            _sectionTitle('2. Serveurs cibles'),
+            const SizedBox(height: 6),
+            // Ajout manuel
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _manualCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 12, fontFamily: 'monospace'),
+                  decoration: InputDecoration(
+                    hintText: 'http://server.com:8080  (un par ligne)',
+                    hintStyle: const TextStyle(color: Colors.white38, fontSize: 11),
+                    filled: true, fillColor: const Color(0xFF111E2B),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide.none),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    isDense: true,
+                  ),
+                  maxLines: 3,
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: _addManual,
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700], padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14)),
+                child: const Text('Ajouter'),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            // Boutons sélection globale
+            Row(children: [
+              TextButton(onPressed: () => setState(() { for (var s in _servers) s.selected = true; }), child: const Text('Tout cocher')),
+              TextButton(onPressed: () => setState(() { for (var s in _servers) s.selected = false; }), child: const Text('Tout décocher', style: TextStyle(color: Colors.red))),
+              const Spacer(),
+              if (_servers.isNotEmpty)
+                TextButton.icon(
+                  icon: const Icon(Icons.delete_sweep, size: 14, color: Colors.red),
+                  label: const Text('Vider', style: TextStyle(color: Colors.red)),
+                  onPressed: () => setState(() => _servers.clear()),
+                ),
+            ]),
+            const SizedBox(height: 4),
+
+            // Liste serveurs
+            if (_servers.isEmpty)
+              Container(
+                height: 80,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: const Color(0xFF0A1520), borderRadius: BorderRadius.circular(8)),
+                child: const Text('Aucun serveur. Ajouter manuellement\nou revenir depuis URLScan.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white38, fontSize: 11)),
+              )
+            else
+              ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _servers.length,
+                itemBuilder: (_, i) {
+                  final s = _servers[i];
+                  return _buildServerRow(s, i);
+                },
+              ),
+
+            const SizedBox(height: 20),
+
+            // ── 3. Config ──────────────────────────────────────────────────
+            _sectionTitle('3. Configuration'),
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.tune, size: 14, color: Colors.white54),
+              const SizedBox(width: 6),
+              const Text('Threads / serveur :', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              const Spacer(),
+              Text('$_threads', style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+            ]),
+            Slider(
+              value: _threads.toDouble(),
+              min: 10, max: 200, divisions: 19,
+              activeColor: Colors.cyanAccent,
+              onChanged: _extremeMode ? null : (v) => setState(() => _threads = v.round()),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Utiliser proxies', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              value: _useProxies && !_extremeMode,
+              activeColor: Colors.cyanAccent,
+              onChanged: _extremeMode ? null : (v) => setState(() => _useProxies = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Row(children: [
+                const Icon(Icons.bolt, size: 14, color: Colors.yellowAccent),
+                const SizedBox(width: 6),
+                const Text('Mode EXTRÊME (500 threads, 3s timeout)', style: TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+              ]),
+              value: _extremeMode,
+              activeColor: Colors.redAccent,
+              onChanged: (v) => setState(() => _extremeMode = v),
+            ),
+          ]),
+        )),
+      ]),
+    );
+  }
+
+  Widget _buildServerRow(_SrvEntry s, int i) {
+    final statusColor = s.status == '200' ? Colors.greenAccent
+        : s.status == '?' ? Colors.grey
+        : Colors.orange;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      decoration: BoxDecoration(
+        color: s.selected ? const Color(0xFF0D1A26) : const Color(0xFF0A0F14),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: s.selected ? (s.hasSlashC ? Colors.greenAccent.withValues(alpha: 0.4) : Colors.cyanAccent.withValues(alpha: 0.2)) : Colors.white10,
+          width: 0.6,
+        ),
+      ),
+      child: Row(children: [
+        Checkbox(
+          value: s.selected,
+          activeColor: Colors.cyanAccent,
+          onChanged: (v) => setState(() => s.selected = v ?? false),
+        ),
+        Expanded(
+          child: GestureDetector(
+            onTap: () => setState(() => s.selected = !s.selected),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(s.domain, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(s.url, style: const TextStyle(color: Color(0xFF4A6080), fontSize: 10, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis),
+            ]),
+          ),
+        ),
+        if (s.hasSlashC)
+          Container(
+            margin: const EdgeInsets.only(right: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.1), border: Border.all(color: Colors.green.withValues(alpha: 0.5), width: 0.5), borderRadius: BorderRadius.circular(3)),
+            child: const Text('/c/', style: TextStyle(color: Colors.greenAccent, fontSize: 8)),
+          ),
+        Container(
+          margin: const EdgeInsets.only(right: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.1), border: Border.all(color: statusColor.withValues(alpha: 0.5), width: 0.5), borderRadius: BorderRadius.circular(3)),
+          child: Text(s.status, style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.bold)),
+        ),
+        IconButton(
+          icon: const Icon(Icons.close, size: 14, color: Colors.white38),
+          onPressed: () => setState(() => _servers.removeAt(i)),
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(),
+        ),
+        const SizedBox(width: 4),
+      ]),
+    );
+  }
+
+  Widget _sectionTitle(String text) => Text(text,
+      style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13));
+
+  Widget _chip(String label, Color color) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.1), border: Border.all(color: color.withValues(alpha: 0.4)), borderRadius: BorderRadius.circular(10)),
+    child: Text(label, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
+  );
+}
+
+class _SrvEntry {
+  final String url;
+  final String domain;
+  final String status;
+  final bool hasSlashC;
+  bool selected;
+  _SrvEntry({required this.url, required this.domain, required this.status, required this.hasSlashC, required this.selected});
+}
