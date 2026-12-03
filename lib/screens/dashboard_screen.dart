@@ -1,6 +1,9 @@
 // ignore_for_file: avoid_print
 import 'dart:io';
+import 'dart:math' show max;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -12,6 +15,28 @@ import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import '../services/translations.dart';
+import '../services/server_info_service.dart';
+import '../services/notification_service.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'player_screen.dart';
+import '../utils/format_utils.dart';
+import '../utils/hits_dir.dart';
+import '../widgets/info_row.dart';
+
+// ── Presets sons intégrés ────────────────────────────────────────────────────
+const _kSoundPresets = [
+  {'name': 'AK-47',  'file': 'AK-47.mp3',  'emoji': '🔫'},
+  {'name': 'Gun',    'file': 'gun.mp3',     'emoji': '💥'},
+  {'name': 'Laugh',  'file': 'laugh.mp3',   'emoji': '😂'},
+  {'name': 'Bass',   'file': 'bass.mp3',    'emoji': '🎵'},
+  {'name': 'Ching',  'file': 'ching.mp3',   'emoji': '💰'},
+  {'name': 'Sek',    'file': 'Sek.mp3',     'emoji': '🎙️'},
+  {'name': 'Singe',  'file': 'singe.mp3',   'emoji': '🐒'},
+  {'name': 'STBMAX', 'file': 'STBMAX.mp3',  'emoji': '📺'},
+];
+// Dossier externe où l'utilisateur peut placer ses fichiers son
+const _kExternalSoundsDir = '/storage/emulated/0/Hits/Shamma Scanner/sounds';
 
 class DashboardScreen extends StatefulWidget {
   final String server;
@@ -23,41 +48,101 @@ class DashboardScreen extends StatefulWidget {
   final AIManager aiManager;
   final TelegramNotifier telegram;
   final bool useProxies;
-  final String scannerName; // <-- NOUVEAU
+  final String scannerName;
+  final String? comboFileName;
+  final bool isExtreme;
+  final String? portalEndpoint;
+  final String? forcedUaName;
 
   const DashboardScreen({
     super.key, required this.server, required this.serverType,
     required this.combos, required this.proxyManager, required this.threads,
-    required this.language, required this.aiManager, required this.telegram, 
-    required this.useProxies, required this.scannerName,
+    required this.language, required this.aiManager, required this.telegram,
+    required this.useProxies, required this.scannerName, this.comboFileName,
+    this.isExtreme = false, this.portalEndpoint, this.forcedUaName,
   });
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProviderStateMixin {
   String t(String key) => Translations.t(widget.language, key);
 
   final ScannerService _scanner = ScannerService();
   final AudioPlayer _hitPlayer = AudioPlayer();
+  late AnimationController _pulseCtrl;
+  late Animation<double> _pulseAnim;
   bool _soundEnabled = true;
+  double _soundVolume = 1.0;
   String? _customSoundPath;
+  String? _presetSoundName; // ex: 'AK-47', 'Gun', etc.
   bool _isScanning = false;
+  bool _airplaneModeEnabled = false;
+  int _airplaneCooldownSec = 60;
+  int _banThresholdBeforeToggle = 1;
+  int _banCount = 0;
+  DateTime? _lastAirplaneToggle;
+  Set<String> _hitLangFilters = {'ALL'};
+  bool _smartBouquetOnly = false;
+  int _minLiveFilter = 0;
+  String _hitSortOrder = 'default';
+  bool _dedupByHost = false;
   int _tested = 0;
   int _hits = 0;
   int _expired = 0;
   int _invalid = 0;
   int _errors = 0;
+
+  // Timeout global par MAC : libère le thread même si le serveur ne répond jamais.
+  Duration get _macTimeout {
+    if (widget.isExtreme) return const Duration(seconds: 10);
+    if (widget.useProxies) return const Duration(seconds: 45);
+    return const Duration(seconds: 35);
+  }
   final List<Map<String, dynamic>> _foundHits = [];
   final List<Map<String, dynamic>> _liveLogs = [];
-  
+
+  // ── Console Live Pro ─────────────────────────────────────────────────────
+  String _logFilter = 'all';
+  final ScrollController _logScrollCtrl = ScrollController();
+  bool _logAutoScroll = true;
+
   DateTime _startTime = DateTime.now();
   int _cpm = 0;
+  final List<int> _cpmHistory = [];
   String _currentCombo = "";
-  
+
+  // Compteurs par type de hit Xtream (FULL/LIVE/VOD/SERIES/TRIAL)
+  int _fullHits = 0;
+  int _liveHits = 0;
+  int _vodHits = 0;
+  int _seriesHits = 0;
+  int _trialHits = 0;
+
+  bool _isPaused = false;
+
+  // ── Bots actifs (1 slot par thread) ─────────────────────────────────────
+  late List<Map<String, dynamic>> _botSlots;
+  int _slotCounter = 0;
+
   int _consecutiveHits = 0;
   bool _isHoneypot = false;
+  final List<bool> _last100 = [];
+  final Set<String> _testedCombos = {};
+
+  ServerInfo? _serverInfo;
+  bool _serverAnalyzing = false;
+  String _lastHttpCode = '';
+  String _detectedPortalVersion = '';
+  String _detectedPanelName = '';   // nom/marque panneau (get_panel_info)
+  String _lastTestedMac = '';    // dernier combo/MAC testé
+  String _currentMagToken = ''; // dernier token MAG obtenu sur un hit
+  String _detectedEndpointPath = ''; // chemin réel du portail (/portal.php, etc.)
+  bool _antiBan = true;
+  bool _stealthMode = false;
+  int _stealthDelayMs = 1000;
+  int _stealthJitterMs = 500;
 
   late bool _telegramEnabled;
   final _tgTokenCtrl = TextEditingController();
@@ -66,17 +151,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    _pulseCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+    _pulseAnim = Tween<double>(begin: 0.3, end: 1.0).animate(CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
     _startTime = DateTime.now();
+    _botSlots = List.generate(widget.threads, (i) => {'combo': '', 'status': 'IDLE', 'started': DateTime.now(), 'code': ''});
     _telegramEnabled = widget.telegram.enabled;
     _loadSoundPrefs();
+    NotificationService.init();
+    _scanner.extremeMode = widget.isExtreme;
+    _scanner.antiBan = _antiBan;
+    _scanner.stealthMode = _stealthMode;
+    _scanner.stealthDelayMs = _stealthDelayMs;
+    _scanner.stealthJitterMs = _stealthJitterMs;
+    _logScrollCtrl.addListener(() {
+      // Si l'utilisateur remonte en haut (position 0), réactiver l'auto-scroll
+      if (_logScrollCtrl.position.pixels <= 4) {
+        if (!_logAutoScroll) setState(() => _logAutoScroll = true);
+      } else {
+        if (_logAutoScroll) setState(() => _logAutoScroll = false);
+      }
+    });
+    _loadPersistedHits();
     _startScanWithThreads();
+    _analyzeServerInBackground();
   }
 
   @override
   void dispose() {
+    _pulseCtrl.dispose();
     _tgTokenCtrl.dispose();
     _tgChatCtrl.dispose();
     _hitPlayer.dispose();
+    _logScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -85,13 +191,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final prefs = await SharedPreferences.getInstance();
       final enabled = prefs.getBool('hit_sound_enabled') ?? true;
       var path = prefs.getString('hit_sound_path');
-      // On vérifie que le fichier choisi existe toujours
+      final preset = prefs.getString('hit_sound_preset');
+      final airplane = prefs.getBool('airplane_mode_enabled') ?? false;
+      final vol = prefs.getDouble('hit_sound_volume') ?? 1.0;
+      final cooldown = prefs.getInt('airplane_cooldown_sec') ?? 60;
+      final threshold = prefs.getInt('ban_threshold_toggle') ?? 1;
+      final stealthOn = prefs.getBool('stealth_mode') ?? false;
+      final stealthDelay = prefs.getInt('stealth_delay_ms') ?? 1000;
+      final stealthJitter = prefs.getInt('stealth_jitter_ms') ?? 500;
       if (path != null && !File(path).existsSync()) path = null;
       if (mounted) {
         setState(() {
           _soundEnabled = enabled;
+          _soundVolume = vol.clamp(0.0, 1.0);
           _customSoundPath = path;
+          _presetSoundName = preset;
+          _airplaneModeEnabled = airplane;
+          _airplaneCooldownSec = cooldown;
+          _banThresholdBeforeToggle = threshold;
+          _stealthMode = stealthOn;
+          _stealthDelayMs = stealthDelay;
+          _stealthJitterMs = stealthJitter;
         });
+        _scanner.stealthMode = stealthOn;
+        _scanner.stealthDelayMs = stealthDelay;
+        _scanner.stealthJitterMs = stealthJitter;
       }
     } catch (_) {}
   }
@@ -100,11 +224,81 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('hit_sound_enabled', _soundEnabled);
+      await prefs.setDouble('hit_sound_volume', _soundVolume);
+      await prefs.setInt('airplane_cooldown_sec', _airplaneCooldownSec);
+      await prefs.setInt('ban_threshold_toggle', _banThresholdBeforeToggle);
+      await prefs.setBool('stealth_mode', _stealthMode);
+      await prefs.setInt('stealth_delay_ms', _stealthDelayMs);
+      await prefs.setInt('stealth_jitter_ms', _stealthJitterMs);
       if (_customSoundPath == null) {
         await prefs.remove('hit_sound_path');
       } else {
         await prefs.setString('hit_sound_path', _customSoundPath!);
       }
+      if (_presetSoundName == null) {
+        await prefs.remove('hit_sound_preset');
+      } else {
+        await prefs.setString('hit_sound_preset', _presetSoundName!);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadPersistedHits() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'hits_${widget.server.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
+      final raw = prefs.getStringList(key);
+      if (raw == null || raw.isEmpty) return;
+      final loaded = <Map<String, dynamic>>[];
+      for (final s in raw) {
+        try {
+          final m = Map<String, dynamic>.from(
+            (s.split('|').asMap()..remove(0)).isEmpty ? {} : _decodeHitLine(s));
+          if (m.isNotEmpty) loaded.add(m);
+        } catch (_) {}
+      }
+      if (loaded.isNotEmpty && mounted) {
+        setState(() {
+          for (final h in loaded) {
+            if (!_foundHits.any((e) =>
+                e['user'] == h['user'] && e['pass'] == h['pass'] && e['mac'] == h['mac'])) {
+              _foundHits.add(h);
+            }
+          }
+          _hits = _foundHits.length;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Map<String, dynamic> _decodeHitLine(String s) {
+    final parts = s.split('\x1F');
+    if (parts.length < 7) return {};
+    return {
+      'type': parts[0], 'user': parts[1], 'pass': parts[2],
+      'mac': parts[3], 'live': parts[4], 'vod': parts[5],
+      'series': parts[6], 'exp': parts.length > 7 ? parts[7] : '',
+      'host': parts.length > 8 ? parts[8] : '',
+      'country': parts.length > 9 ? parts[9] : '',
+      'hit_type': parts.length > 10 ? parts[10] : '',
+    };
+  }
+
+  Future<void> _persistHit(Map<String, dynamic> hit) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'hits_${widget.server.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
+      final existing = prefs.getStringList(key) ?? [];
+      final line = [
+        hit['type'] ?? '', hit['user'] ?? '', hit['pass'] ?? '',
+        hit['mac'] ?? '', hit['live'] ?? '0', hit['vod'] ?? '0',
+        hit['series'] ?? '0', hit['exp'] ?? '',
+        hit['host'] ?? '', hit['country'] ?? '',
+        hit['hit_type'] ?? '',
+      ].join('\x1F');
+      existing.add(line);
+      if (existing.length > 500) existing.removeAt(0);
+      await prefs.setStringList(key, existing);
     } catch (_) {}
   }
 
@@ -112,14 +306,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!_soundEnabled) return;
     try {
       await _hitPlayer.stop();
+      await _hitPlayer.setVolume(_soundVolume);
+      // 1. Fichier personnalisé (picker)
       if (_customSoundPath != null && File(_customSoundPath!).existsSync()) {
         await _hitPlayer.play(DeviceFileSource(_customSoundPath!));
-      } else {
-        await _hitPlayer.play(AssetSource('hit.wav'));
+        if (Platform.isAndroid) HapticFeedback.heavyImpact();
+        return;
       }
-      HapticFeedback.heavyImpact();
-    } catch (_) {
-      // son non critique : on ignore toute erreur audio
+      // 2. Preset externe (dossier téléphone, Android uniquement)
+      if (Platform.isAndroid && _presetSoundName != null) {
+        final preset = _kSoundPresets.firstWhere((p) => p['name'] == _presetSoundName, orElse: () => {});
+        if (preset.isNotEmpty) {
+          final extPath = '$_kExternalSoundsDir/${preset['file']}';
+          if (File(extPath).existsSync()) {
+            await _hitPlayer.play(DeviceFileSource(extPath));
+            HapticFeedback.heavyImpact();
+            return;
+          }
+        }
+      }
+      // 3. Son par défaut
+      await _hitPlayer.play(AssetSource('hit.wav'));
+      if (Platform.isAndroid) HapticFeedback.heavyImpact();
+    } catch (_) {}
+  }
+
+  // ── Airplane mode anti-ban (Android uniquement) ─────────────────────────
+  Future<void> _triggerAirplaneMode() async {
+    if (!Platform.isAndroid) return;
+    if (!_airplaneModeEnabled) return;
+    if (_banCount < _banThresholdBeforeToggle) return;
+    final now = DateTime.now();
+    if (_lastAirplaneToggle != null &&
+        now.difference(_lastAirplaneToggle!).inSeconds < _airplaneCooldownSec) return;
+    _lastAirplaneToggle = now;
+    _banCount = 0;
+    _pushLog('—', '✈ AVION', 'airplane');
+    try {
+      final uri = Uri.parse('airplanetoggler://toggle');
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          duration: Duration(seconds: 2),
+          backgroundColor: Color(0xFFE65100),
+          content: Text('✈ Mode avion basculé'),
+        ));
+        return;
+      }
+    } catch (_) {}
+    // AirplaneToggler non installé → ouvrir les paramètres réseau manuellement
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        duration: Duration(seconds: 5),
+        backgroundColor: Color(0xFF5D4037),
+        content: Text('✈ Anti-ban : installez "AirplaneMode Toggle Widget" (Play Store) pour le basculement auto'),
+      ));
+      try {
+        await launchUrl(
+          Uri.parse('intent:#Intent;action=android.settings.AIRPLANE_MODE_SETTINGS;end'),
+          mode: LaunchMode.externalApplication,
+        );
+      } catch (_) {}
     }
   }
 
@@ -129,76 +376,168 @@ class _DashboardScreenState extends State<DashboardScreen> {
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (dialogContext, setDialogState) {
-            final soundName = _customSoundPath == null
-                ? '${t('default_sound')} (hit.wav)'
-                : _customSoundPath!.split(RegExp(r'[\\/]')).last;
+            String activeName;
+            if (_customSoundPath != null) {
+              activeName = _customSoundPath!.split(RegExp(r'[\\/]')).last;
+            } else if (_presetSoundName != null) {
+              activeName = _presetSoundName!;
+            } else {
+              activeName = '${t('default_sound')} (hit.wav)';
+            }
             return AlertDialog(
               backgroundColor: Colors.grey[900],
               title: Text(t('sound_settings'), style: const TextStyle(color: Colors.cyan)),
-              content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(t('hit_sound'), style: const TextStyle(color: Colors.white)),
-                    value: _soundEnabled,
-                    activeThumbColor: Colors.green,
-                    onChanged: (v) {
-                      setDialogState(() => _soundEnabled = v);
-                      setState(() => _soundEnabled = v);
-                      _saveSoundPrefs();
-                    },
-                  ),
-                  const Divider(color: Colors.white24),
-                  Text('${t('current_sound')} :', style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                  Text(soundName, style: const TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.folder_open, size: 18),
-                          label: Text(t('choose_sound')),
-                          onPressed: () async {
-                            final result = await FilePicker.platform.pickFiles(type: FileType.audio);
-                            if (result != null && result.files.single.path != null) {
-                              final p = result.files.single.path!;
-                              setDialogState(() => _customSoundPath = p);
-                              setState(() => _customSoundPath = p);
-                              await _saveSoundPrefs();
-                            }
-                          },
+              content: SizedBox(
+                width: double.maxFinite,
+                child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(t('hit_sound'), style: const TextStyle(color: Colors.white)),
+                      value: _soundEnabled,
+                      activeThumbColor: Colors.green,
+                      onChanged: (v) {
+                        setDialogState(() => _soundEnabled = v);
+                        setState(() => _soundEnabled = v);
+                        _saveSoundPrefs();
+                      },
+                    ),
+                    // Volume slider
+                    if (_soundEnabled) ...[
+                      Row(children: [
+                        const Icon(Icons.volume_down, color: Colors.white38, size: 16),
+                        Expanded(
+                          child: Slider(
+                            value: _soundVolume,
+                            min: 0,
+                            max: 1,
+                            divisions: 10,
+                            activeColor: Colors.cyanAccent,
+                            inactiveColor: Colors.white12,
+                            onChanged: (v) {
+                              setDialogState(() => _soundVolume = v);
+                              setState(() => _soundVolume = v);
+                            },
+                            onChangeEnd: (_) => _saveSoundPrefs(),
+                          ),
                         ),
-                      ),
+                        const Icon(Icons.volume_up, color: Colors.white54, size: 16),
+                        const SizedBox(width: 4),
+                        Text('${(_soundVolume * 100).round()}%',
+                            style: const TextStyle(color: Colors.cyanAccent, fontSize: 11)),
+                      ]),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.play_arrow, color: Colors.green, size: 18),
-                          label: Text(t('test_sound'), style: const TextStyle(color: Colors.green)),
-                          onPressed: _playHitSound,
+                    const Divider(color: Colors.white24),
+                    // Cooldown anti-ban
+                    Text('Cooldown avion (s) :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    Slider(
+                      value: _airplaneCooldownSec.toDouble(),
+                      min: 10,
+                      max: 300,
+                      divisions: 29,
+                      activeColor: Colors.orangeAccent,
+                      inactiveColor: Colors.white12,
+                      label: '${_airplaneCooldownSec}s',
+                      onChanged: (v) {
+                        setDialogState(() => _airplaneCooldownSec = v.round());
+                        setState(() => _airplaneCooldownSec = v.round());
+                      },
+                      onChangeEnd: (_) => _saveSoundPrefs(),
+                    ),
+                    Text('Seuil bans avant bascule :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    Slider(
+                      value: _banThresholdBeforeToggle.toDouble(),
+                      min: 1,
+                      max: 20,
+                      divisions: 19,
+                      activeColor: Colors.redAccent,
+                      inactiveColor: Colors.white12,
+                      label: '$_banThresholdBeforeToggle',
+                      onChanged: (v) {
+                        setDialogState(() => _banThresholdBeforeToggle = v.round());
+                        setState(() => _banThresholdBeforeToggle = v.round());
+                      },
+                      onChangeEnd: (_) => _saveSoundPrefs(),
+                    ),
+                    const Divider(color: Colors.white24),
+                    Text('Son actif :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    Text(activeName, style: const TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 12),
+                    // ── Preset grid ─────────────────────────────────────────
+                    Text('Sons intégrés :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        // Défaut
+                        _buildSoundPresetBtn(
+                          '🔔 Défaut', 'Défaut', null,
+                          _presetSoundName == null && _customSoundPath == null,
+                          setDialogState,
                         ),
-                      ),
-                      Expanded(
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.restore, color: Colors.orange, size: 18),
-                          label: Text(t('default_sound'), style: const TextStyle(color: Colors.orange)),
-                          onPressed: () {
-                            setDialogState(() => _customSoundPath = null);
-                            setState(() => _customSoundPath = null);
-                            _saveSoundPrefs();
-                          },
+                        ..._kSoundPresets.map((p) {
+                          final extPath = '$_kExternalSoundsDir/${p['file']}';
+                          final exists = File(extPath).existsSync();
+                          final isActive = _presetSoundName == p['name'] && _customSoundPath == null;
+                          return _buildSoundPresetBtn(
+                            '${p['emoji']} ${p['name']}', p['name']!, extPath,
+                            isActive, setDialogState, available: exists,
+                          );
+                        }),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Placez vos fichiers .mp3 dans :\n$_kExternalSoundsDir',
+                      style: const TextStyle(color: Colors.white38, fontSize: 10),
+                    ),
+                    const SizedBox(height: 10),
+                    const Divider(color: Colors.white24),
+                    // ── Fichier personnalisé ──────────────────────────────
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.folder_open, size: 18),
+                      label: Text(t('choose_sound')),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 36)),
+                      onPressed: () async {
+                        final result = await FilePicker.platform.pickFiles(type: FileType.audio);
+                        if (result != null && result.files.single.path != null) {
+                          final p = result.files.single.path!;
+                          setDialogState(() { _customSoundPath = p; _presetSoundName = null; });
+                          setState(() { _customSoundPath = p; _presetSoundName = null; });
+                          await _saveSoundPrefs();
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.play_arrow, color: Colors.green, size: 18),
+                            label: Text(t('test_sound'), style: const TextStyle(color: Colors.green)),
+                            onPressed: _playHitSound,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                        Expanded(
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.restore, color: Colors.orange, size: 18),
+                            label: Text(t('default_sound'), style: const TextStyle(color: Colors.orange)),
+                            onPressed: () {
+                              setDialogState(() { _customSoundPath = null; _presetSoundName = null; });
+                              setState(() { _customSoundPath = null; _presetSoundName = null; });
+                              _saveSoundPrefs();
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                ),
               ),
               actions: [
                 TextButton(
@@ -210,6 +549,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildSoundPresetBtn(
+    String label, String name, String? path,
+    bool isActive, StateSetter setDialogState, {bool available = true}
+  ) {
+    final color = isActive ? Colors.cyanAccent : (available ? Colors.white54 : Colors.white24);
+    return GestureDetector(
+      onTap: () async {
+        if (path != null && !File(path).existsSync()) return;
+        setDialogState(() {
+          _presetSoundName = name == 'Défaut' ? null : name;
+          _customSoundPath = null;
+        });
+        setState(() {
+          _presetSoundName = name == 'Défaut' ? null : name;
+          _customSoundPath = null;
+        });
+        await _saveSoundPrefs();
+        _playHitSound();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: isActive ? Colors.cyan.withValues(alpha: 0.15) : Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.5), width: isActive ? 1.2 : 0.5),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(label, style: TextStyle(color: color, fontSize: 12)),
+          if (!available && name != 'Défaut') ...[
+            const SizedBox(width: 4),
+            const Icon(Icons.download, color: Colors.white24, size: 11),
+          ],
+        ]),
+      ),
     );
   }
 
@@ -304,101 +680,349 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Future<void> _analyzeServerInBackground() async {
+    if (mounted) setState(() => _serverAnalyzing = true);
+    try {
+      final info = await ServerInfoService.analyze(widget.server);
+      if (mounted) setState(() { _serverInfo = info; _serverAnalyzing = false; });
+    } catch (_) {
+      if (mounted) setState(() => _serverAnalyzing = false);
+    }
+  }
+
+  void _stopScan() {
+    setState(() { _isScanning = false; _isPaused = false; });
+    try { WakelockPlus.disable(); } catch (_) {}
+  }
+
+  void _resetScan() {
+    ScannerService.clearSessionBans();
+    setState(() {
+      _isScanning = false;
+      _isPaused = false;
+      _tested = 0; _hits = 0; _expired = 0; _invalid = 0; _errors = 0;
+      _fullHits = 0; _liveHits = 0; _vodHits = 0; _seriesHits = 0; _trialHits = 0;
+      _consecutiveHits = 0; _isHoneypot = false;
+      _banCount = 0;
+      _foundHits.clear(); _liveLogs.clear(); _testedCombos.clear();
+      _last100.clear(); _cpmHistory.clear(); _cpm = 0;
+      _slotCounter = 0;
+      _botSlots = List.generate(widget.threads, (i) => {'combo': '', 'status': 'IDLE', 'started': DateTime.now(), 'code': ''});
+      _startTime = DateTime.now();
+    });
+    Future.delayed(const Duration(milliseconds: 200), _startScanWithThreads);
+  }
+
   Future<void> _startScanWithThreads() async {
-    if (!await Permission.manageExternalStorage.isGranted) {
+    if (Platform.isAndroid && !await Permission.manageExternalStorage.isGranted) {
       await Permission.manageExternalStorage.request();
       await Future.delayed(const Duration(seconds: 1));
     }
 
     setState(() => _isScanning = true);
-    
-    int total = widget.combos.length;
+    try { WakelockPlus.enable(); } catch (_) {} // empêche la veille CPU pendant le scan
+
+    // prioritizeCombos en isolate : évite le freeze UI sur 1M+ combos
+    final orderedCombos = await compute(ScannerService.prioritizeCombos, widget.combos);
+    int total = orderedCombos.length;
+    // Notif initiale immédiate (sinon Android peut tuer l'app avant la 1re mise à jour)
+    NotificationService.updateScanProgress(tested: 0, total: total, hits: 0, cpm: 0);
+
     final executor = Executor(concurrency: widget.threads);
 
     final timer = Stream.periodic(const Duration(seconds: 1)).listen((_) {
       if (mounted && _isScanning) {
         final elapsed = DateTime.now().difference(_startTime).inSeconds;
-        if (elapsed > 0) setState(() => _cpm = ((_tested / elapsed) * 60).round());
+        if (elapsed > 0) {
+          final cpm = ((_tested / elapsed) * 60).round();
+          setState(() {
+            _cpm = cpm;
+            _cpmHistory.add(cpm);
+            if (_cpmHistory.length > 60) _cpmHistory.removeAt(0);
+          });
+        }
       }
     });
 
     for (int i = 0; i < total; i++) {
-      final combo = widget.combos[i];
+      final combo = orderedCombos[i];
       
       executor.scheduleTask(() async {
-        if (!mounted || _isHoneypot) return;
-        
+        if (!mounted || _isHoneypot || !_isScanning) return;
+
+        // Pause : attente active jusqu'à reprise ou arrêt
+        // Aussi suspendu quand un PlayerScreen est ouvert (priorité réseau au flux)
+        while ((_isPaused || ScannerService.playerActive) && _isScanning) {
+          await Future.delayed(const Duration(milliseconds: 300));
+        }
+        if (!mounted || !_isScanning) return;
+
+        // Dédup temps réel
+        final normCombo = combo.trim().toLowerCase();
+        if (_testedCombos.contains(normCombo)) {
+          if (mounted) setState(() => _tested++);
+          return;
+        }
+        _testedCombos.add(normCombo);
+
         setState(() => _currentCombo = combo);
+
+        // Slot bot actif
+        final slot = _slotCounter % widget.threads;
+        _slotCounter++;
+        if (mounted) setState(() => _botSlots[slot] = {'combo': combo, 'status': 'SCAN', 'started': DateTime.now(), 'code': ''});
+
         Map<String, String>? proxyMap = widget.useProxies ? widget.proxyManager.getProxy() : null;
 
         try {
-          final res = await _scanner.checkAccount(widget.server, combo, widget.serverType, proxyMap);
-          
+          final res = await _scanner.checkAccount(widget.server, combo, widget.serverType, proxyMap, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName)
+              .timeout(_macTimeout, onTimeout: () => {'valid': false, 'reason': 'timeout_global', 'responseCode': 'T/O'});
+
+          // Proxy a répondu → réinitialiser ses échecs consécutifs
+          if (widget.useProxies && proxyMap != null) {
+            widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+          }
+
           if (mounted) {
             setState(() {
               _tested++;
               String code = res['responseCode'] ?? '?';
 
+              // Rate-limit 429/503 → cooldown proxy
+              if (widget.useProxies && proxyMap != null &&
+                  (code.startsWith('429') || code.startsWith('503'))) {
+                widget.proxyManager.reportRateLimit(proxyMap['http'] ?? '');
+              }
+
+              final resCode = (res['responseCode'] ?? res['http_chain'] ?? '').toString();
+              _botSlots[slot] = {'combo': combo, 'status': res['valid'] == true ? 'HIT' : 'DONE', 'started': _botSlots[slot]['started'], 'code': resCode};
+
+              // Mise à jour code HTTP + version portail + MAC testé pour INFO SERVEUR
+              _lastTestedMac = combo;
+              if (resCode.isNotEmpty) _lastHttpCode = resCode;
+              final pv = (res['portal_version'] ?? '').toString();
+              if (pv.isNotEmpty) _detectedPortalVersion = pv;
+              final pn = (res['panel_name'] ?? '').toString();
+              if (pn.isNotEmpty) _detectedPanelName = pn;
+
               if (res['valid'] == true) {
+                // Capturer le token MAG du hit pour l'afficher dans le CONFIG
+                final tok = res['token']?.toString() ?? '';
+                if (tok.isNotEmpty) _currentMagToken = tok;
+                // Chemin réel du endpoint (ex: /portal.php)
+                final hostUrl = res['host']?.toString() ?? '';
+                if (hostUrl.isNotEmpty) {
+                  final path = Uri.tryParse(hostUrl)?.path ?? '';
+                  if (path.isNotEmpty && path != '/') _detectedEndpointPath = path;
+                }
                 _hits++;
                 _consecutiveHits++;
+                _last100.add(true);
+                if (_last100.length > 100) _last100.removeAt(0);
+                final ht = res['hit_type']?.toString() ?? '';
+                if (ht == 'FULL') _fullHits++;
+                else if (ht == 'LIVE') _liveHits++;
+                else if (ht == 'VOD') _vodHits++;
+                else if (ht == 'SERIES') _seriesHits++;
+                else if (ht == 'TRIAL') _trialHits++;
                 _foundHits.add(res);
-                _saveHitToDisk(res);
+                final _exp = (res['exp'] ?? '').toString().trim().toLowerCase();
+                final _hasKnownExp = _exp.isNotEmpty && _exp != '?' && _exp != 'inconnu';
+                if (_hasKnownExp) {
+                  _saveHitToDisk(res);
+                  _persistHit(res);
+                }
                 widget.telegram.notifyHit(res);
                 _playHitSound();
-                _pushLog("✅ $combo ➔ ${t('log_hit')} ($code)", Colors.greenAccent);
+                _pushLog(combo, code, 'hit');
+                NotificationService.notifyHit(
+                  credential: res['type'] == 'mag' ? (res['mac'] ?? combo) : combo,
+                  server: widget.server,
+                  type: res['type'] ?? widget.serverType,
+                  expire: res['exp']?.toString() ?? '?',
+                );
 
+                // Honeypot : 50 hits consécutifs OU ratio > 80% sur 50+ derniers
                 if (_consecutiveHits >= 50) {
                   _isHoneypot = true;
-                  _pushLog(t('honeypot_log'), Colors.redAccent);
+                  _pushLog('HONEYPOT DÉTECTÉ', '50+ hits consécutifs', 'honeypot');
                   _isScanning = false;
+                } else if (_last100.length >= 50) {
+                  final ratio = _last100.where((b) => b).length / _last100.length;
+                  if (ratio > 0.80) {
+                    _isHoneypot = true;
+                    _pushLog('HONEYPOT RATIO', '${(ratio * 100).round()}% sur ${_last100.length}', 'honeypot');
+                    _isScanning = false;
+                  }
                 }
               } else {
                 _consecutiveHits = 0;
-                if (res['reason'] == 'expired' || res['reason'] == 'expires_soon') {
+                _last100.add(false);
+                if (_last100.length > 100) _last100.removeAt(0);
+                if (res['reason'] == 'timeout_global') {
+                  _errors++;
+                  _pushLog(combo, 'T/O', 'timeout');
+                } else if (res['reason'] == 'expired' || res['reason'] == 'expires_soon') {
                   _expired++;
-                  _pushLog("⏳ $combo ➔ ${t('log_expired')} ($code)", Colors.orangeAccent);
+                  _pushLog(combo, code, 'expired');
+                } else if (code == 'BAN_IP') {
+                  _invalid++;
+                  _banCount++;
+                  _pushLog(combo, code, 'ban_ip');
+                  _triggerAirplaneMode();
+                } else if (code == 'BAN_MAC') {
+                  _invalid++;
+                  _pushLog(combo, code, 'ban_mac');
                 } else {
                   _invalid++;
-                  _pushLog("❌ $combo ➔ $code", Colors.redAccent.withValues(alpha: 0.7));
+                  _pushLog(combo, code, 'invalid');
+                }
+                if (_tested % 25 == 0) {
+                  NotificationService.updateScanProgress(
+                    tested: _tested, total: total,
+                    hits: _hits, cpm: _cpm,
+                  );
                 }
               }
             });
           }
         } catch (e) {
-          if (mounted) {
-            setState(() {
-              _tested++;
-              _errors++;
-              _pushLog("⚠️ $combo ➔ ${t('log_error')}", Colors.amber);
-            });
+          // Signaler l'échec réseau et tenter un retry avec un proxy différent
+          if (widget.useProxies && proxyMap != null) {
+            widget.proxyManager.reportFailure(proxyMap['http'] ?? '');
+            final retryProxy = widget.proxyManager.getProxy();
+            if (retryProxy != null) {
+              try {
+                final res2 = await _scanner.checkAccount(widget.server, combo, widget.serverType, retryProxy, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName)
+                    .timeout(_macTimeout, onTimeout: () => {'valid': false, 'reason': 'timeout_global', 'responseCode': 'T/O'});
+                if (mounted) setState(() {
+                  _tested++;
+                  if (res2['valid'] == true) {
+                    _hits++; _consecutiveHits++;
+                    _foundHits.add(res2); _saveHitToDisk(res2);
+                    widget.telegram.notifyHit(res2); _playHitSound();
+                    _pushLog(combo, res2['responseCode'] ?? '?', 'hit');
+                  } else {
+                    _consecutiveHits = 0;
+                    if (res2['reason'] == 'expired' || res2['reason'] == 'expires_soon') {
+                      _expired++; _pushLog(combo, res2['responseCode'] ?? '?', 'expired');
+                    } else {
+                      _invalid++; _pushLog(combo, res2['responseCode'] ?? '?', 'invalid');
+                    }
+                  }
+                });
+                return;
+              } catch (_) {}
+            }
           }
+          if (mounted) setState(() { _tested++; _errors++; _pushLog(combo, t('log_error'), 'error'); });
         }
       });
     }
 
     await executor.join(withWaiting: true);
     timer.cancel();
+    try { WakelockPlus.disable(); } catch (_) {} // relâche le CPU une fois le scan terminé
     if (mounted) setState(() => _isScanning = false);
+    NotificationService.notifyScanDone(hits: _hits, tested: _tested, server: widget.server);
   }
 
-  void _pushLog(String text, Color color) {
-    _liveLogs.insert(0, {'text': text, 'color': color});
-    if (_liveLogs.length > 80) _liveLogs.removeLast();
+  void _pushLog(String combo, String code, String type) {
+    _liveLogs.insert(0, {
+      'combo': combo, 'code': code, 'type': type,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    });
+    if (_liveLogs.length > 300) _liveLogs.removeLast();
+    if (_logAutoScroll) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_logScrollCtrl.hasClients) _logScrollCtrl.jumpTo(0);
+      });
+    }
   }
 
-  String _fmtDuration(Duration d) {
-    final h = d.inHours.toString().padLeft(2, '0');
-    final m = (d.inMinutes % 60).toString().padLeft(2, '0');
-    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
-    return '$h:$m:$s';
+  List<Map<String, dynamic>> get _filteredLogs => _logFilter == 'all'
+      ? _liveLogs
+      : _liveLogs.where((l) => l['type'] == _logFilter).toList();
+
+  int _logCount(String type) =>
+      _liveLogs.where((l) => l['type'] == type).length;
+
+  String _fmtDuration(Duration d) => fmtDuration(d);
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  String _shortCatList(List cats, {int max = 4}) {
+    if (cats.isEmpty) return 'Aucun';
+    final shown = cats.take(max).join(', ');
+    final remaining = cats.length - max;
+    return remaining > 0 ? '$shown, ... (+$remaining)' : shown;
+  }
+
+  /// Détecte les pays dans une liste de noms de bouquets.
+  /// Retourne une map triée {flagEmoji+code: count}, ex: {'🇫🇷 FR': 45, '🇵🇹 PT': 12}.
+  static Map<String, int> _detectCountries(List cats) {
+    final upper = cats.map((c) => c.toString().toUpperCase()).toList();
+    final rules = <String, (String, List<String>)>{
+      'FR': ('🇫🇷', ['FR|', 'FRANCE', 'FRANÇAIS', 'FRENCH']),
+      'PT': ('🇵🇹', ['PT|', 'PORTUGAL', 'PORTO', 'PORTUGUÊS']),
+      'BE': ('🇧🇪', ['BE|', 'BELGIQUE', 'BELGIUM', 'BELG']),
+      'ES': ('🇪🇸', ['ES|', 'ESPAGNE', 'SPAIN', 'ESPAÑOL', 'ESPANOL']),
+      'MA': ('🇲🇦', ['MA|', 'MAROC', 'MOROCCO', 'MAROCAIN']),
+      'DZ': ('🇩🇿', ['DZ|', 'ALGERIE', 'ALGERIA', 'ALGERIEN']),
+      'TN': ('🇹🇳', ['TN|', 'TUNISIE', 'TUNISIA', 'TUNISIEN']),
+      'TR': ('🇹🇷', ['TR|', 'TURK', 'TURKEY', 'TURQUIE']),
+      'IT': ('🇮🇹', ['IT|', 'ITALY', 'ITALIE', 'ITALIANO']),
+      'DE': ('🇩🇪', ['DE|', 'GERMAN', 'DEUTSCH', 'ALLEMAGNE']),
+      'GB': ('🇬🇧', ['UK|', 'GB|', 'ENGLAND', 'BRITISH', 'ENGLISH']),
+      'NL': ('🇳🇱', ['NL|', 'NETHERLANDS', 'PAYS-BAS', 'DUTCH']),
+      'AR': ('🇸🇦', ['AR|', 'ARABIC', 'ARAB', 'ARABE', 'MBC', 'ROTANA']),
+      'PL': ('🇵🇱', ['PL|', 'POLAND', 'POLISH', 'POLOGNE']),
+      'RO': ('🇷🇴', ['RO|', 'ROMANIA', 'ROUMANIE']),
+      'RS': ('🇷🇸', ['RS|', 'SERBIA', 'SERBIE', 'SRPSK']),
+    };
+    final result = <String, int>{};
+    for (final entry in rules.entries) {
+      final (flag, keywords) = entry.value;
+      final count = upper.where((c) => keywords.any((k) => c.contains(k))).length;
+      if (count > 0) result['$flag ${entry.key}'] = count;
+    }
+    // Tri décroissant par count
+    final sorted = Map.fromEntries(
+      result.entries.toList()..sort((a, b) => b.value.compareTo(a.value)),
+    );
+    return sorted;
+  }
+
+  /// Ligne texte compacte pays pour la fiche sauvegardée, ex: "🇫🇷 FR: 45 | 🇵🇹 PT: 12"
+  static String _countriesLine(List liveCats) {
+    final map = _detectCountries(liveCats);
+    if (map.isEmpty) return '';
+    return map.entries.map((e) => '${e.key}: ${e.value}').join(' | ');
   }
 
   Future<void> _saveHitToDisk(Map<String, dynamic> hit) async {
     try {
-      final dir = Directory('/storage/emulated/0/Hits/Shamma MacScanner Ultra V5 AI');
+      // ── Sous-dossier par portail ──────────────────────────────
+      final rawHost = hit['host']?.toString() ?? widget.server;
+      String portalFolder;
+      try {
+        final u = Uri.parse(rawHost.startsWith('http') ? rawHost : 'http://$rawHost');
+        final port = u.hasPort ? '_${u.port}' : '';
+        portalFolder = '${u.host}$port'.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
+      } catch (_) {
+        portalFolder = rawHost.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
+      }
+      if (portalFolder.isEmpty) portalFolder = 'unknown_portal';
+
+      final base = await getHitsBaseDir();
+      final dir = Directory('$base/$portalFolder');
       if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/Shamma MacScanner Ultra V5 AI Hits.txt');
+      final file = File('${dir.path}/hits.txt');
       
       final now = DateTime.now();
       final timestamp = '${now.day}/${now.month}/${now.year} ${now.hour}:${now.minute}:${now.second}';
@@ -409,10 +1033,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final seriesCats = hit['series_cats'] as List? ?? [];
 
       String text = '●—————————————— $timestamp ——————————————●\n';
-      text += '╭─➤ 🇵🇹🦅 ░S░h░a░m░m░a░ ░M░a░c░S░c░a░n░n░e░r░ -░V░5░-░A░I░ 🦅🇵🇹\n';
+      text += '╭─➤ 🇵🇹🦅 ░S░h░a░m░m░a░ 🦅🇵🇹\n';
       
       if (hit['type'] == 'mag') {
         text += '├➤ MAC : ${hit['mac']}\n';
+        final tok = hit['token']?.toString() ?? '';
+        if (tok.isNotEmpty) text += '├➤ TOKEN : $tok\n';
         text += '├➤ SNCUT : ${ids['serial_cut'] ?? 'N/A'}\n';
         text += '├➤ Device ID1 : ${ids['device_id'] ?? 'N/A'}\n';
         text += '├➤ Device ID2 : ${ids['device_id2'] ?? 'N/A'}\n';
@@ -425,12 +1051,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       
       text += '├──────── ★ ACCOUNT INFO ★ ────────\n';
-      text += '├➤ Portal URL : ${hit['host']}\n';
-      
+      // portal_url = URL propre pour boîtier MAG (ex: /c/ au lieu de /c/portal.php)
+      final portalDisplayUrl = hit['portal_url']?.toString()?.isNotEmpty == true
+          ? hit['portal_url'].toString()
+          : hit['host']?.toString() ?? '';
+      text += '├➤ Portal URL : $portalDisplayUrl\n';
+      final panelNameVal = hit['panel_name']?.toString() ?? '';
+      if (panelNameVal.isNotEmpty) text += '├➤ Panel Name : $panelNameVal\n';
+
+      final magUser = hit['user']?.toString();
+      final magPass = hit['pass']?.toString();
+      final magM3u  = hit['m3u']?.toString();
       if (hit['type'] == 'mag') {
-        text += '├➤ Username : No User\n';
-        text += '├➤ Password : No Pass\n';
-        text += '├➤ M3u Link : No M3U\n';
+        text += '├➤ Username : ${magUser ?? 'No User'}\n';
+        text += '├➤ Password : ${magPass ?? 'No Pass'}\n';
+        if (magUser != null && magPass != null) {
+          // Utiliser le m3u pré-calculé (base = portalBase), sinon reconstruire depuis portal_url
+          String m3uBase = '';
+          try {
+            final pu = Uri.parse(portalDisplayUrl);
+            if (pu.host.isNotEmpty) {
+              m3uBase = pu.hasPort ? '${pu.scheme}://${pu.host}:${pu.port}' : '${pu.scheme}://${pu.host}';
+            }
+          } catch (_) {}
+          final m3u = magM3u?.isNotEmpty == true
+              ? magM3u!
+              : (m3uBase.isNotEmpty ? '$m3uBase/get.php?username=$magUser&password=$magPass&type=m3u_plus' : 'No M3U');
+          text += '├➤ M3u Link : $m3u\n';
+        } else {
+          text += '├➤ M3u Link : No M3U\n';
+        }
       } else {
         text += '├➤ Username : ${hit['user']}\n';
         text += '├➤ Password : ${hit['pass']}\n';
@@ -449,10 +1099,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       text += '├➤ Enigma2.php : 200\n';
       
       text += '├──────── ★ MEDIA INFO ★ ────────\n';
-      text += '├➤ Bouquets Live (${hit['live']}) : \n${liveCats.join(', ')}\n';
-      text += '├➤ Bouquets VOD (${hit['vod']}) : \n${vodCats.join(', ')}\n';
-      text += '├➤ Bouquets Séries (${hit['series']}) : \n${seriesCats.join(', ')}\n';
-      
+      text += '├➤ Bouquets Live (${hit['live']}) : ${_shortCatList(liveCats)}\n';
+      text += '├➤ Bouquets VOD (${hit['vod']}) : ${_shortCatList(vodCats)}\n';
+      text += '├➤ Bouquets Séries (${hit['series']}) : ${_shortCatList(seriesCats)}\n';
+      final countriesLine = _countriesLine(liveCats);
+      if (countriesLine.isNotEmpty) {
+        text += '├➤ Pays détectés : $countriesLine\n';
+      }
+
       text += '╰─➤ 🦅🇵🇹 Hits By : ${widget.scannerName}\n\n'; // <-- ON UTILISE LE NOM
 
       await file.writeAsString(text, mode: FileMode.append);
@@ -468,7 +1122,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final int remaining = (total - _tested).clamp(0, total);
     final int percent = (progress * 100).round();
     final elapsed = DateTime.now().difference(_startTime);
-    final String eta = _cpm > 0 ? _fmtDuration(Duration(minutes: (remaining / _cpm).ceil())) : '--:--:--';
+    final int avgCpm = _cpmHistory.isEmpty ? _cpm
+        : (_cpmHistory.reduce((a, b) => a + b) / _cpmHistory.length).round();
+    final String eta = avgCpm > 0 ? _fmtDuration(Duration(minutes: (remaining / avgCpm).ceil())) : '--:--:--';
     final double hitRate = _tested == 0 ? 0 : (_hits / _tested) * 100;
     final startTimeStr = '${_startTime.day}/${_startTime.month}/${_startTime.year} ${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}:${_startTime.second.toString().padLeft(2, '0')}';
 
@@ -476,14 +1132,107 @@ class _DashboardScreenState extends State<DashboardScreen> {
       canPop: !_isScanning,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        final navigator = Navigator.of(context);
         final shouldLeave = await _confirmExit();
-        if (shouldLeave && mounted) navigator.pop();
+        if (shouldLeave && mounted) SystemNavigator.pop();
       },
       child: Scaffold(
       appBar: AppBar(
-        title: const Text('SCANNER V5 AI'),
+        title: const Text('Shamma Scanner V5'),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(24),
+          child: Container(
+            height: 24,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.6),
+              border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.08))),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(children: [
+              AnimatedBuilder(
+                animation: _pulseAnim,
+                builder: (_, __) => Container(
+                  width: 7, height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: (_isScanning ? Colors.greenAccent : Colors.redAccent).withValues(alpha: _isScanning ? _pulseAnim.value : 0.6),
+                    boxShadow: _isScanning ? [BoxShadow(color: Colors.greenAccent.withValues(alpha: _pulseAnim.value * 0.6), blurRadius: 6, spreadRadius: 1)] : null,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                _isScanning ? 'EN COURS' : (_hits > 0 ? 'TERMINÉ' : 'ARRÊTÉ'),
+                style: TextStyle(
+                  color: _isScanning ? Colors.greenAccent : Colors.white38,
+                  fontSize: 9,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Builder(builder: (_) {
+                  final activeBots = _botSlots.where((b) => b['status'] == 'SCAN').toList();
+                  final combo = activeBots.isNotEmpty ? (activeBots.first['combo']?.toString() ?? '') : '';
+                  return Text(
+                    combo.isNotEmpty ? combo : (widget.server),
+                    style: const TextStyle(color: Colors.white38, fontSize: 9, fontFamily: 'monospace'),
+                    overflow: TextOverflow.ellipsis,
+                  );
+                }),
+              ),
+              if (_isScanning) Text(
+                '${(_tested / (widget.combos.isNotEmpty ? widget.combos.length : 1) * 100).round()}%',
+                style: const TextStyle(color: Colors.cyanAccent, fontSize: 9, fontWeight: FontWeight.bold),
+              ),
+            ]),
+          ),
+        ),
         actions: [
+          if (_foundHits.isNotEmpty) ...[
+            IconButton(
+              icon: const Icon(Icons.playlist_add_check),
+              color: Colors.purpleAccent,
+              tooltip: 'Exporter M3U',
+              onPressed: _exportM3u,
+            ),
+            IconButton(
+              icon: const Icon(Icons.table_chart),
+              color: Colors.amberAccent,
+              tooltip: 'Exporter CSV',
+              onPressed: _exportCsv,
+            ),
+            IconButton(
+              icon: const Icon(Icons.share),
+              color: Colors.greenAccent,
+              tooltip: 'Partager les hits',
+              onPressed: _shareHitsFile,
+            ),
+          ],
+          if (_liveLogs.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.download_for_offline),
+              color: Colors.white54,
+              tooltip: 'Exporter log',
+              onPressed: _exportFullLog,
+            ),
+          IconButton(
+            icon: Icon(_airplaneModeEnabled ? Icons.airplanemode_active : Icons.airplanemode_inactive),
+            color: _airplaneModeEnabled ? Colors.orangeAccent : Colors.white38,
+            tooltip: _airplaneModeEnabled ? 'Anti-ban avion : ON' : 'Anti-ban avion : OFF',
+            onPressed: () async {
+              final prefs = await SharedPreferences.getInstance();
+              setState(() => _airplaneModeEnabled = !_airplaneModeEnabled);
+              await prefs.setBool('airplane_mode_enabled', _airplaneModeEnabled);
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                duration: const Duration(seconds: 2),
+                backgroundColor: _airplaneModeEnabled ? Colors.orange[800] : Colors.grey[800],
+                content: Text(_airplaneModeEnabled
+                    ? '✈ Anti-ban avion activé — nécessite AirplaneModToggler'
+                    : '✈ Anti-ban avion désactivé'),
+              ));
+            },
+          ),
           IconButton(
             icon: Icon(_soundEnabled ? Icons.volume_up : Icons.volume_off),
             color: _soundEnabled ? Colors.green : Colors.grey,
@@ -499,14 +1248,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
       body: Container(
-        color: Colors.black,
-        padding: const EdgeInsets.all(16.0),
-        child: SingleChildScrollView(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF050A14), Color(0xFF0A0F1E)],
+          ),
+        ),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 400;
+          final hPad = isNarrow ? 8.0 : 16.0;
+          return SingleChildScrollView(
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_isHoneypot) 
+            if (widget.isExtreme)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Color(0xFF8B0000), Color(0xFFCC0000)]),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.redAccent),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.bolt, color: Colors.yellowAccent, size: 16),
+                  const SizedBox(width: 6),
+                  const Text('MODE EXTRÊME ACTIF', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1.2)),
+                  const Spacer(),
+                  Text('${widget.threads} threads • timeout 3s', style: const TextStyle(color: Colors.white70, fontSize: 10)),
+                ]),
+              ),
+            if (_isHoneypot)
               Container(
                 padding: const EdgeInsets.all(8),
                 color: Colors.red,
@@ -514,165 +1289,677 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             const SizedBox(height: 10),
             
+            _buildServerInfoPanel(),
+            
+            const SizedBox(height: 10),
+
+            // ── ★ Hero Hits ────────────────────────────────────────────────────
             Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(border: Border.all(color: Colors.cyan), borderRadius: BorderRadius.circular(8)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('🌐 ${t('info_server')} 🌐', style: const TextStyle(color: Colors.cyan, fontWeight: FontWeight.bold)),
-                  Text('├─ ${t('lbl_type')} : ${widget.serverType.toUpperCase()}', style: const TextStyle(color: Colors.white)),
-                  Text('├─ ${t('lbl_portal')} : ${widget.server}', style: const TextStyle(color: Colors.yellow)),
-                  Text('├─ ${t('lbl_mode')} : ${widget.useProxies ? t('mode_proxy') : t('mode_direct')}', style: const TextStyle(color: Colors.purpleAccent)),
-                  Text('├─ ${t('lbl_scanner')} : ${widget.scannerName}', style: const TextStyle(color: Colors.white70)),
-                  Text(
-                    '├─ ${t('lbl_status')} : ${_isScanning ? t('scan_in_progress') : t('scan_finished')}',
-                    style: TextStyle(color: _isScanning ? Colors.green : Colors.grey, fontWeight: FontWeight.bold),
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    const Color(0xFF0D2818),
+                    const Color(0xFF0A1A10),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.3)),
+                boxShadow: [BoxShadow(color: Colors.greenAccent.withValues(alpha: 0.08), blurRadius: 20, spreadRadius: 2)],
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                // ── Ring arc ──────────────────────────────────────────────────
+                SizedBox(
+                  width: 80, height: 80,
+                  child: CustomPaint(
+                    painter: _HitRingPainter(hitRate: hitRate / 100),
+                    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      AnimatedBuilder(
+                        animation: _pulseAnim,
+                        builder: (_, __) => Text(
+                          '$_hits',
+                          style: TextStyle(
+                            color: _hits > 0
+                              ? Color.lerp(Colors.greenAccent, Colors.white, 1.0 - _pulseAnim.value * (_isScanning ? 0.4 : 0))!
+                              : Colors.white24,
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                            height: 1.0,
+                          ),
+                        ),
+                      ),
+                      Text('HITS', style: const TextStyle(color: Colors.white38, fontSize: 8, letterSpacing: 1.2)),
+                    ])),
                   ),
-                ],
-              ),
-            ),
-            
-            const SizedBox(height: 10),
-
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(border: Border.all(color: Colors.green), borderRadius: BorderRadius.circular(8)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('📊 ${t('scan_progress')} 📊', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                  Text('├─ ${t('lbl_started')} : $startTimeStr', style: const TextStyle(color: Colors.white)),
-                  Text('├─ ${t('lbl_elapsed')} : ${_fmtDuration(elapsed)}   •   ETA : $eta', style: const TextStyle(color: Colors.white70)),
-                  Text('├─ ${t('lbl_combo')} : $total ${t('lbl_accounts')}', style: const TextStyle(color: Colors.cyan)),
-                  Text('├─ ${t('lbl_tested')} : $_tested / $total  ($percent%)', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  Text('├─ ${t('lbl_remaining')} : $remaining', style: const TextStyle(color: Colors.white70)),
-                  Text('├─ CPM : $_cpm /min   •   ${t('lbl_hit_rate')} : ${hitRate.toStringAsFixed(1)}%', style: const TextStyle(color: Colors.orange)),
-                  Text('├─ ${t('u_threads')} : ${widget.threads}', style: const TextStyle(color: Colors.blueAccent)),
-                  Text('├─ ${t('lbl_current')} : $_currentCombo', style: const TextStyle(color: Colors.grey), overflow: TextOverflow.ellipsis),
-                ],
-              ),
-            ),
-            
-            const SizedBox(height: 10),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _buildStat(t('u_hits'), _hits.toString(), Colors.green),
-                _buildStat(t('u_expired'), _expired.toString(), Colors.orange),
-                _buildStat(t('u_invalid'), _invalid.toString(), Colors.red),
-                _buildStat(t('u_errors'), _errors.toString(), Colors.amber),
-              ],
-            ),
-
-            const SizedBox(height: 10),
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(value: progress, minHeight: 16, backgroundColor: Colors.grey[900], color: Colors.cyan),
                 ),
-                Text('$percent%  ($_tested/$total)', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-              ],
-            ),
-            const SizedBox(height: 10),
-            
-            Row(
-              children: [
-                const Icon(Icons.terminal, color: Colors.cyanAccent, size: 16),
-                const SizedBox(width: 6),
-                Text('${t('console_live')} (${_liveLogs.length})', style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 12)),
-              ],
-            ),
-            const SizedBox(height: 4),
-            SizedBox(
-              height: 230,
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.grey[900],
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.cyan.withValues(alpha: 0.3)),
-                ),
-                child: _liveLogs.isEmpty
-                  ? Center(child: Text(t('waiting'), style: const TextStyle(color: Colors.grey)))
-                  : ListView.builder(
-                      itemCount: _liveLogs.length,
-                      itemBuilder: (context, index) {
-                        final log = _liveLogs[index];
-                        return Text(
-                          log['text'] as String,
-                          style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: log['color'] as Color),
-                        );
-                      },
+                const SizedBox(width: 14),
+                // ── Infos droite ───────────────────────────────────────────────
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Text(
+                      '${hitRate.toStringAsFixed(1)}%',
+                      style: const TextStyle(color: Colors.greenAccent, fontSize: 18, fontWeight: FontWeight.bold),
                     ),
+                    const SizedBox(width: 6),
+                    const Text('taux', style: TextStyle(color: Colors.white38, fontSize: 11)),
+                  ]),
+                  const SizedBox(height: 4),
+                  Text(
+                    _hits == 0 ? 'Aucun hit pour l\'instant' : '$_hits hit${_hits > 1 ? 's' : ''} trouvé${_hits > 1 ? 's' : ''}',
+                    style: const TextStyle(color: Colors.white54, fontSize: 11),
+                  ),
+                  if (_fullHits + _liveHits + _vodHits + _seriesHits + _trialHits > 0) ...[
+                    const SizedBox(height: 6),
+                    Wrap(spacing: 5, runSpacing: 3, children: [
+                      if (_fullHits > 0) _buildHitTypeBadge('FULL', _fullHits, Colors.greenAccent),
+                      if (_liveHits > 0) _buildHitTypeBadge('LIVE', _liveHits, Colors.cyanAccent),
+                      if (_vodHits > 0) _buildHitTypeBadge('VOD', _vodHits, Colors.purpleAccent),
+                      if (_seriesHits > 0) _buildHitTypeBadge('SERIES', _seriesHits, Colors.orangeAccent),
+                      if (_trialHits > 0) _buildHitTypeBadge('TRIAL', _trialHits, Colors.amber),
+                    ]),
+                  ],
+                ])),
+              ]),
+            ),
+
+            const SizedBox(height: 8),
+
+            // ── Stat strip : SCANNED / CPM / VITESSE ─────────────────────────
+            Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFF0C0C1A),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 8, offset: const Offset(0, 2))],
+              ),
+              child: IntrinsicHeight(
+                child: Row(children: [
+                  Expanded(child: _buildStatCell('$percent%', '$_tested / $total', Colors.cyanAccent)),
+                  VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
+                  Expanded(child: _buildStatCell('$_cpm', 'CPM', Colors.purpleAccent)),
+                  VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
+                  Expanded(child: _buildStatCell('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', Colors.orangeAccent)),
+                ]),
               ),
             ),
-            
+
+            const SizedBox(height: 8),
+
+            // ── ⚡ Bots actifs — vue compacte ────────────────────────────────
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF080814), Color(0xFF0D0D1E)],
+                ),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.2)),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.bolt, color: Colors.yellowAccent, size: 12),
+                  const SizedBox(width: 4),
+                  const Text('BOTS', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
+                  const Spacer(),
+                  Text('${widget.threads} threads', style: const TextStyle(color: Colors.white24, fontSize: 9)),
+                ]),
+                const SizedBox(height: 6),
+                // ── Mini stats header ──────────────────────────────────────────
+                Row(children: [
+                  Text('$_tested/$total', style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 6),
+                  Text('$percent%', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 6),
+                  Text('ETA $eta', style: const TextStyle(color: Colors.white38, fontSize: 10)),
+                ]),
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(value: progress, minHeight: 5, backgroundColor: Colors.grey[900], color: Colors.cyan),
+                ),
+                const SizedBox(height: 4),
+                Row(children: [
+                  Text('✓$_hits', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 8),
+                  Text('✗$_invalid', style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 8),
+                  Text('⚡$_errors', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 8),
+                  Text('⌛$_expired', style: const TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold)),
+                ]),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: _botSlots.asMap().entries.map((e) {
+                    final i = e.key;
+                    final bot = e.value;
+                    final status = bot['status'] as String;
+                    final code = (bot['code'] ?? '') as String;
+                    final started = bot['started'] as DateTime;
+                    final ms = DateTime.now().difference(started).inMilliseconds;
+                    final elapsed = ms < 1000 ? '${ms}ms' : '${(ms / 1000).toStringAsFixed(1)}s';
+
+                    // Couleur principale du bot
+                    Color col;
+                    String label;
+                    if (status == 'HIT') { col = Colors.greenAccent; label = '✓'; }
+                    else if (status == 'SCAN') {
+                      // Coloration progressive : cyan → jaune → orange à l'approche du timeout
+                      final secs = ms / 1000.0;
+                      final limit = _macTimeout.inSeconds.toDouble();
+                      if (secs >= limit * 0.75) col = Colors.orangeAccent;
+                      else if (secs >= limit * 0.5) col = Colors.yellowAccent;
+                      else col = Colors.cyanAccent;
+                      label = elapsed;
+                    }
+                    else if (code == 'T/O') { col = Colors.orangeAccent; label = 'T/O'; }
+                    else if (code == 'FAIL' || code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') {
+                      col = Colors.redAccent; label = '✗';
+                    } else if (code == 'EXPIRED') { col = Colors.orange; label = '⌛'; }
+                    else if (status == 'DONE') { col = Colors.white30; label = elapsed; }
+                    else { col = Colors.white12; label = '—'; }
+
+                    // Gradient de fond par état
+                    final List<Color> gradColors;
+                    if (status == 'HIT') {
+                      gradColors = [const Color(0xFF002810), const Color(0xFF004A1A)];
+                    } else if (status == 'SCAN') {
+                      final secs = ms / 1000.0;
+                      final limit = _macTimeout.inSeconds.toDouble();
+                      if (secs >= limit * 0.75) gradColors = [const Color(0xFF1A0800), const Color(0xFF2A1000)];
+                      else if (secs >= limit * 0.5) gradColors = [const Color(0xFF1A1200), const Color(0xFF2A1E00)];
+                      else gradColors = [const Color(0xFF001820), const Color(0xFF002A30)];
+                    } else if (code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') {
+                      gradColors = [const Color(0xFF1A0000), const Color(0xFF2A0808)];
+                    } else {
+                      gradColors = [const Color(0xFF0A0A0A), const Color(0xFF121212)];
+                    }
+
+                    return Tooltip(
+                      message: '${bot['combo'] ?? ''} ${code.isNotEmpty ? "[$code]" : ""}',
+                      preferBelow: true,
+                      child: Container(
+                        width: 56,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: gradColors,
+                          ),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: col.withValues(alpha: 0.5), width: 0.8),
+                          boxShadow: status == 'HIT' || (code == 'BAN_IP' || code == 'BAN_MAC')
+                            ? [BoxShadow(color: col.withValues(alpha: 0.2), blurRadius: 4)]
+                            : null,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text('#${i + 1}', style: TextStyle(color: col.withValues(alpha: 0.5), fontSize: 7, height: 1.1)),
+                            Text(label, style: TextStyle(color: col, fontSize: 9, fontWeight: FontWeight.bold, height: 1.1), overflow: TextOverflow.ellipsis),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ]),
+            ),
             const SizedBox(height: 10),
-            
+
+            // ── Boutons Pause / Stop / Reset ──────────────────────────────────
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: Icon(_isPaused ? Icons.play_arrow : Icons.pause, size: 16),
+                  label: Text(_isPaused ? 'Reprendre' : 'Pause', style: const TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.orangeAccent,
+                    side: const BorderSide(color: Colors.orangeAccent),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onPressed: _isScanning
+                      ? () => setState(() => _isPaused = !_isPaused)
+                      : null,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                  label: const Text('Arrêter', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.redAccent,
+                    side: const BorderSide(color: Colors.redAccent),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onPressed: _isScanning ? _stopScan : null,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Reset', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.cyanAccent,
+                    side: const BorderSide(color: Colors.cyanAccent),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onPressed: _resetScan,
+                ),
+              ),
+            ]),
+
+            const SizedBox(height: 10),
+
             if (_foundHits.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  const Icon(Icons.verified, color: Colors.green, size: 16),
-                  const SizedBox(width: 6),
-                  Text("${t('hits_found')} (${_foundHits.length})", style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12)),
-                ],
+              // ── Barre filtre hits ───────────────────────────────────────
+              Row(children: [
+                const Icon(Icons.verified, color: Colors.green, size: 16),
+                const SizedBox(width: 6),
+                Text("${t('hits_found')} (${_filteredHits.length}/${_foundHits.length})", style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12)),
+                const Spacer(),
+                // Smart bouquet toggle
+                GestureDetector(
+                  onTap: () => setState(() => _smartBouquetOnly = !_smartBouquetOnly),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _smartBouquetOnly ? Colors.purple.withValues(alpha: 0.2) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _smartBouquetOnly ? Colors.purpleAccent : Colors.white24, width: 0.6),
+                    ),
+                    child: Text('★ Smart', style: TextStyle(fontSize: 10, color: _smartBouquetOnly ? Colors.purpleAccent : Colors.white38)),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 4),
+              // ── Filtre langue multi-sélection ─────────────────────────────
+              SizedBox(
+                height: 28,
+                child: ListView(scrollDirection: Axis.horizontal, children: _kLangFilters.map((f) {
+                  final active = _hitLangFilters.contains(f);
+                  return GestureDetector(
+                    onTap: () => setState(() {
+                      if (f == 'ALL') {
+                        _hitLangFilters = {'ALL'};
+                      } else {
+                        _hitLangFilters.remove('ALL');
+                        if (active) {
+                          _hitLangFilters.remove(f);
+                          if (_hitLangFilters.isEmpty) _hitLangFilters.add('ALL');
+                        } else {
+                          _hitLangFilters.add(f);
+                        }
+                      }
+                    }),
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 5),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: active ? Colors.cyan.withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.04),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: active ? Colors.cyanAccent : Colors.white24, width: 0.6),
+                      ),
+                      child: Text(f, style: TextStyle(fontSize: 10, color: active ? Colors.cyanAccent : Colors.white38, fontWeight: active ? FontWeight.bold : FontWeight.normal)),
+                    ),
+                  );
+                }).toList()),
               ),
+              const SizedBox(height: 4),
+              // ── Contrôles tri / dedup / min-live ─────────────────────────
+              Row(children: [
+                // Sort toggle
+                GestureDetector(
+                  onTap: () => setState(() => _hitSortOrder = _hitSortOrder == 'default' ? 'live_desc' : 'default'),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _hitSortOrder != 'default' ? Colors.amber.withValues(alpha: 0.15) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _hitSortOrder != 'default' ? Colors.amber : Colors.white24, width: 0.6),
+                    ),
+                    child: Text('↓Live', style: TextStyle(fontSize: 10, color: _hitSortOrder != 'default' ? Colors.amber : Colors.white38)),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                // Dedup toggle
+                GestureDetector(
+                  onTap: () => setState(() => _dedupByHost = !_dedupByHost),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _dedupByHost ? Colors.green.withValues(alpha: 0.15) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _dedupByHost ? Colors.greenAccent : Colors.white24, width: 0.6),
+                    ),
+                    child: Text('1/host', style: TextStyle(fontSize: 10, color: _dedupByHost ? Colors.greenAccent : Colors.white38)),
+                  ),
+                ),
+                const Spacer(),
+                // Ban counter display
+                if (_banCount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.redAccent, width: 0.6),
+                    ),
+                    child: Text('🚫 $_banCount', style: const TextStyle(fontSize: 10, color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                  ),
+              ]),
+              // Min live slider
+              if (_foundHits.isNotEmpty) Row(children: [
+                Text('Min Live:', style: const TextStyle(color: Colors.white38, fontSize: 10)),
+                Expanded(
+                  child: Slider(
+                    value: _minLiveFilter.toDouble(),
+                    min: 0,
+                    max: 500,
+                    divisions: 50,
+                    activeColor: Colors.cyanAccent,
+                    inactiveColor: Colors.white12,
+                    label: _minLiveFilter == 0 ? 'Tous' : '$_minLiveFilter+',
+                    onChanged: (v) => setState(() => _minLiveFilter = v.round()),
+                  ),
+                ),
+                Text('$_minLiveFilter', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10)),
+              ]),
               const SizedBox(height: 4),
               SizedBox(
                 height: 230,
                 child: ListView.builder(
-                  itemCount: _foundHits.length,
+                  itemCount: _filteredHits.length,
                   itemBuilder: (context, index) {
-                    final hit = _foundHits[_foundHits.length - 1 - index];
+                    final hit = _filteredHits[_filteredHits.length - 1 - index];
                     final isMag = hit['type'] == 'mag';
                     final displayName = isMag ? '${hit['mac']}' : '${hit['user']} : ${hit['pass']}';
                     final hitType = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
                     final live = hit['live']?.toString() ?? '0';
                     final vod = hit['vod']?.toString() ?? '0';
                     final series = hit['series']?.toString() ?? '0';
-                    return Card(
-                      color: Colors.green.withValues(alpha: 0.08),
+                    final cardLiveCats = hit['live_cats'] as List? ?? [];
+                    final magUser = isMag ? hit['user']?.toString() : null;
+                    final magPass = isMag ? hit['pass']?.toString() : null;
+                    final hitToken = isMag ? (hit['token']?.toString() ?? '') : '';
+                    // Couleur de la barre latérale par type de hit
+                    final Color accentBar;
+                    final String hitT = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
+                    if (isMag) {
+                      accentBar = Colors.blue;
+                    } else if (hitT == 'FULL' || hitT == 'XTREAM') {
+                      accentBar = Colors.greenAccent;
+                    } else if (hitT.contains('LIVE')) {
+                      accentBar = Colors.cyanAccent;
+                    } else if (hitT.contains('VOD')) {
+                      accentBar = Colors.purpleAccent;
+                    } else {
+                      accentBar = Colors.orangeAccent;
+                    }
+                    return GestureDetector(
+                      onLongPress: () => _showHitActions(hit),
+                      child: Card(
+                      color: accentBar.withValues(alpha: 0.06),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
-                        side: BorderSide(color: Colors.green.withValues(alpha: 0.4)),
+                        side: BorderSide(color: accentBar.withValues(alpha: 0.25)),
                       ),
-                      child: ListTile(
-                        leading: const Icon(Icons.check_circle, color: Colors.green),
-                        title: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: isMag ? Colors.blue : Colors.deepPurple, borderRadius: BorderRadius.circular(4)),
-                              child: Text(hitType, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                      child: IntrinsicHeight(
+                        child: Row(children: [
+                        // Barre d'accent latérale
+                        Container(
+                          width: 4,
+                          decoration: BoxDecoration(
+                            color: accentBar,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(8),
+                              bottomLeft: Radius.circular(8),
                             ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white), overflow: TextOverflow.ellipsis),
-                            ),
-                          ],
+                          ),
                         ),
-                        subtitle: Column(
+                        Expanded(child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('⏳ ${t('lbl_expire')}: ${hit['exp'] ?? '?'}', style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
-                            Text('📺 ${t('lbl_live')}: $live   🎬 ${t('lbl_vod')}: $vod   📼 ${t('lbl_series')}: $series', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                            // ── Ligne 1 : badge type + identifiant + bouton ▶ ──────
+                            Row(children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: isMag ? Colors.blue : Colors.deepPurple,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(hitType, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    final creds = isMag
+                                        ? (hit['mac']?.toString() ?? '')
+                                        : '${hit['user'] ?? ''}:${hit['pass'] ?? ''}';
+                                    Clipboard.setData(ClipboardData(text: creds));
+                                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                                      content: Text('✓ Copié'),
+                                      duration: Duration(seconds: 1),
+                                      backgroundColor: Colors.green,
+                                    ));
+                                  },
+                                  child: Text(
+                                    displayName,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              // ── Bouton ▶ LECTURE ───────────────────────────────
+                              GestureDetector(
+                                onTap: () => Navigator.push(context, MaterialPageRoute(
+                                  builder: (_) => PlayerScreen(hit: hit),
+                                )),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      colors: [Color(0xFF005C2E), Color(0xFF00A854)],
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                    boxShadow: [BoxShadow(color: Colors.greenAccent.withValues(alpha: 0.25), blurRadius: 6)],
+                                  ),
+                                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Icon(Icons.play_arrow_rounded, color: Colors.white, size: 18),
+                                    SizedBox(width: 3),
+                                    Text('LIRE', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                  ]),
+                                ),
+                              ),
+                              // ── Bouton détail ──────────────────────────────────
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: () => _showHitDetail(hit),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white10,
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: Colors.white24, width: 0.6),
+                                  ),
+                                  child: const Icon(Icons.info_outline, color: Colors.white54, size: 16),
+                                ),
+                              ),
+                            ]),
+                            const SizedBox(height: 6),
+                            // ── Ligne 2 : identifiants MAG ──────────────────────
+                            if (magUser != null || magPass != null)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 4),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.cyan.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: Colors.cyan.withValues(alpha: 0.3)),
+                                ),
+                                child: Row(children: [
+                                  const Icon(Icons.vpn_key, size: 11, color: Colors.cyanAccent),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      '${magUser ?? '-'}  :  ${magPass ?? '-'}',
+                                      style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.cyanAccent),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ]),
+                              ),
+                            // ── Token MAG ───────────────────────────────────────
+                            if (hitToken.isNotEmpty)
+                              GestureDetector(
+                                onTap: () {
+                                  Clipboard.setData(ClipboardData(text: hitToken));
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                                    content: Text('✓ Token copié'),
+                                    duration: Duration(seconds: 1),
+                                    backgroundColor: Colors.orange,
+                                  ));
+                                },
+                                child: Container(
+                                  margin: const EdgeInsets.only(bottom: 4),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: Colors.orange.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+                                  ),
+                                  child: Row(children: [
+                                    const Icon(Icons.token, size: 11, color: Colors.orangeAccent),
+                                    const SizedBox(width: 4),
+                                    const Text('TOKEN : ', style: TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                                    Expanded(child: Text(hitToken,
+                                      style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Colors.orange),
+                                      overflow: TextOverflow.ellipsis)),
+                                    const SizedBox(width: 4),
+                                    const Icon(Icons.copy, size: 10, color: Colors.orange),
+                                  ]),
+                                ),
+                              ),
+                            // ── Ligne 3 : expiration + pays + compteurs ───────
+                            Row(children: [
+                              Text('⏳ ${t('lbl_expire')}: ${hit['exp'] ?? '?'}', style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                              if ((hit['country'] ?? '').toString().isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Text('${hit['country']}', style: const TextStyle(fontSize: 11)),
+                              ],
+                            ]),
+                            Text('📺 $live  🎬 $vod  📼 $series', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                            Builder(builder: (_) {
+                              final countryMap = _detectCountries(cardLiveCats);
+                              if (countryMap.isEmpty) return const SizedBox.shrink();
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Wrap(
+                                  spacing: 4,
+                                  runSpacing: 2,
+                                  children: countryMap.entries.map((e) => Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.blueGrey.withValues(alpha: 0.18),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: Colors.blueGrey.withValues(alpha: 0.4), width: 0.6),
+                                    ),
+                                    child: Text('${e.key} ${e.value}',
+                                        style: const TextStyle(color: Colors.blueGrey, fontSize: 9)),
+                                  )).toList(),
+                                ),
+                              );
+                            }),
                           ],
                         ),
-                      ),
-                    );
+                      )),   // close Padding + Expanded
+                    ]),     // close Row children + Row
+                  ),        // close IntrinsicHeight
+                )); // end GestureDetector + Card
                   },
                 ),
               ),
             ],
           ],
         ),
+      );
+        }),
       ),
       ),
+    );
+  }
+
+  void _showHitActions(Map<String, dynamic> hit) {
+    final isMag = hit['type'] == 'mag';
+    final m3u = hit['m3u']?.toString() ?? '';
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D1A26),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            margin: const EdgeInsets.only(top: 8, bottom: 4),
+            width: 36, height: 4,
+            decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: Text('Actions rapides', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13)),
+          ),
+          const Divider(color: Colors.white10, height: 1),
+          ListTile(
+            leading: const Icon(Icons.copy, color: Colors.cyanAccent, size: 20),
+            title: const Text('Copier les identifiants', style: TextStyle(color: Colors.white, fontSize: 13)),
+            onTap: () {
+              final creds = isMag ? (hit['mac'] ?? '') : '${hit['user'] ?? ''}:${hit['pass'] ?? ''}';
+              Clipboard.setData(ClipboardData(text: creds.toString()));
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✓ Copié'), duration: Duration(seconds: 1), backgroundColor: Colors.green));
+            },
+          ),
+          if (m3u.isNotEmpty) ListTile(
+            leading: const Icon(Icons.playlist_add_check, color: Colors.purpleAccent, size: 20),
+            title: const Text('Copier URL M3U', style: TextStyle(color: Colors.white, fontSize: 13)),
+            onTap: () {
+              Clipboard.setData(ClipboardData(text: m3u));
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✓ M3U copié'), duration: Duration(seconds: 1), backgroundColor: Colors.purple));
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.play_circle_outline, color: Colors.greenAccent, size: 20),
+            title: const Text('Tester la lecture', style: TextStyle(color: Colors.white, fontSize: 13)),
+            onTap: () {
+              Navigator.pop(ctx);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit)));
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.share, color: Colors.orangeAccent, size: 20),
+            title: const Text('Partager ce hit', style: TextStyle(color: Colors.white, fontSize: 13)),
+            onTap: () {
+              Navigator.pop(ctx);
+              final creds = isMag ? (hit['mac'] ?? '') : '${hit['user'] ?? ''}:${hit['pass'] ?? ''}';
+              final live = hit['live'] ?? '0';
+              Share.share('🎯 Hit Shamma Scanner\n$creds\n📺 Live: $live\n📡 ${hit['host'] ?? ''}');
+            },
+          ),
+          const SizedBox(height: 8),
+        ]),
       ),
     );
   }
@@ -704,12 +1991,1084 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return res ?? false;
   }
 
-  Widget _buildStat(String label, String value, Color color) {
-    return Column(
-      children: [
-        Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)),
-        Text(label, style: const TextStyle(color: Colors.grey, fontSize: 10)),
-      ],
+  Widget _buildServerInfoPanel() {
+    final si = _serverInfo;
+    final typeLabel = widget.serverType.toUpperCase();
+    final typeColor = widget.serverType == 'xtream'
+        ? Colors.deepPurple
+        : widget.serverType == 'mag'
+            ? Colors.blue
+            : Colors.teal;
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        border: Border.all(color: Colors.cyan.withValues(alpha: 0.7)),
+        borderRadius: BorderRadius.circular(10),
+        color: Colors.cyan.withValues(alpha: 0.03),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── En-tête ──────────────────────────────────────────
+          Row(children: [
+            const Icon(Icons.radar, color: Colors.cyanAccent, size: 15),
+            const SizedBox(width: 6),
+            Text('🌐 ${t('info_server')}', style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+            const Spacer(),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: typeColor, borderRadius: BorderRadius.circular(4)),
+              child: Text(typeLabel, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+            ),
+            if (_serverAnalyzing) ...[
+              const SizedBox(width: 8),
+              const SizedBox(width: 12, height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent)),
+            ],
+          ]),
+          const SizedBox(height: 6),
+
+          // ── Infos de base ────────────────────────────────────
+          _dashRow(Icons.dns_outlined, t('lbl_portal'), widget.server, Colors.yellow),
+          _dashRow(Icons.settings_input_antenna, t('lbl_mode'),
+              widget.useProxies ? t('mode_proxy') : t('mode_direct'), Colors.purpleAccent),
+          _dashRow(Icons.person_outline, t('lbl_scanner'), widget.scannerName, Colors.white70),
+          if (widget.comboFileName != null)
+            _dashRow(Icons.insert_drive_file_outlined, 'Fichier',
+                '${widget.comboFileName!}  (${widget.combos.length} MACs)', Colors.amberAccent),
+          if (widget.useProxies)
+            Builder(builder: (_) {
+              final pm = widget.proxyManager;
+              final parts = <String>[
+                '✅ ${pm.activeCount} actifs',
+                if (pm.deadCount > 0) '💀 ${pm.deadCount} morts',
+                if (pm.blacklistedCount > 0) '🚫 ${pm.blacklistedCount} bannis',
+                _formatBytes(_scanner.totalBytesDownloaded),
+              ];
+              return _dashRow(Icons.vpn_lock, 'Proxies', parts.join('  •  '), Colors.blueAccent);
+            }),
+
+          // ── Panel software + Code HTTP ────────────────────────
+          Builder(builder: (_) {
+            // Panel détecté : nom get_panel_info > chemin endpoint > logiciel ServerInfoService
+            final panelDetected = _detectedPanelName.isNotEmpty
+                ? _detectedPanelName
+                : _detectedEndpointPath.isNotEmpty
+                    ? _detectedEndpointPath
+                    : (si?.panelSoftware.isNotEmpty == true ? si!.panelSoftware : null);
+            final fullPanel = panelDetected != null && _detectedPortalVersion.isNotEmpty
+                ? '$panelDetected  v$_detectedPortalVersion'
+                : panelDetected;
+            final codeColor = _lastHttpCode == '200' || _lastHttpCode == '404' || _lastHttpCode == '512' || _lastHttpCode.startsWith('200')
+                ? Colors.greenAccent
+                : _lastHttpCode == 'BAN_IP' || _lastHttpCode == 'BAN' || _lastHttpCode == 'FAIL'
+                    ? Colors.redAccent
+                    : _lastHttpCode == 'BAN_MAC'
+                        ? Colors.deepOrange
+                    : _lastHttpCode == 'EXPIRED'
+                        ? Colors.orange
+                        : _lastHttpCode.isNotEmpty
+                            ? Colors.amber
+                            : Colors.white38;
+            final modeLabel = switch (widget.serverType) {
+              'xtream'    => 'XTREAM',
+              'mag'       => 'STALKER',
+              'm3u'       => 'M3U',
+              'universal' => 'AUTO',
+              _           => widget.serverType.toUpperCase(),
+            };
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // Panel : affiché seulement si chemin réel ou logiciel détecté
+              if (fullPanel != null)
+                _dashRow(Icons.developer_board, 'Panel', fullPanel, Colors.white70),
+              // MODE : type serveur
+              _dashRow(Icons.tune, 'MODE', modeLabel, Colors.cyanAccent),
+              // THREADS
+              _dashRow(Icons.developer_board, 'THREADS',
+                  '${widget.threads}',
+                  Colors.white70),
+              // PROFIL
+              _dashRow(Icons.person_outline, 'PROFIL', 'Auto', Colors.white54),
+              // TOKEN : affiché pour MAG/Stalker (—= pas encore de hit, valeur sinon)
+              if (widget.serverType == 'mag' || widget.serverType == 'universal')
+                _dashRow(Icons.vpn_key_outlined, 'TOKEN',
+                    _currentMagToken.isEmpty ? '—' : _currentMagToken,
+                    _currentMagToken.isEmpty ? Colors.white38 : Colors.orangeAccent),
+              // STATUS : dernier MAC testé + code HTTP côte à côte
+              if (_lastTestedMac.isNotEmpty)
+                _statusRow(_lastTestedMac, _lastHttpCode, codeColor),
+              // ── Stealth / Anti-ban ──────────────────────────────
+              const SizedBox(height: 4),
+              Row(children: [
+                // FURTIF label+valeur
+                Expanded(child: _dashRow(
+                    Icons.shield_outlined,
+                    'FURTIF',
+                    _antiBan ? 'Actif' : 'Inactif',
+                    _antiBan ? Colors.greenAccent : Colors.grey)),
+                // Bouton toggle ANTI-BAN style proto
+                GestureDetector(
+                  onTap: () => setState(() {
+                    _antiBan = !_antiBan;
+                    _scanner.antiBan = _antiBan;
+                  }),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: _antiBan ? Colors.green.shade700 : Colors.grey.shade800,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _antiBan ? Colors.greenAccent : Colors.white24,
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      _antiBan ? '🛡 ANTI-BAN ON' : '🚫 ANTI-BAN OFF',
+                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ]),
+              // STEALTH : langue spoofée
+              _dashRow(Icons.language, 'STEALTH',
+                  '🛡 ${_scanner.lastStealthLang}',
+                  Colors.tealAccent),
+              const SizedBox(height: 6),
+              // ── Mode Stealth : délai inter-MAC + jitter ──────────────
+              Row(children: [
+                Expanded(child: _dashRow(
+                    Icons.timer_outlined,
+                    'STEALTH DELAY',
+                    _stealthMode ? '${_stealthDelayMs}ms ±${_stealthJitterMs}ms' : 'Désactivé',
+                    _stealthMode ? Colors.amberAccent : Colors.grey)),
+                GestureDetector(
+                  onTap: () async {
+                    setState(() {
+                      _stealthMode = !_stealthMode;
+                      _scanner.stealthMode = _stealthMode;
+                    });
+                    await _saveSoundPrefs();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: _stealthMode ? Colors.amber.shade800 : Colors.grey.shade800,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _stealthMode ? Colors.amberAccent : Colors.white24,
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      _stealthMode ? '⏱ STEALTH ON' : '⏱ STEALTH OFF',
+                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ]),
+              if (_stealthMode) ...[
+                const SizedBox(height: 4),
+                Row(children: [
+                  const Icon(Icons.arrow_right, size: 12, color: Colors.white38),
+                  const SizedBox(width: 4),
+                  Text('Délai : ${_stealthDelayMs}ms',
+                      style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                        activeTrackColor: Colors.amberAccent,
+                        inactiveTrackColor: Colors.white12,
+                        thumbColor: Colors.amberAccent,
+                      ),
+                      child: Slider(
+                        min: 200, max: 10000, divisions: 49,
+                        value: _stealthDelayMs.toDouble(),
+                        onChanged: (v) async {
+                          setState(() {
+                            _stealthDelayMs = v.round();
+                            _scanner.stealthDelayMs = _stealthDelayMs;
+                          });
+                          await _saveSoundPrefs();
+                        },
+                      ),
+                    ),
+                  ),
+                ]),
+                Row(children: [
+                  const Icon(Icons.arrow_right, size: 12, color: Colors.white38),
+                  const SizedBox(width: 4),
+                  Text('Jitter : ±${_stealthJitterMs}ms',
+                      style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                        activeTrackColor: Colors.orangeAccent,
+                        inactiveTrackColor: Colors.white12,
+                        thumbColor: Colors.orangeAccent,
+                      ),
+                      child: Slider(
+                        min: 0, max: 5000, divisions: 50,
+                        value: _stealthJitterMs.toDouble(),
+                        onChanged: (v) async {
+                          setState(() {
+                            _stealthJitterMs = v.round();
+                            _scanner.stealthJitterMs = _stealthJitterMs;
+                          });
+                          await _saveSoundPrefs();
+                        },
+                      ),
+                    ),
+                  ),
+                ]),
+              ],
+            ]);
+          }),
+
+          // ── Infos analyse (disponibles après ~5s) ───────────
+          if (si != null) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 5),
+              child: Divider(color: Colors.white12, height: 1),
+            ),
+
+            // IP + latence
+            Row(children: [
+              Expanded(child: _dashRow(Icons.router, 'IP', si.ip, Colors.cyanAccent)),
+              const SizedBox(width: 6),
+              _latencyBadge(si.latencyMs),
+            ]),
+
+            // Géolocalisation
+            _dashRow(Icons.flag, 'Pays',
+                '${ServerInfoService.flagEmoji(si.countryCode)}  ${si.country} (${si.countryCode})',
+                Colors.white),
+            _dashRow(Icons.location_city, 'Ville', '${si.city}, ${si.region}', Colors.white70),
+            _dashRow(Icons.business, 'FAI', si.isp, Colors.white60),
+            _dashRow(Icons.access_time, 'Fuseau', si.timezone, Colors.white54),
+
+            // Logiciel + ports
+            if (si.serverSoftware != '?')
+              _dashRow(Icons.web, 'Serveur HTTP', si.serverSoftware, Colors.white60),
+            if (si.openPorts.isNotEmpty)
+              _dashRow(Icons.settings_ethernet, 'Ports ouverts',
+                  si.openPorts.join('  •  '), Colors.greenAccent),
+
+            // Xtream: connexions actives
+            if (si.activeCons != null || si.maxCons != null) ...[
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 5),
+                child: Divider(color: Colors.white12, height: 1),
+              ),
+              Row(children: [
+                const Icon(Icons.people, size: 13, color: Colors.orangeAccent),
+                const SizedBox(width: 6),
+                Text('Connexions actives : ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                Text('${si.activeCons ?? '?'} / ${si.maxCons ?? '?'}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: (si.activeCons ?? 0) > 0 ? Colors.orangeAccent : Colors.greenAccent,
+                      fontFamily: 'monospace',
+                    )),
+              ]),
+              if (si.xtreamTime != null)
+                _dashRow(Icons.watch_later_outlined, 'Heure serveur', si.xtreamTime!, Colors.white60),
+            ],
+          ] else if (_serverAnalyzing)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(children: [
+                const SizedBox(width: 14, height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent)),
+                const SizedBox(width: 8),
+                Text('Analyse du serveur en cours...', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+              ]),
+            ),
+
+          // ── Statut scan ──────────────────────────────────────
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 5),
+            child: Divider(color: Colors.white12, height: 1),
+          ),
+          Row(children: [
+            Icon(
+              _isScanning ? Icons.play_circle_filled : Icons.stop_circle_outlined,
+              size: 13,
+              color: _isScanning ? Colors.greenAccent : Colors.grey,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${t('lbl_status')} : ${_isScanning ? t('scan_in_progress') : t('scan_finished')}',
+              style: TextStyle(
+                fontSize: 12,
+                color: _isScanning ? Colors.greenAccent : Colors.grey,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ]),
+        ],
+      ),
     );
   }
+
+  Widget _dashRow(IconData icon, String label, String value, Color valueColor) =>
+      infoRow(icon, label, value, valueColor);
+
+  /// Ligne STATUS : MAC/combo (blanc) + code HTTP (coloré) sur la même ligne, style proto.
+  Widget _statusRow(String mac, String code, Color codeColor) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(children: [
+      Icon(Icons.wifi_tethering, size: 13, color: Colors.grey.shade600),
+      const SizedBox(width: 6),
+      SizedBox(
+        width: 90,
+        child: Text('Status', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+      ),
+      Expanded(
+        child: Row(children: [
+          Flexible(
+            child: Text(mac,
+              style: const TextStyle(fontSize: 11, color: Colors.white70, fontFamily: 'monospace'),
+              overflow: TextOverflow.ellipsis),
+          ),
+          if (code.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            Text(code,
+              style: TextStyle(fontSize: 11, color: codeColor, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+          ],
+        ]),
+      ),
+    ]),
+  );
+
+  Widget _latencyBadge(int ms) {
+    final color = ms < 0 ? Colors.grey : ms < 300 ? Colors.greenAccent : ms < 800 ? Colors.orangeAccent : Colors.redAccent;
+    final label = ms < 0 ? 'N/A' : '${ms}ms';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.speed, size: 11, color: color),
+        const SizedBox(width: 4),
+        Text(label, style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.bold)),
+      ]),
+    );
+  }
+
+  Widget _buildLogEntry(Map<String, dynamic> log) {
+    final type = log['type'] as String;
+    final combo = log['combo'] as String;
+    final code = log['code'] as String;
+    final tsMs = log['ts'] as int? ?? 0;
+    final dt = tsMs > 0 ? DateTime.fromMillisecondsSinceEpoch(tsMs) : null;
+    final timeStr = dt != null
+        ? '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}:${dt.second.toString().padLeft(2, '0')}'
+        : '';
+
+    final (Color accent, Color bg, String prefix, IconData icon) = switch (type) {
+      'hit'      => (Colors.greenAccent,    const Color(0xFF0A2010), '◉ HIT',     Icons.check_circle),
+      'expired'  => (Colors.orange,         const Color(0xFF1A1200), '⏳ EXP',     Icons.timer_off),
+      'error'    => (Colors.amber,          const Color(0xFF1A1600), '⚠ ERR',     Icons.warning_amber),
+      'honeypot' => (Colors.redAccent,      const Color(0xFF200505), '🚫 BAN',     Icons.block),
+      'ban_ip'   => (Colors.redAccent,      const Color(0xFF1E0404), '⛔ BAN_IP',  Icons.shield_outlined),
+      'ban_mac'  => (Colors.deepOrange,     const Color(0xFF1E0C00), '🔒 BAN_MAC', Icons.no_accounts),
+      _          => (const Color(0xFF607080), Colors.transparent,    '·',         Icons.remove),
+    };
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 0.5),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(3),
+        border: type == 'hit' ? Border.all(color: Colors.greenAccent.withValues(alpha: 0.25), width: 0.5) : null,
+      ),
+      child: Row(children: [
+        // Timestamp
+        if (timeStr.isNotEmpty) ...[
+          Text(timeStr, style: const TextStyle(fontFamily: 'monospace', fontSize: 9, color: Color(0xFF445566))),
+          const SizedBox(width: 6),
+        ],
+        // Badge
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: 0.14),
+            border: Border.all(color: accent.withValues(alpha: 0.5), width: 0.6),
+            borderRadius: BorderRadius.circular(3),
+          ),
+          child: Text(prefix, style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+        ),
+        const SizedBox(width: 7),
+        // Combo
+        Expanded(
+          child: Text(
+            combo,
+            style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: accent.withValues(alpha: type == 'invalid' ? 0.55 : 0.9)),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        // Code réponse (seulement pour invalid/error)
+        if ((type == 'invalid' || type == 'error') && code.isNotEmpty) ...[
+          const SizedBox(width: 4),
+          Text(code.length > 6 ? code.substring(0, 6) : code,
+              style: const TextStyle(fontSize: 9, color: Color(0xFF445566), fontFamily: 'monospace')),
+        ],
+      ]),
+    );
+  }
+
+  // ── Modal détail d'un hit ─────────────────────────────────────
+  void _showHitDetail(Map<String, dynamic> hit) {
+    final isMag = hit['type'] == 'mag';
+    final credential = isMag ? (hit['mac'] ?? '?') : '${hit['user']} : ${hit['pass']}';
+    final m3u = isMag
+        ? (hit['m3u'] ?? (hit['user'] != null ? '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus' : null))
+        : '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0D1A2A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (_, ctrl) => ListView(
+          controller: ctrl,
+          padding: const EdgeInsets.all(20),
+          children: [
+            Center(child: Container(width: 40, height: 4,
+                decoration: BoxDecoration(color: Colors.grey.shade700, borderRadius: BorderRadius.circular(2)))),
+            const SizedBox(height: 16),
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isMag ? Colors.blue : Colors.deepPurple,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(isMag ? 'MAG / STALKER' : 'XTREAM',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Détail du hit',
+                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold))),
+            ]),
+            const SizedBox(height: 16),
+            _hitDetailRow('Credential', credential, Colors.greenAccent),
+            _hitDetailRow('Portail', hit['host']?.toString() ?? '?', Colors.yellow),
+            _hitDetailRow('Expire', hit['exp']?.toString() ?? '?', Colors.orangeAccent),
+            _hitDetailRow('Live', hit['live']?.toString() ?? '0', Colors.cyanAccent),
+            _hitDetailRow('VOD', hit['vod']?.toString() ?? '0', Colors.cyanAccent),
+            _hitDetailRow('Séries', hit['series']?.toString() ?? '0', Colors.cyanAccent),
+            // ── Catégories ──────────────────────────────────────────────────
+            () {
+              final liveCats  = hit['live_cats']   as List? ?? [];
+              final vodCats   = hit['vod_cats']    as List? ?? [];
+              final seriesCats= hit['series_cats'] as List? ?? [];
+              if (liveCats.isEmpty && vodCats.isEmpty && seriesCats.isEmpty) return const SizedBox.shrink();
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const SizedBox(height: 10),
+                const Divider(color: Colors.white12),
+                const SizedBox(height: 4),
+                Text('Catégories disponibles',
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade500, letterSpacing: 0.5)),
+                const SizedBox(height: 8),
+                if (liveCats.isNotEmpty) _buildCatChips('📺 Live', liveCats.cast<String>(), Colors.cyanAccent),
+                if (vodCats.isNotEmpty)  _buildCatChips('🎬 VOD',  vodCats.cast<String>(), Colors.pinkAccent),
+                if (seriesCats.isNotEmpty) _buildCatChips('📼 Séries', seriesCats.cast<String>(), Colors.purpleAccent),
+                // ── Pays détectés ───────────────────────────────────────────
+                () {
+                  final countryMap = _detectCountries(liveCats);
+                  if (countryMap.isEmpty) return const SizedBox.shrink();
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const SizedBox(height: 8),
+                    const Divider(color: Colors.white12),
+                    const SizedBox(height: 4),
+                    Text('Pays détectés',
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade500, letterSpacing: 0.5)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: countryMap.entries.map((e) => Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.blueGrey.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: Colors.blueGrey.withValues(alpha: 0.4), width: 0.7),
+                        ),
+                        child: Text('${e.key}  ${e.value} cat.',
+                            style: const TextStyle(color: Colors.blueGrey, fontSize: 11)),
+                      )).toList(),
+                    ),
+                    const SizedBox(height: 4),
+                  ]);
+                }(),
+                const SizedBox(height: 4),
+              ]);
+            }(),
+            if (isMag) ...[
+              if (hit['user'] != null) _hitDetailRow('Username', hit['user'].toString(), Colors.white),
+              if (hit['pass'] != null) _hitDetailRow('Password', hit['pass'].toString(), Colors.white),
+            ],
+            if (m3u != null) ...[
+              const SizedBox(height: 10),
+              const Divider(color: Colors.white12),
+              const SizedBox(height: 6),
+              Text('Lien M3U', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Text(m3u, style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.white70)),
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const Text('Copier M3U'),
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: m3u));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('M3U copié !'), duration: Duration(seconds: 2)),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.share, size: 16),
+                    label: const Text('Partager'),
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
+                    onPressed: () => Share.share('$credential\n$m3u'),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.play_circle_fill, size: 20, color: Colors.black),
+                  label: const Text('OUVRIR LE LECTEUR',
+                      style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.cyanAccent,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => PlayerScreen(hit: hit),
+                    ));
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCatChips(String title, List<String> cats, Color accent) {
+    const maxVisible = 20;
+    final shown = cats.length > maxVisible ? cats.sublist(0, maxVisible) : cats;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: TextStyle(fontSize: 10, color: accent.withValues(alpha: 0.8), fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 4, runSpacing: 4, children: [
+          ...shown.map((c) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.08),
+              border: Border.all(color: accent.withValues(alpha: 0.3)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(c, style: TextStyle(fontSize: 9, color: accent.withValues(alpha: 0.9))),
+          )),
+          if (cats.length > maxVisible) Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text('+${cats.length - maxVisible}', style: const TextStyle(fontSize: 9, color: Colors.white38)),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _hitDetailRow(String label, String value, Color valueColor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(children: [
+        SizedBox(width: 72, child: Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade500))),
+        Expanded(
+          child: Text(value,
+              style: TextStyle(fontSize: 12, color: valueColor, fontFamily: 'monospace'),
+              overflow: TextOverflow.ellipsis),
+        ),
+        IconButton(
+          icon: const Icon(Icons.copy, size: 14, color: Colors.grey),
+          onPressed: () => Clipboard.setData(ClipboardData(text: value)),
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+          splashRadius: 14,
+        ),
+      ]),
+    );
+  }
+
+  // ── Export M3U ───────────────────────────────────────────────────────────
+  Future<void> _exportM3u() async {
+    if (_foundHits.isEmpty) return;
+    final buffer = StringBuffer('#EXTM3U\n');
+    for (final h in _foundHits) {
+      final server = h['host']?.toString() ?? widget.server;
+      final exp = h['exp']?.toString() ?? '';
+      if (h['type'] == 'mag') {
+        final user = h['user']?.toString();
+        final pass = h['pass']?.toString();
+        if (user != null && pass != null) {
+          buffer.writeln('#EXTINF:-1 tvg-id="mag" tvg-name="MAG-${h['mac'] ?? user}",MAG ${h['mac'] ?? user} | Exp: $exp');
+          buffer.writeln('$server/get.php?username=$user&password=$pass&type=m3u_plus');
+        }
+      } else {
+        final user = h['user']?.toString() ?? '';
+        final pass = h['pass']?.toString() ?? '';
+        final type = h['hit_type']?.toString() ?? 'XTREAM';
+        buffer.writeln('#EXTINF:-1 tvg-id="xtream" tvg-name="$type-$user",[$type] $user | Exp: $exp');
+        buffer.writeln('$server/get.php?username=$user&password=$pass&type=m3u_plus');
+      }
+    }
+    try {
+      final base = await getHitsBaseDir();
+      final dir = Directory(base);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final file = File('${dir.path}/hits_$ts.m3u');
+      await file.writeAsString(buffer.toString());
+      await Share.shareXFiles([XFile(file.path)], subject: 'Hits M3U — $_hits hits');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erreur export M3U : $e')));
+    }
+  }
+
+  // ── Export log complet ────────────────────────────────────────────────────
+  Future<void> _exportFullLog() async {
+    if (_liveLogs.isEmpty) return;
+    final buffer = StringBuffer('=== Shamma Scanner Log — ${DateTime.now()} ===\n\n');
+    for (final log in _liveLogs.reversed) {
+      final ts = DateTime.fromMillisecondsSinceEpoch(log['ts'] as int);
+      final hm = '${ts.hour.toString().padLeft(2,'0')}:${ts.minute.toString().padLeft(2,'0')}:${ts.second.toString().padLeft(2,'0')}';
+      final type = (log['type'] as String).toUpperCase().padRight(8);
+      final code = (log['code'] as String).padRight(6);
+      buffer.writeln('[$hm] $type $code  ${log['combo']}');
+    }
+    buffer.writeln('\n--- Résumé ---');
+    buffer.writeln('Testés : $_tested | Hits : $_hits | Expirés : $_expired | Invalides : $_invalid | Erreurs : $_errors');
+    try {
+      final base = await getHitsBaseDir();
+      final dir = Directory(base);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final file = File('${dir.path}/log_$ts.txt');
+      await file.writeAsString(buffer.toString());
+      await Share.shareXFiles([XFile(file.path)], subject: 'Log scan — $_tested testés');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erreur export log : $e')));
+    }
+  }
+
+  // ── Filtre hits ───────────────────────────────────────────────────────────
+  List<Map<String, dynamic>> get _filteredHits {
+    var list = List<Map<String, dynamic>>.from(_foundHits);
+    // Smart bouquet : ne garder que les hits qui ont au moins 1 chaîne live
+    if (_smartBouquetOnly) {
+      list = list.where((h) {
+        final live = int.tryParse(h['live']?.toString() ?? '0') ?? 0;
+        return live > 0;
+      }).toList();
+    }
+    // Filtre minimum chaînes live
+    if (_minLiveFilter > 0) {
+      list = list.where((h) {
+        final live = int.tryParse(h['live']?.toString() ?? '0') ?? 0;
+        return live >= _minLiveFilter;
+      }).toList();
+    }
+    // Filtre langue/pays multi-sélection
+    if (!_hitLangFilters.contains('ALL') && _hitLangFilters.isNotEmpty) {
+      list = list.where((h) {
+        final cats = (h['live_cats'] as List? ?? []).join(' ').toUpperCase();
+        final host = (h['host'] ?? widget.server).toString().toUpperCase();
+        return _hitLangFilters.any((kw) => cats.contains(kw) || host.contains(kw));
+      }).toList();
+    }
+    // Déduplication par hôte
+    if (_dedupByHost) {
+      final seen = <String>{};
+      list = list.where((h) {
+        final host = (h['host'] ?? widget.server).toString().toLowerCase();
+        return seen.add(host);
+      }).toList();
+    }
+    // Tri par chaînes live décroissant
+    if (_hitSortOrder == 'live_desc') {
+      list.sort((a, b) {
+        final la = int.tryParse(a['live']?.toString() ?? '0') ?? 0;
+        final lb = int.tryParse(b['live']?.toString() ?? '0') ?? 0;
+        return lb.compareTo(la);
+      });
+    }
+    return list;
+  }
+
+  static const _kLangFilters = [
+    'ALL', 'FR', 'BE', 'MA', 'DZ', 'TN', 'AR', 'EN', 'ES', 'IT', 'DE', 'PT', 'TR',
+  ];
+
+  Future<void> _shareHitsFile() async {
+    try {
+      final base = await getHitsBaseDir();
+      // Chercher le premier fichier hits.txt dans les sous-dossiers
+      final baseDir = Directory(base);
+      if (!await baseDir.exists()) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Fichier hits introuvable.')));
+        return;
+      }
+      final hits = baseDir.listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('hits.txt'))
+          .toList();
+      if (hits.isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Fichier hits introuvable.')));
+        return;
+      }
+      await Share.shareXFiles(
+        hits.map((f) => XFile(f.path)).toList(),
+        subject: 'Hits Shamma Scanner V5 — $_hits hits',
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erreur partage : $e')));
+    }
+  }
+
+  Future<void> _exportCsv() async {
+    if (_foundHits.isEmpty) return;
+    final buffer = StringBuffer();
+    buffer.writeln('type,user,pass,mac,live,vod,series,expiry,server');
+    for (final h in _foundHits) {
+      buffer.writeln([
+        h['type'] ?? '',
+        h['user'] ?? '',
+        h['pass'] ?? '',
+        h['mac'] ?? '',
+        h['live'] ?? '0',
+        h['vod'] ?? '0',
+        h['series'] ?? '0',
+        h['exp'] ?? '',
+        h['server'] ?? widget.server,
+      ].map((v) => '"${v.toString().replaceAll('"', '""')}"').join(','));
+    }
+    try {
+      final base = await getHitsBaseDir();
+      final dir = Directory(base);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final file = File('${dir.path}/hits_${DateTime.now().millisecondsSinceEpoch}.csv');
+      await file.writeAsString(buffer.toString());
+      await Share.shareXFiles([XFile(file.path)], subject: 'Hits CSV — $_hits hits');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erreur export CSV : $e')));
+    }
+  }
+
+  Widget _buildHitTypeBadge(String type, int count, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        border: Border.all(color: color.withValues(alpha: 0.5), width: 0.8),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text(type, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
+        const SizedBox(width: 4),
+        Text('$count', style: TextStyle(color: color, fontSize: 10)),
+      ]),
+    );
+  }
+
+  Widget _buildProtoStat(String value, String label, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(value,
+              style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.bold),
+              overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 2),
+          Text(label,
+              style: const TextStyle(color: Colors.white54, fontSize: 9, letterSpacing: 1),
+              overflow: TextOverflow.ellipsis),
+        ]),
+      ),
+    );
+  }
+
+  // Stat strip cell (used in horizontal bandeau)
+  Widget _buildStatCell(String value, String label, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+            fontFamily: 'monospace',
+          ),
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: TextStyle(color: Colors.white38, fontSize: 9, letterSpacing: 1.1),
+          textAlign: TextAlign.center,
+        ),
+      ]),
+    );
+  }
+
+  Widget _buildStat(String label, String value, Color color, IconData icon) {
+    return Expanded(
+      child: LayoutBuilder(builder: (ctx, bc) {
+        final small = bc.maxWidth < 90;
+        return Container(
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          padding: EdgeInsets.symmetric(vertical: small ? 6 : 8, horizontal: 4),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            border: Border.all(color: color.withValues(alpha: 0.4), width: 0.8),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: color, size: small ? 13 : 16),
+              const SizedBox(height: 2),
+              Text(value, style: TextStyle(fontSize: small ? 16 : 20, fontWeight: FontWeight.bold, color: color)),
+              Text(label, style: TextStyle(color: Colors.grey, fontSize: small ? 8 : 9), overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        );
+      }),
+    );
+  }
+}
+
+// ── Sparkline CPM ───────────────────────────────────────────────
+class _CpmSparkline extends StatelessWidget {
+  final List<int> history;
+  const _CpmSparkline({required this.history});
+
+  @override
+  Widget build(BuildContext context) {
+    if (history.length < 2) return const SizedBox(width: 80, height: 32);
+    return SizedBox(
+      width: 80,
+      height: 32,
+      child: CustomPaint(painter: _SparklinePainter(List.from(history))),
+    );
+  }
+}
+
+class _SparklinePainter extends CustomPainter {
+  final List<int> data;
+  _SparklinePainter(this.data);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (data.length < 2) return;
+    final maxVal = data.reduce(max).toDouble();
+    if (maxVal == 0) return;
+    final linePaint = Paint()
+      ..color = Colors.cyanAccent
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+    final fillPaint = Paint()
+      ..color = Colors.cyanAccent.withValues(alpha: 0.12)
+      ..style = PaintingStyle.fill;
+
+    final path = Path();
+    for (int i = 0; i < data.length; i++) {
+      final x = (i / (data.length - 1)) * size.width;
+      final y = size.height - (data[i] / maxVal) * size.height;
+      if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+    }
+    final fillPath = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(fillPath, fillPaint);
+    canvas.drawPath(path, linePaint);
+  }
+
+  @override
+  bool shouldRepaint(_SparklinePainter old) => true;
+}
+
+// ── Jauge CPM animée ────────────────────────────────────────────
+class _CpmGauge extends StatelessWidget {
+  final int cpm;
+  final int maxCpm;
+  const _CpmGauge({required this.cpm, required this.maxCpm});
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = (cpm / maxCpm).clamp(0.0, 1.0);
+    final color = ratio < 0.33
+        ? Colors.redAccent
+        : ratio < 0.66
+            ? Colors.orangeAccent
+            : Colors.greenAccent;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox(
+        width: 36, height: 36,
+        child: CustomPaint(painter: _ArcPainter(ratio: ratio, color: color)),
+      ),
+      const SizedBox(width: 6),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$cpm', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
+          const Text('CPM', style: TextStyle(fontSize: 8, color: Colors.grey)),
+        ],
+      ),
+    ]);
+  }
+}
+
+class _ArcPainter extends CustomPainter {
+  final double ratio;
+  final Color color;
+  const _ArcPainter({required this.ratio, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final radius = size.width / 2 - 3;
+    const startAngle = 2.356; // 135°
+    const sweepFull = 4.712; // 270°
+
+    // Track gris
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(cx, cy), radius: radius),
+      startAngle, sweepFull, false,
+      Paint()..color = Colors.grey.shade800..strokeWidth = 4..style = PaintingStyle.stroke..strokeCap = StrokeCap.round,
+    );
+    // Arc coloré
+    if (ratio > 0) {
+      canvas.drawArc(
+        Rect.fromCircle(center: Offset(cx, cy), radius: radius),
+        startAngle, sweepFull * ratio, false,
+        Paint()..color = color..strokeWidth = 4..style = PaintingStyle.stroke..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ArcPainter old) => old.ratio != ratio || old.color != color;
+}
+
+// ── Ring taux de succès hits ─────────────────────────────────────
+class _HitRingPainter extends CustomPainter {
+  final double hitRate; // 0.0 → 1.0
+  const _HitRingPainter({required this.hitRate});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final radius = size.width / 2 - 5;
+    const start = -1.5708; // -90° (top)
+    const full = 6.2832;   // 360°
+
+    // Track gris foncé
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(cx, cy), radius: radius),
+      start, full, false,
+      Paint()
+        ..color = const Color(0xFF1A2A1A)
+        ..strokeWidth = 6
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
+    // Arc vert selon taux
+    if (hitRate > 0) {
+      final color = hitRate < 0.01
+          ? Colors.orangeAccent
+          : hitRate < 0.05
+              ? Colors.yellowAccent
+              : Colors.greenAccent;
+      final shader = SweepGradient(
+        startAngle: start,
+        endAngle: start + full * hitRate,
+        colors: [color.withOpacity(0.6), color],
+      ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: radius));
+      canvas.drawArc(
+        Rect.fromCircle(center: Offset(cx, cy), radius: radius),
+        start, full * hitRate.clamp(0.0, 1.0), false,
+        Paint()
+          ..shader = shader
+          ..strokeWidth = 6
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HitRingPainter old) => old.hitRate != hitRate;
 }

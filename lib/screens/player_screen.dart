@@ -1,0 +1,2210 @@
+// ignore_for_file: avoid_print
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:flutter/services.dart' show MethodChannel;
+import '../services/scanner_service.dart';
+import '../services/xtream_service.dart';
+import '../utils/format_utils.dart';
+import '../services/tmdb_service.dart';
+import '../widgets/iptv_controls_overlay.dart';
+import 'epg_guide_screen.dart';
+
+class PlayerScreen extends StatefulWidget {
+  final Map<String, dynamic> hit;
+  const PlayerScreen({super.key, required this.hit});
+
+  @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+class _PlayerScreenState extends State<PlayerScreen>
+    with SingleTickerProviderStateMixin {
+  late final Player _player;
+  late final VideoController _ctrl;
+  late final TabController _tab;
+  final _scanner = ScannerService();
+
+  bool _loading = false;
+  bool _loadingItems = false;
+  String? _currentTitle;
+  bool _isLive = true; // true=live, false=vod (pour seek bar)
+  List<Map> _epg = [];
+
+  // Categories
+  List<Map> _liveCats = [], _vodCats = [], _seriesCats = [];
+  String? _liveCatSel, _vodCatSel, _seriesCatSel;
+
+  // Items
+  List<Map> _liveItems = [], _vodItems = [], _seriesItems = [];
+
+  // MAG session
+  String? _magToken, _magHost, _magServ;
+
+  // Xtream service
+  XtreamService? _xtream;
+
+  // Cache EPG lazy par chaîne (clé = id ou stream_id)
+  final Map<String, Future<Map<String, dynamic>>> _epgCache = {};
+
+  // EPG MAG courant (programme actuel + suivant)
+  Map<String, dynamic>? _magEpgNow;
+  Map<String, dynamic>? _magEpgNext;
+
+  // ── Gestes lecteur ─────────────────────────────────────────────────────────
+  double _volume = 1.0;
+  double _brightness = 1.0;
+  String? _gestureLabel;
+  Timer? _gestureTimer;
+  double _dragStartY = 0;
+  bool _dragIsVolume = false;
+  int _currentChannelIndex = -1;
+
+  // ── Plein écran ────────────────────────────────────────────────────────────
+  bool _fullscreen = false;
+  bool _controlsVisible = true;
+  Timer? _controlsTimer;
+
+  // ── VOD seek ───────────────────────────────────────────────────────────────
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  StreamSubscription? _posSub;
+  StreamSubscription? _durSub;
+  StreamSubscription? _tracksSub;
+
+  // ── Infos stream ───────────────────────────────────────────────────────────
+  bool _showStreamInfo = false;
+
+  // ── Vitesse lecture ────────────────────────────────────────────────────────
+  double _playbackSpeed = 1.0;
+  static const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+  // ── Lock screen ────────────────────────────────────────────────────────────
+  bool _locked = false;
+
+  // ── Overlay IPTV ─────────────────────────────────────────────────────────
+  BoxFit _videoFit = BoxFit.contain;
+  String _currentLogo = '';
+
+  // ── Favoris session ────────────────────────────────────────────────────────
+  final Set<String> _favorites = {};
+
+  // ── PiP ───────────────────────────────────────────────────────────────────
+  static const _pipChannel   = MethodChannel('com.shamma.scanner/pip');
+  static const _pipEvents    = EventChannel('com.shamma.scanner/pip_events');
+  static const _pipActions   = MethodChannel('com.shamma.scanner/pip_actions');
+  bool _inPip = false;
+  StreamSubscription? _pipSub;
+
+  // ── TMDB poster cache ──────────────────────────────────────────────────────
+  final Map<String, Future<String?>> _posterFutures = {};
+  Future<String?> _poster(String name, {bool isSeries = false}) =>
+      _posterFutures.putIfAbsent('${isSeries ? 'tv' : 'mv'}:$name',
+          () => TmdbService.posterUrl(name, isSeries: isSeries));
+
+  // ── Watchdog anti-gel (deux niveaux, inspiré WAVIO) ───────────────────────
+  String? _currentUrl;
+  bool _reconnecting = false;
+  Timer? _playbackWatchdogTimer;  // vérifie la position toutes les 3s
+  Timer? _bufferWatchdogTimer;    // se déclenche sur un buffering prolongé
+  StreamSubscription? _bufferSub;
+  Duration _lastWatchdogPos = Duration.zero;
+  int _stallCount = 0;             // nombre de checks consécutifs sans avancement
+
+  // ── INIT ───────────────────────────────────────────────────────────────────
+  @override
+  void initState() {
+    super.initState();
+    ScannerService.playerActive = true; // suspend le scan pendant la lecture
+    _pipChannel.invokeMethod('enable').catchError((_) {});
+    _pipSub = _pipEvents.receiveBroadcastStream().listen((v) {
+      if (mounted) setState(() => _inPip = v as bool);
+    }, onError: (_) {});
+    _pipActions.setMethodCallHandler((call) async {
+      if (call.method == 'zap' && mounted) {
+        final dir = call.arguments as int? ?? 0;
+        _zapChannel(dir);
+      }
+    });
+    _player = Player();
+    _ctrl = VideoController(_player);
+    _tab = TabController(length: 3, vsync: this);
+    _tab.addListener(_onTabChange);
+    // Options de base anti-gel appliquées dès l'init (avant tout open)
+    Future.microtask(() => _applyMpvCacheOptions(true));
+    _posSub = _player.stream.position.listen((p) {
+      if (mounted) setState(() => _position = p);
+    });
+    _durSub = _player.stream.duration.listen((d) {
+      if (mounted) setState(() => _duration = d);
+    });
+    // Rafraîchit l'UI dès que les pistes (codec/résolution/fps) sont connues
+    _tracksSub = _player.stream.tracks.listen((_) {
+      if (mounted) setState(() {});
+    });
+    // Buffer watchdog : démarre le timer quand le buffering commence, annule quand il s'arrête
+    _bufferSub = _player.stream.buffering.listen((buffering) {
+      if (buffering) {
+        _bufferWatchdogTimer ??= Timer(
+          Duration(seconds: _isLive ? 10 : 14),
+          () {
+            if (_player.state.buffering && !_reconnecting) _reconnect();
+          },
+        );
+      } else {
+        _bufferWatchdogTimer?.cancel();
+        _bufferWatchdogTimer = null;
+      }
+    });
+    _initContent();
+  }
+
+  @override
+  void dispose() {
+    ScannerService.playerActive = false; // reprend le scan à la fermeture
+    _pipChannel.invokeMethod('disable').catchError((_) {});
+    _pipSub?.cancel();
+    _tab.removeListener(_onTabChange);
+    _tab.dispose();
+    _posSub?.cancel();
+    _durSub?.cancel();
+    _tracksSub?.cancel();
+    _bufferSub?.cancel();
+    _gestureTimer?.cancel();
+    _controlsTimer?.cancel();
+    _playbackWatchdogTimer?.cancel();
+    _bufferWatchdogTimer?.cancel();
+    _player.dispose();
+    if (_fullscreen) _exitFullscreen();
+    super.dispose();
+  }
+
+  void _onTabChange() {
+    if (!_tab.indexIsChanging) return;
+    if (_isMag) {
+      _loadMagTab(_tab.index);
+    } else {
+      _loadXtreamCats(_tab.index);
+    }
+  }
+
+  bool get _isMag => widget.hit['type'] == 'mag';
+
+  void _initContent() {
+    if (_isMag) {
+      _initMagSession();
+    } else {
+      _xtream = XtreamService(
+        base: widget.hit['host'] ?? '',
+        user: widget.hit['user'] ?? '',
+        pass: widget.hit['pass'] ?? '',
+      );
+      _loadXtreamCats(0);
+    }
+  }
+
+  // ── MAG ────────────────────────────────────────────────────────────────────
+  Future<void> _initMagSession() async {
+    setState(() => _loading = true);
+    final r = await _scanner.getMagChannelList(
+      widget.hit['host'] ?? '',
+      widget.hit['mac'] ?? '',
+    );
+    if (!mounted) return;
+    if (r['ok'] == true) {
+      _magToken = r['token']?.toString();
+      _magHost = r['host']?.toString();
+      _magServ = r['serv']?.toString();
+      final channels = (r['channels'] as List).cast<Map<String, String>>();
+      final cats = (r['categories'] as List).cast<String>();
+      setState(() {
+        _liveCats = cats.map((c) => {'category_id': c, 'category_name': c}).toList();
+        _liveItems = channels.cast<Map>();
+        _loading = false;
+      });
+    } else {
+      setState(() => _loading = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Connexion MAG échouée')));
+      }
+    }
+  }
+
+  Future<void> _loadMagTab(int tab) async {
+    if (_magToken == null) return;
+    if (tab == 0) return;
+    final type = tab == 1 ? 'vod' : 'series';
+    final alreadyLoaded = tab == 1 ? _vodCats.isNotEmpty : _seriesCats.isNotEmpty;
+    if (alreadyLoaded) return;
+    setState(() => _loading = true);
+    final r = await _scanner.getMagCategoryList(
+      host: _magHost!,
+      serv: _magServ!,
+      mac: widget.hit['mac'] ?? '',
+      token: _magToken!,
+      type: type,
+    );
+    if (!mounted) return;
+    if (r['ok'] == true) {
+      final items = (r['channels'] as List).cast<Map<String, String>>();
+      final cats = (r['categories'] as List).cast<String>();
+      final catMaps = cats.map((c) => {'category_id': c, 'category_name': c}).toList();
+      setState(() {
+        if (tab == 1) { _vodCats = catMaps; _vodItems = items.cast<Map>(); }
+        else { _seriesCats = catMaps; _seriesItems = items.cast<Map>(); }
+        _loading = false;
+      });
+    } else {
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _playMagChannel(Map item) async {
+    if (_magToken == null) return;
+    _currentLogo = item['logo']?.toString() ?? '';
+    setState(() { _currentTitle = '⏳ ${item['name']}'; _isLive = true; });
+    final url = await _scanner.createMagStreamUrl(
+      host: _magHost!,
+      serv: _magServ!,
+      mac: widget.hit['mac'] ?? '',
+      token: _magToken!,
+      cmd: item['cmd']?.toString() ?? '',
+      type: item['type']?.toString() ?? 'itv',
+      episode: item['episode']?.toString() ?? '',
+    );
+    if (url != null) {
+      await _playUrl(url, item['name']?.toString() ?? 'Live', live: true);
+      // Fetch EPG MAG en arrière-plan
+      final chId = item['id']?.toString() ?? '';
+      if (chId.isNotEmpty) {
+        _scanner.getMagEpg(
+          host: _magHost!,
+          serv: _magServ ?? '',
+          mac: widget.hit['mac'] ?? '',
+          token: _magToken!,
+          chId: chId,
+        ).then((data) {
+          if (mounted && data.isNotEmpty) {
+            setState(() {
+              _magEpgNow = data['now'] as Map<String, dynamic>?;
+              _magEpgNext = data['next'] as Map<String, dynamic>?;
+            });
+          }
+        });
+      }
+    } else {
+      if (mounted) setState(() => _currentTitle = null);
+    }
+  }
+
+  Future<void> _showMagSeriesDetail(Map item) async {
+    final seriesId = item['seriesId']?.toString() ?? '';
+    if (seriesId.isEmpty) { await _playMagChannel(item); return; }
+    setState(() => _loading = true);
+    final r = await _scanner.getMagSeriesEpisodes(
+      host: _magHost!,
+      serv: _magServ!,
+      mac: widget.hit['mac'] ?? '',
+      token: _magToken!,
+      seriesId: seriesId,
+      catId: item['catId']?.toString() ?? '',
+    );
+    setState(() => _loading = false);
+    if (!mounted) return;
+    final episodes = (r['episodes'] as List? ?? []).cast<Map>();
+    _showMagEpisodesSheet(item['name']?.toString() ?? 'Série', episodes);
+  }
+
+  void _showMagEpisodesSheet(String title, List<Map> episodes) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0D1A2A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (_, ctrl) => Column(children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(children: [
+              Container(width: 40, height: 4,
+                  decoration: BoxDecoration(color: Colors.grey.shade700, borderRadius: BorderRadius.circular(2))),
+              const SizedBox(height: 10),
+              Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+            ]),
+          ),
+          Expanded(
+            child: ListView.builder(
+              controller: ctrl,
+              itemCount: episodes.length,
+              itemBuilder: (_, i) {
+                final ep = episodes[i];
+                return ListTile(
+                  dense: true,
+                  title: Text(ep['name']?.toString() ?? 'Épisode',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                  trailing: const Icon(Icons.play_arrow, color: Colors.cyanAccent),
+                  onTap: () { Navigator.pop(context); _playMagChannel(ep); },
+                );
+              },
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // ── XTREAM ─────────────────────────────────────────────────────────────────
+  Future<void> _loadXtreamCats(int tab) async {
+    if (_xtream == null) return;
+    setState(() => _loading = true);
+    List<Map> cats = [];
+    if (tab == 0) {
+      cats = await _xtream!.getLiveCategories();
+      if (!mounted) return;
+      setState(() { _liveCats = cats; _loading = false; });
+      if (cats.isNotEmpty) _loadXtreamItems(0, cats.first['category_id']?.toString());
+    } else if (tab == 1) {
+      if (_vodCats.isNotEmpty) { setState(() => _loading = false); return; }
+      cats = await _xtream!.getVodCategories();
+      if (!mounted) return;
+      setState(() { _vodCats = cats; _loading = false; });
+      if (cats.isNotEmpty) _loadXtreamItems(1, cats.first['category_id']?.toString());
+    } else {
+      if (_seriesCats.isNotEmpty) { setState(() => _loading = false); return; }
+      cats = await _xtream!.getSeriesCategories();
+      if (!mounted) return;
+      setState(() { _seriesCats = cats; _loading = false; });
+      // Si pas de catégories : charger toutes les séries sans filtre (serveur non-standard)
+      _loadXtreamItems(2, cats.isNotEmpty ? cats.first['category_id']?.toString() : null);
+    }
+  }
+
+  Future<void> _loadXtreamItems(int tab, String? catId) async {
+    if (_xtream == null) return;
+    setState(() => _loadingItems = true);
+    if (tab == 0) {
+      final items = await _xtream!.getLiveStreams(categoryId: catId);
+      if (!mounted) return;
+      setState(() { _liveItems = items; _liveCatSel = catId; _loadingItems = false; });
+    } else if (tab == 1) {
+      final items = await _xtream!.getVodStreams(categoryId: catId);
+      if (!mounted) return;
+      setState(() { _vodItems = items; _vodCatSel = catId; _loadingItems = false; });
+    } else {
+      final items = await _xtream!.getSeries(categoryId: catId);
+      if (!mounted) return;
+      setState(() { _seriesItems = items; _seriesCatSel = catId; _loadingItems = false; });
+    }
+  }
+
+  Future<void> _playXtreamLive(Map item) async {
+    _currentLogo = item['stream_icon']?.toString() ?? item['logo']?.toString() ?? '';
+    final id = item['stream_id'];
+    final name = item['name']?.toString() ?? 'Live';
+    await _playUrl(_xtream!.liveUrl(id), name, live: true);
+    final epg = await _xtream!.getShortEpg(id);
+    if (mounted) setState(() => _epg = epg);
+  }
+
+  Future<void> _playXtreamVod(Map item) async {
+    final id = item['stream_id'];
+    final ext = item['container_extension']?.toString() ?? 'mp4';
+    setState(() => _loadingItems = true);
+    final info = await _xtream!.getVodInfo(id);
+    if (!mounted) return;
+    setState(() => _loadingItems = false);
+    _showVodSheet(item, info, () => _playUrl(_xtream!.vodUrl(id, ext), item['name']?.toString() ?? 'Film', live: false));
+  }
+
+  Future<void> _showXtreamSeries(Map item) async {
+    final id = item['series_id'];
+    setState(() => _loadingItems = true);
+    final info = await _xtream!.getSeriesInfo(id);
+    if (!mounted) return;
+    setState(() => _loadingItems = false);
+    _showSeriesSheet(item, info);
+  }
+
+  // ── PLAYER ─────────────────────────────────────────────────────────────────
+  Future<void> _playUrl(String url, String title, {bool live = true}) async {
+    _currentUrl = url;
+    _bufferWatchdogTimer?.cancel();
+    _bufferWatchdogTimer = null;
+    setState(() { _currentTitle = title; _epg = []; _magEpgNow = null; _magEpgNext = null; _isLive = live; _reconnecting = false; _stallCount = 0; });
+    final list = _currentLiveList;
+    if (list.isNotEmpty) {
+      final idx = list.indexWhere((c) => c['name']?.toString() == title);
+      if (idx >= 0) _currentChannelIndex = idx;
+    }
+    // Options mpv appliquées AVANT open() pour qu'elles s'appliquent au flux
+    await _applyMpvCacheOptions(live);
+    await _player.open(Media(url));
+    await _player.setRate(_playbackSpeed);
+    _startWatchdog();
+  }
+
+  // ── OPTIONS MPV CACHE (par type de flux) ───────────────────────────────────
+  // La "barre 20s" = demuxer-seekable-cache actif → désactivé sur LIVE.
+  // cache-pause=no : mpv ne gèle plus en attendant le buffer, le watchdog prend le relais.
+  Future<void> _applyMpvCacheOptions(bool live) async {
+    if (_player.platform is! NativePlayer) return;
+    final np = _player.platform as NativePlayer;
+    if (live) {
+      await np.setProperty('demuxer-max-bytes',      '16777216');  // 16 MB forward
+      await np.setProperty('demuxer-max-back-bytes', '1048576');   // 1 MB backward (élimine la barre 20s)
+      await np.setProperty('cache-secs',             '20');        // 20s de cache forward
+      await np.setProperty('cache-pause',            'no');        // NE JAMAIS GELER — watchdog reprend
+      await np.setProperty('demuxer-seekable-cache', 'no');        // désactive la fenêtre seekable live
+      await np.setProperty('network-timeout',        '10');        // 10s timeout réseau
+    } else {
+      await np.setProperty('demuxer-max-bytes',      '67108864');  // 64 MB forward (VOD)
+      await np.setProperty('demuxer-max-back-bytes', '33554432');  // 32 MB backward (seek)
+      await np.setProperty('cache-secs',             '60');        // 60s buffer VOD
+      await np.setProperty('cache-pause',            'yes');       // OK de pauser si buffer vide VOD
+      await np.setProperty('demuxer-seekable-cache', 'yes');       // seek dans le cache VOD
+      await np.setProperty('network-timeout',        '15');        // 15s timeout VOD
+    }
+  }
+
+  // ── WATCHDOG LECTURE (WAVIO-style) ────────────────────────────────────────
+  // Toutes les 3s, vérifie si la position a avancé d'au moins 250ms (tolérance
+  // hardware). Deux checks consécutifs sans avancement (~6s) → reconnexion.
+  // Le buffer watchdog couvre en parallèle les blocages en état buffering (10-14s).
+  void _startWatchdog() {
+    _playbackWatchdogTimer?.cancel();
+    _bufferWatchdogTimer?.cancel();
+    _bufferWatchdogTimer = null;
+    _stallCount = 0;
+    _lastWatchdogPos = Duration.zero;
+    _playbackWatchdogTimer = Timer.periodic(const Duration(seconds: 3), (_) => _checkStall());
+  }
+
+  void _checkStall() {
+    if (!mounted || _reconnecting || _currentUrl == null) return;
+    final playing = _player.state.playing;
+    final buffering = _player.state.buffering;
+    // Si buffering ou pas censé jouer : reset (le buffer watchdog gère le buffering)
+    if (!playing || buffering) {
+      _stallCount = 0;
+      _lastWatchdogPos = _position;
+      return;
+    }
+    // Tolérance 250ms : évite les faux positifs des décodeurs hardware qui avancent par paliers
+    final advanced = (_position - _lastWatchdogPos).abs() > const Duration(milliseconds: 250);
+    if (advanced) {
+      _stallCount = 0;
+      _lastWatchdogPos = _position;
+    } else {
+      _stallCount++;
+      if (_stallCount >= 2) _reconnect(); // 2 checks × 3s = ~6s de gel → reconnexion
+    }
+  }
+
+  Future<void> _reconnect() async {
+    if (_currentUrl == null || _reconnecting) return;
+    _playbackWatchdogTimer?.cancel();
+    _bufferWatchdogTimer?.cancel();
+    _bufferWatchdogTimer = null;
+    if (mounted) setState(() => _reconnecting = true);
+    // Pour VOD : sauvegarder la position pour reprendre après relance
+    final resumePos = !_isLive ? _position : Duration.zero;
+    try {
+      await _player.open(Media(_currentUrl!));
+      if (!_isLive && resumePos > const Duration(seconds: 2)) {
+        await Future.delayed(const Duration(milliseconds: 800));
+        await _player.seek(resumePos);
+      }
+    } catch (_) {}
+    await Future.delayed(const Duration(seconds: 2));
+    if (mounted) {
+      setState(() { _reconnecting = false; _stallCount = 0; });
+      _startWatchdog();
+    }
+  }
+
+  // ── PLEIN ÉCRAN ────────────────────────────────────────────────────────────
+  void _enterPip() {
+    _pipChannel.invokeMethod('enter').catchError((_) {});
+  }
+
+  void _enterFullscreen() {
+    setState(() { _fullscreen = true; _controlsVisible = true; });
+    if (Platform.isAndroid || Platform.isIOS) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
+    _resetControlsTimer();
+  }
+
+  void _exitFullscreen() {
+    setState(() { _fullscreen = false; _controlsVisible = true; });
+    if (Platform.isAndroid || Platform.isIOS) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    }
+    _controlsTimer?.cancel();
+  }
+
+  void _resetControlsTimer() {
+    _controlsTimer?.cancel();
+    if (_fullscreen) {
+      _controlsTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _controlsVisible = false);
+      });
+    }
+  }
+
+  void _toggleControls() {
+    if (_locked) return;
+    setState(() => _controlsVisible = !_controlsVisible);
+    if (_controlsVisible) _resetControlsTimer();
+  }
+
+  // ── GESTES ─────────────────────────────────────────────────────────────────
+  void _showGestureOverlay(String label) {
+    _gestureTimer?.cancel();
+    setState(() => _gestureLabel = label);
+    _gestureTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _gestureLabel = null);
+    });
+  }
+
+  void _onDragStart(DragStartDetails d, double playerWidth) {
+    _dragStartY = d.localPosition.dy;
+    _dragIsVolume = d.localPosition.dx > playerWidth / 2;
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    final delta = -d.delta.dy / 150.0;
+    if (_dragIsVolume) {
+      _volume = (_volume + delta).clamp(0.0, 1.0);
+      _player.setVolume(_volume * 100);
+      _showGestureOverlay('🔊 ${_bars((_volume * 100).round())} ${(_volume * 100).round()}%');
+    } else {
+      _brightness = (_brightness + delta).clamp(0.1, 1.0);
+      _showGestureOverlay('☀️ ${_bars((_brightness * 100).round())} ${(_brightness * 100).round()}%');
+      setState(() {});
+    }
+  }
+
+  String _bars(int pct) {
+    final f = (pct / 10).round().clamp(0, 10);
+    return '█' * f + '░' * (10 - f);
+  }
+
+  List<Map> get _currentLiveList =>
+      _tab.index == 0 ? (_isMag ? _filteredLiveMag : _liveItems) : [];
+
+  void _zapChannel(int direction) {
+    final list = _currentLiveList;
+    if (list.isEmpty || _tab.index != 0) return;
+    if (_currentChannelIndex < 0 || _currentChannelIndex >= list.length) {
+      _currentChannelIndex = list.indexWhere((c) => c['name']?.toString() == _currentTitle);
+    }
+    final next = (_currentChannelIndex + direction).clamp(0, list.length - 1);
+    if (next == _currentChannelIndex) return;
+    _currentChannelIndex = next;
+    final item = list[next];
+    _showGestureOverlay(direction > 0 ? '▶▶ ${item['name']}' : '◀◀ ${item['name']}');
+    if (_isMag) _playMagChannel(item); else _playXtreamLive(item);
+  }
+
+  void _zapToIndexFullscreen(int i) {
+    final list = _currentLiveList;
+    if (i < 0 || i >= list.length) return;
+    _currentChannelIndex = i;
+    final item = list[i];
+    _isMag ? _playMagChannel(item) : _playXtreamLive(item);
+  }
+
+  String _decodeEpgTitle(String raw) {
+    if (raw.isEmpty) return raw;
+    try {
+      final decoded = utf8.decode(base64.decode(raw));
+      if (decoded.isNotEmpty && decoded.codeUnits.every((c) => c >= 32)) return decoded;
+    } catch (_) {}
+    return raw;
+  }
+
+  double _epgProgress() {
+    if (_epg.isEmpty) return 0.0;
+    final e = _epg.first;
+    final start = e['start'] != null ? DateTime.tryParse(e['start'].toString())?.toLocal() : null;
+    final end = e['stop'] != null ? DateTime.tryParse(e['stop'].toString())?.toLocal() : null;
+    if (start == null || end == null || !end.isAfter(start)) return 0.0;
+    final total = end.difference(start).inSeconds;
+    final elapsed = DateTime.now().difference(start).inSeconds;
+    return (elapsed / total).clamp(0.0, 1.0);
+  }
+
+  // ── SEEK (VOD) ─────────────────────────────────────────────────────────────
+  void _seekRelative(int seconds) {
+    if (_isLive) return;
+    final target = _position + Duration(seconds: seconds);
+    final clamped = target.isNegative ? Duration.zero
+        : (_duration > Duration.zero && target > _duration ? _duration : target);
+    _player.seek(clamped);
+    _showGestureOverlay(seconds > 0 ? '+${seconds}s ▶▶' : '${seconds}s ◀◀');
+  }
+
+  // ── SHARE ─────────────────────────────────────────────────────────────────
+  void _shareCredentials() {
+    final hit = widget.hit;
+    String text;
+    if (_isMag) {
+      text = 'URL: ${hit['host']}\nMAC: ${hit['mac']}';
+    } else {
+      text = 'URL: ${hit['host']}\nUser: ${hit['user']}\nPass: ${hit['pass']}';
+    }
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('✅ Credentials copiés'), duration: Duration(seconds: 2)));
+  }
+
+  // ── STREAM INFO ────────────────────────────────────────────────────────────
+  void _showStreamInfoSheet() {
+    final tracks = _player.state.tracks;
+    final vp     = _player.state.videoParams;    // résolution réelle après décodage
+    final video  = tracks.video.where((t) => t.id != 'no').toList();
+    final audio  = tracks.audio.where((t) => t.id != 'no').toList();
+    final curAud = _player.state.track.audio;
+
+    // Construction de la ligne vidéo
+    String videoLine = '—';
+    {
+      final codec = video.isNotEmpty ? (video.first.codec ?? '') : '';
+      final w = vp.dw ?? vp.w ?? (video.isNotEmpty ? video.first.w : null);
+      final h = vp.dh ?? vp.h ?? (video.isNotEmpty ? video.first.h : null);
+      final fps = video.isNotEmpty ? video.first.fps : null;
+      final parts = <String>[];
+      if (codec.isNotEmpty) parts.add(codec.toUpperCase());
+      if (w != null && h != null) parts.add('${w}×$h');
+      if (fps != null && fps > 0) parts.add('${fps.toStringAsFixed(0)} fps');
+      if (parts.isNotEmpty) videoLine = parts.join('  ·  ');
+    }
+
+    // Construction de la ligne audio
+    String audioLine = '—';
+    {
+      final active = audio.firstWhere((t) => t.id == curAud.id,
+          orElse: () => audio.isNotEmpty ? audio.first : curAud);
+      final codec = active.codec ?? '';
+      final lang  = active.language ?? active.title ?? '';
+      final parts = <String>[];
+      if (codec.isNotEmpty) parts.add(codec.toUpperCase());
+      if (lang.isNotEmpty && lang != 'auto' && lang != 'und') parts.add(lang);
+      if (audio.length > 1) parts.add('(${audio.length} pistes)');
+      if (parts.isNotEmpty) audioLine = parts.join('  ·  ');
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D1A2A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('📡 Infos stream', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(height: 14),
+          _infoRow('Vidéo', videoLine),
+          _infoRow('Audio', audioLine),
+          _infoRow('Titre', _currentTitle ?? '—'),
+          _infoRow('Type', _isLive ? 'LIVE' : 'VOD'),
+          if (!_isLive && _duration > Duration.zero)
+            _infoRow('Durée', fmtDuration(_duration)),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
+  Widget _infoRow(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(children: [
+      SizedBox(width: 60, child: Text(label, style: const TextStyle(color: Colors.white38, fontSize: 12))),
+      const SizedBox(width: 10),
+      Expanded(child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 13))),
+    ]),
+  );
+
+  // ── AUDIO TRACKS ──────────────────────────────────────────────────────────
+  void _showAudioTracksSheet() {
+    final tracks = _player.state.tracks.audio;
+    if (tracks.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aucune piste audio disponible')));
+      return;
+    }
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D1A2A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(
+          padding: EdgeInsets.all(14),
+          child: Text('🎵 Piste audio', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+        ),
+        ...tracks.map((t) => ListTile(
+          dense: true,
+          title: Text(t.title ?? t.language ?? 'Piste ${t.id}',
+              style: const TextStyle(color: Colors.white, fontSize: 13)),
+          subtitle: t.codec != null ? Text(t.codec!, style: const TextStyle(color: Colors.white38, fontSize: 11)) : null,
+          trailing: _player.state.track.audio.id == t.id
+              ? const Icon(Icons.check, color: Colors.cyanAccent, size: 18) : null,
+          onTap: () { _player.setAudioTrack(t); Navigator.pop(context); },
+        )),
+        const SizedBox(height: 8),
+      ]),
+    );
+  }
+
+  // ── SUBTITLE TRACKS ────────────────────────────────────────────────────────
+  void _showSubtitleTracksSheet() {
+    final tracks = _player.state.tracks.subtitle;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D1A2A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(
+          padding: EdgeInsets.all(14),
+          child: Text('💬 Sous-titres', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+        ),
+        ListTile(
+          dense: true,
+          title: const Text('Désactivés', style: TextStyle(color: Colors.white, fontSize: 13)),
+          trailing: _player.state.track.subtitle.id == 'no'
+              ? const Icon(Icons.check, color: Colors.cyanAccent, size: 18) : null,
+          onTap: () { _player.setSubtitleTrack(SubtitleTrack.no()); Navigator.pop(context); },
+        ),
+        ...tracks.map((t) => ListTile(
+          dense: true,
+          title: Text(t.title ?? t.language ?? 'Sous-titre ${t.id}',
+              style: const TextStyle(color: Colors.white, fontSize: 13)),
+          trailing: _player.state.track.subtitle.id == t.id
+              ? const Icon(Icons.check, color: Colors.cyanAccent, size: 18) : null,
+          onTap: () { _player.setSubtitleTrack(t); Navigator.pop(context); },
+        )),
+        const SizedBox(height: 8),
+      ]),
+    );
+  }
+
+  // ── VITESSE ────────────────────────────────────────────────────────────────
+  void _showSpeedSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D1A2A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(
+          padding: EdgeInsets.all(14),
+          child: Text('⚡ Vitesse de lecture', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+        ),
+        ..._speeds.map((s) => ListTile(
+          dense: true,
+          title: Text('×${s.toStringAsFixed(2).replaceAll('.00', '').replaceAll('0', s == 0.5 ? '0.5' : '0')}',
+              style: const TextStyle(color: Colors.white, fontSize: 14)),
+          trailing: _playbackSpeed == s
+              ? const Icon(Icons.check, color: Colors.cyanAccent, size: 18) : null,
+          onTap: () {
+            setState(() => _playbackSpeed = s);
+            _player.setRate(s);
+            Navigator.pop(context);
+          },
+        )),
+        const SizedBox(height: 8),
+      ]),
+    );
+  }
+
+  // ── SHEETS ─────────────────────────────────────────────────────────────────
+  void _showVodSheet(Map item, Map? info, VoidCallback onPlay) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EnrichedVodSheet(
+        item: item,
+        serverInfo: info,
+        onPlay: () { Navigator.pop(context); onPlay(); },
+      ),
+    );
+  }
+
+  void _showSeriesSheet(Map item, Map? info) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EnrichedSeriesSheet(
+        item: item,
+        serverInfo: info,
+        onPlayEpisode: (epId, ext, epTitle) {
+          Navigator.pop(context);
+          _playUrl(_xtream!.seriesUrl(epId, ext), epTitle, live: false);
+        },
+      ),
+    );
+  }
+
+  // ── HELPERS ────────────────────────────────────────────────────────────────
+  List<Map> get _filteredLiveMag {
+    if (_liveCatSel == null) return _liveItems;
+    return _liveItems.where((c) => c['category'] == _liveCatSel).toList();
+  }
+
+  List<Map> get _filteredVodMag {
+    if (_vodCatSel == null) return _vodItems;
+    return _vodItems.where((c) => c['category'] == _vodCatSel).toList();
+  }
+
+  List<Map> get _filteredSeriesMag {
+    if (_seriesCatSel == null) return _seriesItems;
+    return _seriesItems.where((c) => c['category'] == _seriesCatSel).toList();
+  }
+
+  Future<Map<String, dynamic>> _fetchEpg(Map item) {
+    final key = (item['id'] ?? item['stream_id'] ?? '').toString();
+    if (key.isEmpty) return Future.value({});
+    return _epgCache.putIfAbsent(key, () async {
+      if (_isMag && _magHost != null) {
+        return _scanner.getMagEpg(
+          host: _magHost!,
+          serv: _magServ ?? '',
+          mac: widget.hit['mac'] ?? '',
+          token: _magToken ?? '',
+          chId: key,
+        );
+      } else if (_xtream != null) {
+        final list = await _xtream!.getShortEpg(key, limit: 2);
+        if (list.isEmpty) return {};
+        final now = list[0];
+        final next = list.length > 1 ? list[1] : null;
+        // Xtream envoie start_timestamp/stop_timestamp (strings) OU start/stop (strings datetime ou int)
+        int? _ts(Map e, String tsKey, String dtKey) {
+          final ts = e[tsKey];
+          if (ts != null) {
+            final v = ts is int ? ts : int.tryParse(ts.toString());
+            if (v != null && v > 0) return v;
+          }
+          final dt = e[dtKey]?.toString() ?? '';
+          if (dt.isNotEmpty) {
+            final parsed = DateTime.tryParse(dt)?.toLocal();
+            if (parsed != null) return parsed.millisecondsSinceEpoch ~/ 1000;
+          }
+          return null;
+        }
+        String _fmt(int? ts) {
+          if (ts == null) return '';
+          final dt = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+          return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+        }
+        final start = _ts(now, 'start_timestamp', 'start');
+        final end   = _ts(now, 'stop_timestamp',  'end') ?? _ts(now, 'stop_timestamp', 'stop');
+        final nowMap = {
+          'name': _decodeEpgTitle(now['title']?.toString() ?? ''),
+          'timeFrom': _fmt(start),
+          'timeTo': _fmt(end),
+          'progress': (start != null && end != null && end > start)
+              ? ((DateTime.now().millisecondsSinceEpoch / 1000 - start) / (end - start)).clamp(0.0, 1.0)
+              : 0.0,
+        };
+        final nextStart = next != null ? _ts(next, 'start_timestamp', 'start') : null;
+        final nextMap = next != null ? {
+          'name': _decodeEpgTitle(next['title']?.toString() ?? ''),
+          'timeFrom': _fmt(nextStart),
+        } : null;
+        return {'now': nowMap, if (nextMap != null) 'next': nextMap};
+      }
+      return {};
+    });
+  }
+
+  String _fmtTime(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(raw).toLocal();
+      return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    } catch (_) {}
+    return raw.length > 7 ? raw.substring(raw.length - 8, raw.length - 3) : '';
+  }
+
+  String get _serverLabel {
+    if (_isMag) return 'MAG — ${(widget.hit['mac'] ?? '').toString().toUpperCase()}';
+    final host = widget.hit['host']?.toString() ?? '';
+    try {
+      final uri = Uri.parse(host);
+      return uri.host.isNotEmpty ? uri.host : host;
+    } catch (_) {
+      return host;
+    }
+  }
+
+  // ── BUILD ──────────────────────────────────────────────────────────────────
+  @override
+  Widget build(BuildContext context) {
+    if (_inPip) {
+      final epgTitle = _epg.isNotEmpty
+          ? _decodeEpgTitle((_epg.first['title'] ?? '').toString())
+          : null;
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(children: [
+          Video(controller: _ctrl, controls: null),
+          Positioned(
+            bottom: 0, left: 0, right: 0,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              color: Colors.black.withValues(alpha: 0.65),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_currentTitle != null)
+                    Text(_currentTitle!,
+                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                  if (epgTitle != null && epgTitle.isNotEmpty)
+                    Text(epgTitle,
+                        style: const TextStyle(color: Colors.white60, fontSize: 8),
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+          ),
+        ]),
+      );
+    }
+    if (_fullscreen) return _buildFullscreenPlayer();
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0A0A),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0A0A0A),
+        title: Text(_serverLabel,
+            style: const TextStyle(fontSize: 12, fontFamily: 'monospace', color: Colors.white70),
+            overflow: TextOverflow.ellipsis),
+        actions: [
+          if (_isMag && _liveItems.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.calendar_today, color: Colors.cyanAccent, size: 20),
+              tooltip: 'Guide TV',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => EpgGuideScreen(
+                  channels: _liveItems.cast<Map<String, String>>(),
+                  host: _magHost ?? '',
+                  serv: _magServ ?? '',
+                  mac: widget.hit['mac'] ?? '',
+                  token: _magToken ?? '',
+                  scanner: _scanner,
+                ),
+              )),
+            ),
+          if (Platform.isAndroid)
+          IconButton(
+            icon: const Icon(Icons.picture_in_picture_alt, color: Colors.cyanAccent, size: 20),
+            tooltip: 'Image dans l\'image',
+            onPressed: _enterPip,
+          ),
+          IconButton(
+            icon: const Icon(Icons.share, color: Colors.white54, size: 20),
+            tooltip: 'Copier credentials',
+            onPressed: _shareCredentials,
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tab,
+          indicatorColor: Colors.cyanAccent,
+          labelColor: Colors.cyanAccent,
+          unselectedLabelColor: Colors.grey,
+          tabs: const [
+            Tab(icon: Icon(Icons.live_tv, size: 18), text: 'Live'),
+            Tab(icon: Icon(Icons.movie, size: 18), text: 'Films'),
+            Tab(icon: Icon(Icons.video_library, size: 18), text: 'Séries'),
+          ],
+        ),
+      ),
+      body: Column(children: [
+        if (_currentTitle != null) _buildPlayerWidget(),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))
+              : TabBarView(
+                  controller: _tab,
+                  children: [
+                    _buildLiveTab(),
+                    _buildVodTab(),
+                    _buildSeriesTab(),
+                  ],
+                ),
+        ),
+      ]),
+    );
+  }
+
+  // ── PLAYER WIDGET (mode normal) ────────────────────────────────────────────
+  Widget _buildPlayerWidget() {
+    return Container(
+      color: Colors.black,
+      child: Column(children: [
+        LayoutBuilder(builder: (ctx, box) {
+          final w = box.maxWidth;
+          return GestureDetector(
+            onTap: _toggleControls,
+            onDoubleTapDown: (d) {
+              if (_isLive) return;
+              _seekRelative(d.localPosition.dx < w / 2 ? -10 : 10);
+            },
+            onDoubleTap: () {}, // absorber le double-tap
+            onHorizontalDragEnd: (d) {
+              final v = d.primaryVelocity ?? 0;
+              if (v.abs() < 200) return;
+              _zapChannel(v < 0 ? 1 : -1);
+            },
+            onVerticalDragStart: (d) => _onDragStart(d, w),
+            onVerticalDragUpdate: _onDragUpdate,
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(children: [
+                ColorFiltered(
+                  colorFilter: ColorFilter.matrix([
+                    _brightness, 0, 0, 0, 0,
+                    0, _brightness, 0, 0, 0,
+                    0, 0, _brightness, 0, 0,
+                    0, 0, 0, 1, 0,
+                  ]),
+                  child: Video(controller: _ctrl, controls: null),
+                ),
+                // Overlay geste
+                if (_gestureLabel != null)
+                  Center(child: _GestureOverlay(_gestureLabel!)),
+                // Overlay reconnexion watchdog
+                if (_reconnecting)
+                  Container(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    child: const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 2),
+                      SizedBox(height: 10),
+                      Text('🔄 Reconnexion...', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                    ])),
+                  ),
+                // Overlay EPG en bas de la vidéo (mode normal)
+                if (_isLive && (_epg.isNotEmpty || (_isMag && _magEpgNow != null)))
+                  Positioned(
+                    left: 0, right: 0, bottom: 0,
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 0.0 : 1.0,
+                      duration: const Duration(milliseconds: 300),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [Color(0xCC000000), Colors.transparent],
+                          ),
+                        ),
+                        child: _buildEpgOverlayLine(),
+                      ),
+                    ),
+                  ),
+                // Boutons coin bas : PiP Android uniquement + Plein écran
+                if (Platform.isAndroid)
+                Positioned(left: 8, bottom: 8,
+                  child: _ZapButton(icon: Icons.picture_in_picture_alt, onTap: _enterPip)),
+                Positioned(right: 8, bottom: 8,
+                  child: _ZapButton(icon: Icons.fullscreen, onTap: _enterFullscreen)),
+              ]),
+            ),
+          );
+        }),
+        // Barre de progression VOD
+        if (!_isLive && _duration > Duration.zero)
+          _buildSeekBar(),
+        // Barre titre + contrôles Wavio
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 1),
+              child: Text(_currentTitle ?? '',
+                  style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, fontWeight: FontWeight.bold),
+                  overflow: TextOverflow.ellipsis),
+            ),
+            Row(children: [
+              if (_isLive) ...[
+                IconButton(icon: const Icon(Icons.skip_previous_rounded, size: 22),
+                    color: Colors.white70, padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(), onPressed: () => _zapChannel(-1)),
+              ],
+              if (!_isLive) ...[
+                IconButton(icon: const Icon(Icons.replay_10, size: 22),
+                    color: Colors.white70, padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(), onPressed: () => _seekRelative(-10)),
+              ],
+              StreamBuilder<bool>(
+                stream: _player.stream.playing,
+                initialData: _player.state.playing,
+                builder: (_, snap) => IconButton(
+                  icon: Icon(snap.data == true ? Icons.pause_circle_filled : Icons.play_circle_filled,
+                      size: 30, color: Colors.cyanAccent),
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(),
+                  onPressed: () => snap.data == true ? _player.pause() : _player.play(),
+                ),
+              ),
+              if (_isLive) ...[
+                IconButton(icon: const Icon(Icons.skip_next_rounded, size: 22),
+                    color: Colors.white70, padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(), onPressed: () => _zapChannel(1)),
+              ],
+              if (!_isLive) ...[
+                IconButton(icon: const Icon(Icons.forward_10, size: 22),
+                    color: Colors.white70, padding: const EdgeInsets.all(4),
+                    constraints: const BoxConstraints(), onPressed: () => _seekRelative(10)),
+              ],
+              const Spacer(),
+              _ToolButton(icon: Icons.audiotrack, tooltip: 'Audio', onTap: _showAudioTracksSheet),
+              _ToolButton(icon: Icons.subtitles_outlined, tooltip: 'Sous-titres', onTap: _showSubtitleTracksSheet),
+              if (!_isLive)
+                _ToolButton(icon: Icons.speed, tooltip: 'Vitesse', onTap: _showSpeedSheet),
+              _ToolButton(icon: Icons.info_outline, tooltip: 'Infos stream', onTap: _showStreamInfoSheet),
+              _ToolButton(icon: Icons.picture_in_picture_alt, tooltip: 'Image dans l\'image', onTap: _enterPip),
+              _ToolButton(icon: Icons.fullscreen, tooltip: 'Plein écran', onTap: _enterFullscreen),
+            ]),
+            if (_epg.isNotEmpty || (_isMag && _magEpgNow != null)) _buildEpgBar(),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _buildSeekBar() {
+    final pos = _position.inSeconds.toDouble();
+    final dur = _duration.inSeconds.toDouble();
+    final pct = dur > 0 ? pos / dur : 0.0;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(children: [
+        Text(fmtDuration(_position),
+            style: const TextStyle(color: Colors.white54, fontSize: 10)),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 2,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+              activeTrackColor: Colors.cyanAccent,
+              inactiveTrackColor: Colors.white12,
+              thumbColor: Colors.cyanAccent,
+            ),
+            child: Slider(
+              value: pct.clamp(0.0, 1.0),
+              onChanged: (v) {
+                final target = Duration(seconds: (v * dur).round());
+                _player.seek(target);
+              },
+            ),
+          ),
+        ),
+        Text(fmtDuration(_duration),
+            style: const TextStyle(color: Colors.white54, fontSize: 10)),
+      ]),
+    );
+  }
+
+  Widget _buildEpgOverlayLine() {
+    String nowName = '';
+    String timeRange = '';
+    double progress = 0.0;
+    if (_isMag && _magEpgNow != null) {
+      nowName = _magEpgNow!['name']?.toString() ?? '';
+      final tf = _magEpgNow!['timeFrom']?.toString() ?? '';
+      final tt = _magEpgNow!['timeTo']?.toString() ?? '';
+      timeRange = tf.isNotEmpty ? '$tf – $tt' : '';
+      progress = (_magEpgNow!['progress'] as double?) ?? 0.0;
+    } else if (_epg.isNotEmpty) {
+      final e = _epg.first;
+      nowName = _decodeEpgTitle((e['title'] ?? '').toString());
+      final start = e['start'] != null ? DateTime.tryParse(e['start'].toString())?.toLocal() : null;
+      final end = e['stop'] != null ? DateTime.tryParse(e['stop'].toString())?.toLocal() : null;
+      if (start != null) timeRange = '${_fmtTime(e['start']?.toString())} – ${_fmtTime(e['stop']?.toString())}';
+      if (start != null && end != null && end.isAfter(start)) {
+        final total = end.difference(start).inSeconds;
+        final elapsed = DateTime.now().difference(start).inSeconds;
+        progress = (elapsed / total).clamp(0.0, 1.0);
+      }
+    }
+    if (nowName.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Row(children: [
+        const Icon(Icons.tv, color: Colors.cyanAccent, size: 12),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            timeRange.isNotEmpty ? '$timeRange  $nowName' : nowName,
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 3),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(1),
+        child: LinearProgressIndicator(
+          value: progress, minHeight: 2,
+          backgroundColor: Colors.white24,
+          color: Colors.cyanAccent,
+        ),
+      ),
+    ]);
+  }
+
+  Widget _buildEpgBar() {
+    // Affichage EPG MAG
+    if (_isMag && _magEpgNow != null) {
+      final nowName = _magEpgNow!['name']?.toString() ?? '';
+      final timeFrom = _magEpgNow!['timeFrom']?.toString() ?? '';
+      final timeTo = _magEpgNow!['timeTo']?.toString() ?? '';
+      final progress = (_magEpgNow!['progress'] as double?) ?? 0.0;
+      final nextName = _magEpgNext?['name']?.toString() ?? '';
+      final nextTime = _magEpgNext?['timeFrom']?.toString() ?? '';
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          timeFrom.isNotEmpty ? '$timeFrom — $timeTo  $nowName' : nowName,
+          style: const TextStyle(color: Colors.white54, fontSize: 11),
+          overflow: TextOverflow.ellipsis,
+        ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: progress, minHeight: 2,
+            backgroundColor: Colors.white12,
+            color: Colors.cyanAccent,
+          ),
+        ),
+        if (nextName.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              nextTime.isNotEmpty ? 'Suivant $nextTime : $nextName' : 'Suivant : $nextName',
+              style: const TextStyle(color: Colors.white30, fontSize: 10),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ]);
+    }
+    // Affichage EPG Xtream
+    final now = DateTime.now();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ..._epg.take(2).map((e) {
+        final start = e['start'] != null ? DateTime.tryParse(e['start'].toString())?.toLocal() : null;
+        final end = e['stop'] != null ? DateTime.tryParse(e['stop'].toString())?.toLocal() : null;
+        final title = _decodeEpgTitle((e['title'] ?? '').toString());
+        double? pct;
+        if (start != null && end != null && end.isAfter(start)) {
+          final total = end.difference(start).inSeconds;
+          final elapsed = now.difference(start).inSeconds;
+          pct = (elapsed / total).clamp(0.0, 1.0);
+        }
+        final timeStr = start != null ? '${_fmtTime(e['start']?.toString())} — ${_fmtTime(e['stop']?.toString())}' : '';
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$timeStr  $title',
+                style: const TextStyle(color: Colors.white54, fontSize: 11),
+                overflow: TextOverflow.ellipsis),
+            if (pct != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: pct,
+                  minHeight: 2,
+                  backgroundColor: Colors.white12,
+                  color: Colors.cyanAccent,
+                ),
+              ),
+          ]),
+        );
+      }),
+    ]);
+  }
+
+  // ── PLEIN ÉCRAN ────────────────────────────────────────────────────────────
+  Widget _buildFullscreenPlayer() {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(fit: StackFit.expand, children: [
+        ColorFiltered(
+          colorFilter: ColorFilter.matrix([
+            _brightness, 0, 0, 0, 0,
+            0, _brightness, 0, 0, 0,
+            0, 0, _brightness, 0, 0,
+            0, 0, 0, 1, 0,
+          ]),
+          child: Video(controller: _ctrl, controls: null, fit: _videoFit),
+        ),
+        IptvControlsOverlay(
+          player: _player,
+          isLive: _isLive,
+          title: _currentTitle ?? '',
+          logoUrl: _currentLogo,
+          epgNow: _epg.isNotEmpty ? _decodeEpgTitle((_epg.first['title'] ?? '').toString()) : null,
+          epgNext: _epg.length > 1 ? _decodeEpgTitle((_epg[1]['title'] ?? '').toString()) : null,
+          epgProgress: _epgProgress(),
+          channels: _currentLiveList,
+          currentIndex: _currentChannelIndex,
+          isFavorite: _favorites.contains(_currentTitle ?? ''),
+          sleepSecs: 0,
+          videoFit: _videoFit,
+          isLocked: _locked,
+          onBack: _exitFullscreen,
+          onZap: _zapToIndexFullscreen,
+          onFavoriteToggle: () {
+            final name = _currentTitle ?? '';
+            setState(() {
+              if (_favorites.contains(name)) _favorites.remove(name);
+              else _favorites.add(name);
+            });
+          },
+          onSleepTimer: (_) {},
+          onFitChange: (f) => setState(() => _videoFit = f),
+          onLockToggle: () => setState(() => _locked = !_locked),
+        ),
+        if (_reconnecting)
+          Container(
+            color: Colors.black.withValues(alpha: 0.72),
+            child: const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 2),
+              SizedBox(height: 12),
+              Text('🔄 Reconnexion...', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
+            ])),
+          ),
+      ]),
+    );
+  }
+
+  // ── LIVE TAB ───────────────────────────────────────────────────────────────
+  Widget _buildLiveTab() {
+    final cats = _liveCats;
+    final items = _isMag ? _filteredLiveMag : _liveItems;
+    return Column(children: [
+      if (cats.isNotEmpty)
+        _catBar(cats, _isMag ? _liveCatSel : _liveCatSel, (id, name) {
+          if (_isMag) setState(() => _liveCatSel = name);
+          else { setState(() => _liveCatSel = id); _loadXtreamItems(0, id); }
+        }),
+      Expanded(
+        child: _loadingItems
+            ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))
+            : ListView.builder(
+                itemCount: items.length,
+                itemBuilder: (_, i) {
+                  final item = items[i];
+                  final name = item['name']?.toString() ?? '';
+                  final isFav = _favorites.contains(name);
+                  final isPlaying = _currentTitle == name;
+                  final logo = item['stream_icon']?.toString().isNotEmpty == true
+                      ? item['stream_icon'].toString()
+                      : item['logo']?.toString() ?? '';
+                  return InkWell(
+                    onTap: () {
+                      _currentChannelIndex = i;
+                      _isMag ? _playMagChannel(item) : _playXtreamLive(item);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      color: isPlaying ? Colors.cyanAccent.withValues(alpha: 0.08) : Colors.transparent,
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                        SizedBox(
+                          width: 36, height: 24,
+                          child: logo.isNotEmpty
+                              ? Image.network(logo, fit: BoxFit.contain,
+                                  errorBuilder: (_, __, ___) => Icon(Icons.live_tv,
+                                      color: isPlaying ? Colors.cyanAccent : Colors.white38, size: 18))
+                              : Icon(Icons.live_tv,
+                                  color: isPlaying ? Colors.cyanAccent : Colors.white38, size: 18),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FutureBuilder<Map<String, dynamic>>(
+                            future: _fetchEpg(item),
+                            builder: (_, snap) {
+                              final now = snap.data?['now'] as Map<String, dynamic>?;
+                              final nowName = _decodeEpgTitle(now?['name']?.toString() ?? '');
+                              final timeFrom = now?['timeFrom']?.toString() ?? '';
+                              final progress = (now?['progress'] as double?) ?? 0.0;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 13,
+                                          color: isPlaying ? Colors.cyanAccent : Colors.white,
+                                          fontWeight: isPlaying ? FontWeight.bold : FontWeight.normal)),
+                                  if (snap.connectionState == ConnectionState.waiting)
+                                    const SizedBox(
+                                      height: 2, width: 60,
+                                      child: LinearProgressIndicator(
+                                        color: Colors.cyanAccent, backgroundColor: Color(0xFF1E2E3E)),
+                                    )
+                                  else if (nowName.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      timeFrom.isNotEmpty ? '$timeFrom  $nowName' : nowName,
+                                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11, color: Colors.white38),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(1),
+                                      child: LinearProgressIndicator(
+                                        value: progress, minHeight: 2,
+                                        backgroundColor: const Color(0xFF1E2E3E),
+                                        color: Colors.cyanAccent,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        GestureDetector(
+                          onTap: () => setState(() {
+                            if (isFav) _favorites.remove(name); else _favorites.add(name);
+                          }),
+                          child: Icon(isFav ? Icons.star : Icons.star_border,
+                              color: isFav ? Colors.amber : Colors.white24, size: 18),
+                        ),
+                      ]),
+                    ),
+                  );
+                },
+              ),
+      ),
+    ]);
+  }
+
+  // ── VOD TAB ────────────────────────────────────────────────────────────────
+  Widget _buildVodTab() {
+    final items = _isMag ? _filteredVodMag : _vodItems;
+    return Column(children: [
+      if (_vodCats.isNotEmpty)
+        _catBar(_vodCats, _vodCatSel, (id, name) {
+          if (_isMag) setState(() => _vodCatSel = name);
+          else { setState(() => _vodCatSel = id); _loadXtreamItems(1, id); }
+        }),
+      Expanded(
+        child: _loadingItems
+            ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))
+            : items.isEmpty
+                ? Center(child: Text(_loading ? '' : 'Sélectionne une catégorie',
+                    style: const TextStyle(color: Colors.grey)))
+                : ListView.builder(
+                    itemCount: items.length,
+                    itemBuilder: (_, i) {
+                      final item = items[i];
+                      final name = item['name']?.toString() ?? '';
+                      final rating = item['rating']?.toString() ?? '';
+
+                      return InkWell(
+                        onTap: () => _isMag ? _playMagChannel(item) : _playXtreamVod(item),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          child: Row(children: [
+                            FutureBuilder<String?>(
+                              future: _poster(name),
+                              builder: (_, snap) {
+                                // Priorité : TMDB → stream_icon serveur → placeholder
+                                final url = snap.data?.isNotEmpty == true
+                                    ? snap.data
+                                    : (item['stream_icon']?.toString().isNotEmpty == true
+                                        ? item['stream_icon'].toString() : null);
+                                if (url != null) {
+                                  return ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: Image.network(url, width: 36, height: 54,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => _posterIcon(false)),
+                                  );
+                                }
+                                return _posterIcon(false);
+                              },
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13, color: Colors.white)),
+                                if (rating.isNotEmpty && rating != '0')
+                                  Text('⭐ $rating', style: const TextStyle(fontSize: 11, color: Colors.amber)),
+                              ],
+                            )),
+                            const Icon(Icons.play_arrow, color: Colors.white24, size: 18),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+      ),
+    ]);
+  }
+
+  // ── SERIES TAB ─────────────────────────────────────────────────────────────
+  Widget _buildSeriesTab() {
+    final items = _isMag ? _filteredSeriesMag : _seriesItems;
+    return Column(children: [
+      if (_seriesCats.isNotEmpty)
+        _catBar(_seriesCats, _seriesCatSel, (id, name) {
+          if (_isMag) setState(() => _seriesCatSel = name);
+          else { setState(() => _seriesCatSel = id); _loadXtreamItems(2, id); }
+        }),
+      Expanded(
+        child: _loadingItems
+            ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))
+            : items.isEmpty
+                ? Center(child: Text(_loading ? '' : (_seriesCatSel != null ? 'Aucune série dans cette catégorie' : 'Sélectionne une catégorie'),
+                    style: const TextStyle(color: Colors.grey)))
+                : ListView.builder(
+                    itemCount: items.length,
+                    itemBuilder: (_, i) {
+                      final item = items[i];
+                      final name = item['name']?.toString() ?? '';
+                      return InkWell(
+                        onTap: () => _isMag ? _showMagSeriesDetail(item) : _showXtreamSeries(item),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          child: Row(children: [
+                            FutureBuilder<String?>(
+                              future: _poster(name, isSeries: true),
+                              builder: (_, snap) {
+                                // Priorité : TMDB → cover serveur → stream_icon → placeholder
+                                final url = snap.data?.isNotEmpty == true
+                                    ? snap.data
+                                    : (item['cover']?.toString().isNotEmpty == true
+                                        ? item['cover'].toString()
+                                        : (item['stream_icon']?.toString().isNotEmpty == true
+                                            ? item['stream_icon'].toString() : null));
+                                if (url != null) {
+                                  return ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: Image.network(url, width: 36, height: 54,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => _posterIcon(true)),
+                                  );
+                                }
+                                return _posterIcon(true);
+                              },
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13, color: Colors.white))),
+                            const Icon(Icons.chevron_right, color: Colors.white24, size: 18),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+      ),
+    ]);
+  }
+
+  // ── POSTER PLACEHOLDER ────────────────────────────────────────────────────
+  Widget _posterIcon(bool isSeries) => Container(
+    width: 36, height: 54,
+    decoration: BoxDecoration(
+      color: const Color(0xFF1E2E3E),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Icon(isSeries ? Icons.video_library : Icons.movie,
+        color: Colors.white24, size: 18),
+  );
+
+  // ── CATEGORY BAR ──────────────────────────────────────────────────────────
+  Widget _catBar(List<Map> cats, String? sel,
+      void Function(String? id, String name) onTap) {
+    return Container(
+      height: 38,
+      color: const Color(0xFF111111),
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        itemCount: cats.length,
+        itemBuilder: (_, i) {
+          final c = cats[i];
+          final id = c['category_id']?.toString();
+          final name = c['category_name']?.toString() ?? '';
+          final selected = id == sel || name == sel;
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: InkWell(
+              onTap: () => onTap(id, name),
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: selected ? Colors.cyanAccent : const Color(0xFF1E2E3E),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(name, style: TextStyle(
+                  fontSize: 11,
+                  color: selected ? Colors.black : Colors.white70,
+                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                )),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ── Widgets helpers ────────────────────────────────────────────────────────────
+
+class _GestureOverlay extends StatelessWidget {
+  final String label;
+  const _GestureOverlay(this.label);
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(label, style: const TextStyle(
+        color: Colors.white, fontSize: 13,
+        fontFamily: 'monospace', fontWeight: FontWeight.bold,
+      )),
+    ),
+  );
+}
+
+class _ZapButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  const _ZapButton({required this.icon, required this.onTap});
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onTap,
+    child: Container(
+      width: 36, height: 36,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.45),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(icon, color: Colors.white70, size: 22),
+    ),
+  );
+}
+
+class _BigButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  const _BigButton({required this.icon, required this.onTap});
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onTap,
+    child: Container(
+      width: 56, height: 56,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.5),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(icon, color: Colors.white, size: 32),
+    ),
+  );
+}
+
+class _ToolButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  const _ToolButton({required this.icon, required this.tooltip, required this.onTap});
+  @override
+  Widget build(BuildContext context) => IconButton(
+    icon: Icon(icon, size: 18),
+    color: Colors.white54,
+    tooltip: tooltip,
+    padding: const EdgeInsets.all(6),
+    constraints: const BoxConstraints(),
+    onPressed: onTap,
+  );
+}
+
+// ── Fiche enrichie VOD ─────────────────────────────────────────────────────────
+
+class _EnrichedVodSheet extends StatefulWidget {
+  final Map item;
+  final Map? serverInfo;
+  final VoidCallback onPlay;
+  const _EnrichedVodSheet({required this.item, this.serverInfo, required this.onPlay});
+  @override
+  State<_EnrichedVodSheet> createState() => _EnrichedVodSheetState();
+}
+
+class _EnrichedVodSheetState extends State<_EnrichedVodSheet> {
+  TmdbFullDetails? _tmdb;
+  bool _tmdbLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    TmdbService.getFullDetails(widget.item['name']?.toString() ?? '', isSeries: false)
+        .then((d) { if (mounted) setState(() { _tmdb = d; _tmdbLoading = false; }); });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final detail = (widget.serverInfo?['info'] as Map?) ?? {};
+    final title = widget.item['name']?.toString() ?? '';
+    final overview = (_tmdb?.overview.isNotEmpty == true)
+        ? _tmdb!.overview
+        : (detail['plot'] ?? '').toString();
+    final yearRaw = _tmdb?.year.isNotEmpty == true
+        ? _tmdb!.year
+        : (detail['releasedate'] ?? detail['release_date'] ?? '').toString();
+    final year = yearRaw.length >= 4 ? yearRaw.substring(0, 4) : '';
+    final rating = _tmdb?.rating ?? (double.tryParse(detail['rating']?.toString() ?? '') ?? 0.0);
+    final genres = (_tmdb?.genres.isNotEmpty == true)
+        ? _tmdb!.genres
+        : (detail['genre']?.toString().isNotEmpty == true ? [detail['genre'].toString()] : <String>[]);
+    final director = _tmdb?.director ??
+        (detail['director']?.toString().isNotEmpty == true ? detail['director'].toString() : null);
+    final cast = _tmdb?.cast ?? const <TmdbCast>[];
+    final posterUrl = (() {
+      final p = _tmdb?.posterLargeUrl ?? '';
+      if (p.isNotEmpty) return p;
+      final si = widget.item['stream_icon']?.toString() ?? '';
+      if (si.isNotEmpty) return si;
+      return null;
+    })();
+    final backdropUrl = _tmdb?.backdropUrl;
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.72,
+      maxChildSize: 0.95,
+      builder: (_, ctrl) => Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFF0D1A2A),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: ListView(
+          controller: ctrl,
+          children: [
+            Center(child: Padding(
+              padding: const EdgeInsets.only(top: 10, bottom: 4),
+              child: Container(width: 40, height: 4,
+                  decoration: BoxDecoration(color: Colors.grey.shade700, borderRadius: BorderRadius.circular(2))),
+            )),
+            if (backdropUrl != null || (posterUrl != null && posterUrl.isNotEmpty))
+              SizedBox(
+                height: 170,
+                child: Stack(children: [
+                  Positioned.fill(child: Image.network(
+                    backdropUrl ?? posterUrl!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(color: const Color(0xFF0A1520)),
+                  )),
+                  Positioned.fill(child: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Color(0xFF0D1A2A)],
+                      ),
+                    ),
+                  )),
+                ]),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (posterUrl != null && posterUrl.isNotEmpty)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(posterUrl, width: 76, height: 112, fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const _SheetPlaceholder(isSeries: false)),
+                    )
+                  else
+                    const _SheetPlaceholder(isSeries: false),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 6),
+                    Wrap(spacing: 10, runSpacing: 2, children: [
+                      if (year.isNotEmpty)
+                        Text(year, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                      if (rating > 0)
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.star_rounded, color: Colors.amber, size: 13),
+                          const SizedBox(width: 2),
+                          Text(rating.toStringAsFixed(1),
+                              style: const TextStyle(color: Colors.amber, fontSize: 12)),
+                        ]),
+                      if (_tmdb?.runtime != null && _tmdb!.runtime! > 0)
+                        Text('${_tmdb!.runtime}min',
+                            style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                    ]),
+                    if (genres.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 5, runSpacing: 4, children: genres.take(3).map((g) =>
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.45)),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(g, style: const TextStyle(color: Colors.cyanAccent, fontSize: 9)),
+                        )
+                      ).toList()),
+                    ],
+                  ])),
+                ]),
+                if (overview.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text('SYNOPSIS', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  const SizedBox(height: 6),
+                  Text(overview, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5)),
+                ],
+                if (director != null) ...[
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    const Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 14),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text('Réalisateur : $director',
+                        style: const TextStyle(color: Colors.white54, fontSize: 12))),
+                  ]),
+                ],
+                if (cast.isNotEmpty || _tmdbLoading) ...[
+                  const SizedBox(height: 14),
+                  const Text('CASTING', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  const SizedBox(height: 8),
+                  if (_tmdbLoading)
+                    const Center(child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 10),
+                      child: SizedBox(width: 18, height: 18,
+                          child: CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 1.5)),
+                    ))
+                  else
+                    SizedBox(
+                      height: 108,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: cast.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 10),
+                        itemBuilder: (_, i) => _ActorCard(actor: cast[i]),
+                      ),
+                    ),
+                ],
+                if (!_tmdbLoading && cast.isEmpty && (detail['cast'] ?? '').toString().isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    const Icon(Icons.people_outline, color: Colors.white38, size: 14),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text('Acteurs : ${detail['cast']}',
+                        style: const TextStyle(color: Colors.white54, fontSize: 12), maxLines: 2)),
+                  ]),
+                ],
+                const SizedBox(height: 18),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.play_arrow_rounded, color: Colors.black),
+                  label: const Text('REGARDER',
+                      style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.cyanAccent,
+                    minimumSize: const Size(double.infinity, 48),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: widget.onPlay,
+                ),
+              ]),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Fiche enrichie Séries ──────────────────────────────────────────────────────
+
+typedef _PlayEpisodeFn = void Function(dynamic epId, String ext, String epTitle);
+
+class _EnrichedSeriesSheet extends StatefulWidget {
+  final Map item;
+  final Map? serverInfo;
+  final _PlayEpisodeFn onPlayEpisode;
+  const _EnrichedSeriesSheet({required this.item, this.serverInfo, required this.onPlayEpisode});
+  @override
+  State<_EnrichedSeriesSheet> createState() => _EnrichedSeriesSheetState();
+}
+
+class _EnrichedSeriesSheetState extends State<_EnrichedSeriesSheet> {
+  TmdbFullDetails? _tmdb;
+  bool _tmdbLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    TmdbService.getFullDetails(widget.item['name']?.toString() ?? '', isSeries: true)
+        .then((d) { if (mounted) setState(() { _tmdb = d; _tmdbLoading = false; }); });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final seriesInfo = (widget.serverInfo?['info'] as Map?) ?? {};
+    final episodes = (widget.serverInfo?['episodes'] as Map?) ?? {};
+    final title = widget.item['name']?.toString() ?? '';
+    final overview = (_tmdb?.overview.isNotEmpty == true)
+        ? _tmdb!.overview
+        : (seriesInfo['plot'] ?? '').toString();
+    final cast = _tmdb?.cast ?? const <TmdbCast>[];
+    final year = _tmdb?.year.isNotEmpty == true
+        ? _tmdb!.year.substring(0, _tmdb!.year.length.clamp(0, 4))
+        : '';
+    final rating = _tmdb?.rating ?? 0.0;
+    final genres = _tmdb?.genres ?? const <String>[];
+    final posterUrl = (() {
+      final p = _tmdb?.posterLargeUrl ?? '';
+      if (p.isNotEmpty) return p;
+      final c = widget.item['cover']?.toString() ?? '';
+      if (c.isNotEmpty) return c;
+      return null;
+    })();
+    final backdropUrl = _tmdb?.backdropUrl;
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.75,
+      maxChildSize: 0.95,
+      builder: (_, ctrl) => Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFF0D1A2A),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: ListView(
+          controller: ctrl,
+          children: [
+            Center(child: Padding(
+              padding: const EdgeInsets.only(top: 10, bottom: 4),
+              child: Container(width: 40, height: 4,
+                  decoration: BoxDecoration(color: Colors.grey.shade700, borderRadius: BorderRadius.circular(2))),
+            )),
+            if (backdropUrl != null || (posterUrl != null && posterUrl.isNotEmpty))
+              SizedBox(
+                height: 160,
+                child: Stack(children: [
+                  Positioned.fill(child: Image.network(
+                    backdropUrl ?? posterUrl!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(color: const Color(0xFF0A1520)),
+                  )),
+                  Positioned.fill(child: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Color(0xFF0D1A2A)],
+                      ),
+                    ),
+                  )),
+                ]),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (posterUrl != null && posterUrl.isNotEmpty)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(posterUrl, width: 76, height: 112, fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const _SheetPlaceholder(isSeries: true)),
+                    )
+                  else
+                    const _SheetPlaceholder(isSeries: true),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 6),
+                    Wrap(spacing: 10, runSpacing: 2, children: [
+                      if (year.isNotEmpty)
+                        Text(year, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                      if (rating > 0)
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.star_rounded, color: Colors.amber, size: 13),
+                          const SizedBox(width: 2),
+                          Text(rating.toStringAsFixed(1),
+                              style: const TextStyle(color: Colors.amber, fontSize: 12)),
+                        ]),
+                    ]),
+                    if (genres.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 5, runSpacing: 4, children: genres.take(3).map((g) =>
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.45)),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(g, style: const TextStyle(color: Colors.cyanAccent, fontSize: 9)),
+                        )
+                      ).toList()),
+                    ],
+                  ])),
+                ]),
+                if (overview.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text('SYNOPSIS', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  const SizedBox(height: 6),
+                  Text(overview,
+                      style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
+                      maxLines: 5, overflow: TextOverflow.ellipsis),
+                ],
+                if (cast.isNotEmpty || _tmdbLoading) ...[
+                  const SizedBox(height: 12),
+                  const Text('CASTING', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  const SizedBox(height: 8),
+                  if (_tmdbLoading)
+                    const Center(child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: SizedBox(width: 16, height: 16,
+                          child: CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 1.5)),
+                    ))
+                  else
+                    SizedBox(
+                      height: 108,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: cast.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 10),
+                        itemBuilder: (_, i) => _ActorCard(actor: cast[i]),
+                      ),
+                    ),
+                ],
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(children: [
+                const Text('ÉPISODES',
+                    style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                const SizedBox(width: 10),
+                Expanded(child: Container(height: 1, color: Colors.white12)),
+              ]),
+            ),
+            if (episodes.isEmpty)
+              const Center(child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('Aucun épisode trouvé', style: TextStyle(color: Colors.grey)),
+              )),
+            ...(() {
+              final sorted = episodes.entries.toList()
+                ..sort((a, b) {
+                  final an = int.tryParse(a.key) ?? 0;
+                  final bn = int.tryParse(b.key) ?? 0;
+                  return an.compareTo(bn);
+                });
+              return sorted.map((entry) {
+                final seasonNum = entry.key;
+                final epList = (entry.value as List).cast<Map>();
+                return Theme(
+                  data: ThemeData(dividerColor: Colors.transparent, colorScheme: const ColorScheme.dark()),
+                  child: ExpansionTile(
+                    title: Text('Saison $seasonNum',
+                        style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 14)),
+                    iconColor: Colors.cyanAccent,
+                    collapsedIconColor: Colors.grey,
+                    children: epList.map((ep) {
+                      final epNum = ep['episode_num']?.toString() ?? '';
+                      final epTitle = (ep['title'] ?? ep['name'] ?? 'Épisode $epNum').toString();
+                      final epId = ep['id'];
+                      final ext = ep['container_extension']?.toString() ?? 'mkv';
+                      return ListTile(
+                        dense: true,
+                        title: Text('$epNum. $epTitle',
+                            style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                        trailing: const Icon(Icons.play_arrow, color: Colors.cyanAccent, size: 18),
+                        onTap: () => widget.onPlayEpisode(epId, ext, epTitle),
+                      );
+                    }).toList(),
+                  ),
+                );
+              });
+            })(),
+            const SizedBox(height: 20),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── Helpers fiches ─────────────────────────────────────────────────────────────
+
+class _SheetPlaceholder extends StatelessWidget {
+  final bool isSeries;
+  const _SheetPlaceholder({required this.isSeries});
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 76, height: 112,
+    decoration: BoxDecoration(
+      color: const Color(0xFF1E2E3E),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Icon(isSeries ? Icons.video_library : Icons.movie, color: Colors.white24, size: 28),
+  );
+}
+
+class _ActorCard extends StatelessWidget {
+  final TmdbCast actor;
+  const _ActorCard({required this.actor});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 68,
+    child: Column(children: [
+      ClipOval(
+        child: actor.photoUrl != null
+            ? Image.network(actor.photoUrl!, width: 54, height: 54, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => _placeholder())
+            : _placeholder(),
+      ),
+      const SizedBox(height: 4),
+      Text(actor.name,
+          style: const TextStyle(color: Colors.white, fontSize: 9, height: 1.2),
+          maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
+      if (actor.character.isNotEmpty)
+        Text(actor.character,
+            style: const TextStyle(color: Colors.grey, fontSize: 8),
+            maxLines: 1, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
+    ]),
+  );
+
+  Widget _placeholder() => Container(
+    width: 54, height: 54,
+    color: const Color(0xFF1A2A3A),
+    child: const Icon(Icons.person, color: Colors.white38, size: 24),
+  );
+}

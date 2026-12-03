@@ -1,0 +1,740 @@
+// ignore_for_file: avoid_print
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:executor/executor.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+import 'package:share_plus/share_plus.dart';
+import '../services/scanner_service.dart';
+import '../services/ai_manager.dart';
+import '../services/telegram_notifier.dart';
+import '../services/proxy_manager.dart';
+import '../services/notification_service.dart';
+import 'player_screen.dart';
+import '../utils/format_utils.dart';
+import '../utils/hits_dir.dart';
+
+// ── État par serveur ─────────────────────────────────────────────────────────
+class _SrvStat {
+  int tested  = 0;
+  int hits    = 0;
+  int errors  = 0;
+  bool done   = false;
+  bool paused = false;
+  final Set<String> checkpoint = {};
+}
+
+class MultiDashboardScreen extends StatefulWidget {
+  final List<String> servers;
+  final List<String> combos;
+  final int threads;
+  final String language;
+  final AIManager aiManager;
+  final TelegramNotifier telegram;
+  final ProxyManager proxyManager;
+  final bool useProxies;
+  final String scannerName;
+  final bool isExtreme;
+
+  const MultiDashboardScreen({
+    super.key,
+    required this.servers,
+    required this.combos,
+    required this.threads,
+    required this.language,
+    required this.aiManager,
+    required this.telegram,
+    required this.proxyManager,
+    required this.useProxies,
+    required this.scannerName,
+    this.isExtreme = false,
+  });
+
+  @override
+  State<MultiDashboardScreen> createState() => _MultiDashboardScreenState();
+}
+
+class _MultiDashboardScreenState extends State<MultiDashboardScreen>
+    with SingleTickerProviderStateMixin {
+
+  final _scanner = ScannerService();
+  final _hitPlayer = AudioPlayer();
+  late final TabController _tab;
+
+  bool _isScanning = false;
+  bool _dedupHits = false;
+  final Map<String, _SrvStat> _stats = {};
+  final Map<String, double> _serverScores = {}; // score sonde 0.0–1.0
+  final List<Map<String, dynamic>> _allHits = [];
+  final List<Map<String, dynamic>> _logs = [];
+
+  DateTime _startTime = DateTime.now();
+  int _cpm = 0;
+  final List<int> _cpmHistory = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _tab = TabController(length: 2, vsync: this);
+    _scanner.extremeMode = widget.isExtreme;
+    for (final srv in widget.servers) {
+      _stats[srv] = _SrvStat();
+    }
+    NotificationService.init();
+    _startScan();
+  }
+
+  @override
+  void dispose() {
+    _tab.dispose();
+    _hitPlayer.dispose();
+    super.dispose();
+  }
+
+  // ── Totaux ───────────────────────────────────────────────────────────────
+  int get _totalTested => _stats.values.fold(0, (a, s) => a + s.tested);
+  int get _totalHits   => _stats.values.fold(0, (a, s) => a + s.hits);
+  int get _totalWork   => widget.servers.length * widget.combos.length;
+  int get _doneServers => _stats.values.where((s) => s.done).length;
+
+  void _pushLog(String combo, String code, String type, String server) {
+    _logs.insert(0, {'combo': combo, 'code': code, 'type': type, 'server': server, 'ts': DateTime.now().millisecondsSinceEpoch});
+    if (_logs.length > 400) _logs.removeLast();
+  }
+
+  // ── Scan ─────────────────────────────────────────────────────────────────
+  Future<void> _startScan() async {
+    setState(() { _isScanning = true; _startTime = DateTime.now(); });
+    try { WakelockPlus.enable(); } catch (_) {}
+
+    // ① Priorité combos FR/BE — tester les identifiants localisés d'abord
+    final orderedCombos = ScannerService.prioritizeCombos(widget.combos);
+
+    // ② Sonde tous les serveurs en parallèle (5 s max chacun), trie du plus réactif au moins
+    final probeResults = await Future.wait(
+      widget.servers.map((s) => _scanner.probeServer(s).then((score) => MapEntry(s, score))));
+    for (final e in probeResults) {
+      _serverScores[e.key] = e.value;
+    }
+    final orderedServers = [...widget.servers]
+      ..sort((a, b) => (_serverScores[b] ?? 0).compareTo(_serverScores[a] ?? 0));
+    if (mounted) setState(() {});
+
+    NotificationService.updateScanProgress(tested: 0, total: _totalWork, hits: 0, cpm: 0);
+
+    final executor = Executor(concurrency: widget.threads);
+
+    final timer = Stream.periodic(const Duration(seconds: 1)).listen((_) {
+      if (!mounted || !_isScanning) return;
+      final elapsed = DateTime.now().difference(_startTime).inSeconds;
+      if (elapsed > 0) {
+        final cpm = ((_totalTested / elapsed) * 60).round();
+        setState(() {
+          _cpm = cpm;
+          _cpmHistory.add(cpm);
+          if (_cpmHistory.length > 60) _cpmHistory.removeAt(0);
+        });
+      }
+    });
+
+    for (final server in orderedServers) {
+      final stat = _stats[server]!;
+      // Charger le checkpoint de reprise pour ce serveur
+      final alreadyTested = await _loadCheckpoint(server);
+      stat.checkpoint.addAll(alreadyTested);
+      if (alreadyTested.isNotEmpty) {
+        if (mounted) setState(() => stat.tested = alreadyTested.length);
+      }
+
+      for (final combo in orderedCombos) {
+        executor.scheduleTask(() async {
+          if (!_isScanning) return;
+          // Pause per-server
+          while (stat.paused && _isScanning) {
+            await Future.delayed(const Duration(milliseconds: 300));
+          }
+          if (!_isScanning) return;
+          // Skip si déjà testé (reprise)
+          final normCombo = combo.trim().toLowerCase();
+          if (stat.checkpoint.contains(normCombo)) return;
+
+          final proxyMap = widget.useProxies ? widget.proxyManager.getProxy() : null;
+          try {
+            final res = await _scanner.checkAccount(server, combo, 'auto', proxyMap);
+            stat.checkpoint.add(normCombo);
+            _saveCheckpoint(server, normCombo);
+            if (mounted) setState(() {
+              stat.tested++;
+              final code = res['responseCode']?.toString() ?? '?';
+              if (widget.useProxies && proxyMap != null &&
+                  (code.startsWith('429') || code.startsWith('503'))) {
+                widget.proxyManager.reportRateLimit(proxyMap['http'] ?? '');
+              }
+              if (res['valid'] == true) {
+                if (widget.useProxies && proxyMap != null) {
+                  widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+                }
+                stat.hits++;
+                final enriched = Map<String, dynamic>.from(res)..['_server'] = server;
+                // Dedup : ne pas ajouter si identifiants déjà présents
+                final key = res['type'] == 'mag'
+                    ? (res['mac'] ?? '').toString()
+                    : '${res['user'] ?? ''}:${res['pass'] ?? ''}';
+                final alreadyExists = _allHits.any((h) {
+                  final hKey = h['type'] == 'mag'
+                      ? (h['mac'] ?? '').toString()
+                      : '${h['user'] ?? ''}:${h['pass'] ?? ''}';
+                  return hKey == key && hKey.isNotEmpty;
+                });
+                if (!alreadyExists) {
+                  _allHits.add(enriched);
+                  _saveHit(enriched);
+                }
+                _pushLog(combo, code, 'hit', server);
+                widget.telegram.notifyHit(enriched);
+                _hitPlayer.play(AssetSource('hit.wav')).catchError((_) {});
+                if (Platform.isAndroid) HapticFeedback.heavyImpact();
+                NotificationService.notifyHit(
+                  credential: combo,
+                  server: server,
+                  type: res['type'] ?? 'xtream',
+                  expire: res['exp']?.toString() ?? '?',
+                );
+              } else {
+                _pushLog(combo, code, 'invalid', server);
+              }
+              if (_totalTested % 50 == 0) {
+                NotificationService.updateScanProgress(
+                  tested: _totalTested, total: _totalWork, hits: _totalHits, cpm: _cpm);
+              }
+            });
+          } catch (_) {
+            if (widget.useProxies && proxyMap != null) {
+              widget.proxyManager.reportFailure(proxyMap['http'] ?? '');
+            }
+            if (mounted) setState(() { stat.tested++; stat.errors++; });
+          }
+        });
+      }
+      // Marquer done après toutes les tâches de ce serveur + effacer checkpoint
+      executor.scheduleTask(() async {
+        if (mounted) setState(() => stat.done = true);
+        await _clearCheckpoint(server);
+      });
+    }
+
+    await executor.join(withWaiting: true);
+    timer.cancel();
+    try { WakelockPlus.disable(); } catch (_) {}
+    if (mounted) setState(() => _isScanning = false);
+    NotificationService.notifyScanDone(hits: _totalHits, tested: _totalTested, server: '${widget.servers.length} serveurs');
+  }
+
+  String _checkpointKey(String server) =>
+      'multiscan_ckpt_${server.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
+
+  Future<void> _saveCheckpoint(String server, String combo) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _checkpointKey(server);
+      final existing = prefs.getStringList(key) ?? [];
+      existing.add(combo);
+      if (existing.length > 50000) existing.removeAt(0);
+      await prefs.setStringList(key, existing);
+    } catch (_) {}
+  }
+
+  Future<Set<String>> _loadCheckpoint(String server) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _checkpointKey(server);
+      final saved = prefs.getStringList(key);
+      return saved?.toSet() ?? {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _clearCheckpoint(String server) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_checkpointKey(server));
+    } catch (_) {}
+  }
+
+  Future<void> _saveHit(Map<String, dynamic> hit) async {
+    try {
+      final base = await getHitsBaseDir();
+      final dir = Directory(base);
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final file = File('${dir.path}/MultiScan_Hits.txt');
+      final now = DateTime.now();
+      final ts = '${now.day}/${now.month}/${now.year} ${now.hour}:${now.minute}';
+      final server = hit['_server'] ?? hit['host'] ?? '?';
+      final cred = hit['type'] == 'mag'
+          ? 'MAC: ${hit['mac']}'
+          : 'USER: ${hit['user']}  PASS: ${hit['pass']}';
+      await file.writeAsString(
+        '[$ts] $server\n$cred\nExpire: ${hit['exp']}\n\n',
+        mode: FileMode.append,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _shareHits() async {
+    if (_allHits.isEmpty) return;
+    final buf = StringBuffer('=== MULTI-SCAN HITS (${_allHits.length}) ===\n\n');
+    for (final h in _allHits) {
+      final srv = h['_server'] ?? h['host'] ?? '?';
+      final cred = h['type'] == 'mag'
+          ? 'MAC: ${h['mac']}'
+          : '${h['user']}:${h['pass']}';
+      buf.writeln('$srv  →  $cred  [${h['exp'] ?? '?'}]');
+    }
+    await Share.share(buf.toString(), subject: 'Multi-Scan Hits');
+  }
+
+  Future<void> _exportGroupedM3u() async {
+    if (_allHits.isEmpty) return;
+    final buf = StringBuffer('#EXTM3U\n');
+    // Regrouper par serveur
+    final byServer = <String, List<Map<String, dynamic>>>{};
+    for (final h in _allHits) {
+      final srv = h['_server']?.toString() ?? h['host']?.toString() ?? 'unknown';
+      byServer.putIfAbsent(srv, () => []).add(h);
+    }
+    for (final entry in byServer.entries) {
+      final domain = Uri.tryParse(entry.key)?.host ?? entry.key;
+      for (final h in entry.value) {
+        final m3u = h['m3u']?.toString() ?? '';
+        final user = h['user']?.toString() ?? '';
+        final pass = h['pass']?.toString() ?? '';
+        final live = h['live']?.toString() ?? '0';
+        if (m3u.isNotEmpty) {
+          buf.writeln('#EXTINF:-1 group-title="$domain" tvg-name="$user",HIT $domain');
+          buf.writeln(m3u);
+        } else if (user.isNotEmpty && pass.isNotEmpty) {
+          final host = h['host']?.toString() ?? entry.key;
+          final url = '${host.startsWith('http') ? host : 'http://$host'}/get.php?username=$user&password=$pass&type=m3u_plus&output=ts';
+          buf.writeln('#EXTINF:-1 group-title="$domain" tvg-name="$user",HIT $domain (📺$live)');
+          buf.writeln(url);
+        }
+      }
+    }
+    try {
+      final base = await getHitsBaseDir();
+      final dir = Directory(base);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final file = File('${dir.path}/MultiScan_${DateTime.now().millisecondsSinceEpoch}.m3u');
+      await file.writeAsString(buf.toString());
+      await Share.shareXFiles([XFile(file.path)], subject: 'Multi-Scan M3U Groupé — ${_allHits.length} hits');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erreur export M3U : $e'), backgroundColor: Colors.red[800]));
+    }
+  }
+
+  String _fmtDuration(Duration d) => fmtDuration(d);
+
+  // ── UI ────────────────────────────────────────────────────────────────────
+  @override
+  Widget build(BuildContext context) {
+    final total = _totalWork;
+    final tested = _totalTested;
+    final progress = total == 0 ? 0.0 : tested / total;
+    final elapsed = DateTime.now().difference(_startTime);
+    final avgCpm = _cpmHistory.isEmpty ? _cpm : (_cpmHistory.reduce((a, b) => a + b) / _cpmHistory.length).round();
+    final remaining = (total - tested).clamp(0, total);
+    final eta = avgCpm > 0 ? _fmtDuration(Duration(minutes: (remaining / avgCpm).ceil())) : '--:--:--';
+
+    return PopScope(
+      canPop: !_isScanning,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final leave = await _confirmStop();
+        if (leave && mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF0D1A2A),
+          title: Row(children: [
+            const Icon(Icons.blur_on, color: Colors.cyanAccent, size: 18),
+            const SizedBox(width: 6),
+            const Text('Multi-Scan', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+            const SizedBox(width: 10),
+            if (_isScanning)
+              const SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent)),
+          ]),
+          actions: [
+            if (_allHits.isNotEmpty) ...[
+              IconButton(icon: const Icon(Icons.playlist_add_check), color: Colors.purpleAccent, onPressed: _exportGroupedM3u, tooltip: 'Export M3U groupé'),
+              IconButton(icon: const Icon(Icons.share), onPressed: _shareHits, tooltip: 'Partager hits'),
+            ],
+            if (_isScanning)
+              IconButton(
+                icon: const Icon(Icons.stop_circle, color: Colors.redAccent),
+                onPressed: () => setState(() => _isScanning = false),
+                tooltip: 'Arrêter',
+              ),
+          ],
+          bottom: TabBar(
+            controller: _tab,
+            tabs: [
+              Tab(text: 'Serveurs (${widget.servers.length})'),
+              Tab(text: 'Hits (${_allHits.length})'),
+            ],
+          ),
+        ),
+        body: Column(children: [
+          // ── Barre stats globale ──────────────────────────────────────────
+          Container(
+            color: const Color(0xFF0A1520),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Column(children: [
+              Row(children: [
+                _statBox('TESTED', '$tested / $total', Colors.cyanAccent),
+                _statBox('HITS', '$_totalHits', Colors.greenAccent),
+                _statBox('CPM', '$_cpm', Colors.orange),
+                _statBox('ETA', eta, Colors.white70),
+                _statBox('DONE', '$_doneServers/${widget.servers.length}', Colors.blueAccent),
+              ]),
+              const SizedBox(height: 6),
+              Stack(alignment: Alignment.center, children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(value: progress, minHeight: 14,
+                      backgroundColor: Colors.grey[900], color: Colors.cyanAccent),
+                ),
+                Text('${(progress * 100).round()}%  •  ${_fmtDuration(elapsed)}',
+                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+              ]),
+              if (widget.isExtreme)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: const [
+                    Icon(Icons.bolt, size: 12, color: Colors.yellowAccent),
+                    SizedBox(width: 4),
+                    Text('MODE EXTRÊME — 500 threads • timeout 3s',
+                        style: TextStyle(color: Colors.yellowAccent, fontSize: 10, letterSpacing: 0.8)),
+                  ]),
+                ),
+              if (widget.useProxies)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Builder(builder: (_) {
+                    final pm = widget.proxyManager;
+                    final parts = <String>[
+                      '✅ ${pm.activeCount} actifs',
+                      if (pm.deadCount > 0) '💀 ${pm.deadCount} morts',
+                      if (pm.blacklistedCount > 0) '🚫 ${pm.blacklistedCount} bannis',
+                    ];
+                    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      const Icon(Icons.vpn_lock, size: 11, color: Colors.blueAccent),
+                      const SizedBox(width: 4),
+                      Text(parts.join('  •  '),
+                          style: const TextStyle(color: Colors.blueAccent, fontSize: 10)),
+                    ]);
+                  }),
+                ),
+            ]),
+          ),
+
+          // ── Onglets ──────────────────────────────────────────────────────
+          Expanded(
+            child: TabBarView(
+              controller: _tab,
+              children: [
+                _buildServersTab(),
+                _buildHitsTab(),
+              ],
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  // ── Onglet Serveurs ───────────────────────────────────────────────────────
+  Widget _buildServersTab() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(8),
+      itemCount: widget.servers.length,
+      itemBuilder: (_, i) {
+        final srv = widget.servers[i];
+        final stat = _stats[srv]!;
+        final total = widget.combos.length;
+        final prog = total == 0 ? 0.0 : stat.tested / total;
+        final domain = Uri.tryParse(srv)?.host ?? srv;
+        final hitColor = stat.hits > 0 ? Colors.greenAccent : Colors.white54;
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: stat.hits > 0 ? const Color(0xFF0A2010) : const Color(0xFF0D1826),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: stat.hits > 0 ? Colors.greenAccent.withValues(alpha: 0.4)
+                  : stat.done ? Colors.white12 : Colors.cyanAccent.withValues(alpha: 0.2),
+              width: 0.7,
+            ),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              // État visuel
+              Container(
+                width: 8, height: 8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: stat.done ? Colors.grey
+                      : stat.tested > 0 ? Colors.cyanAccent
+                      : Colors.white24,
+                ),
+              ),
+              const SizedBox(width: 8),
+              // Badge score sonde
+              if (_serverScores.containsKey(srv)) ...[
+                Builder(builder: (_) {
+                  final sc = _serverScores[srv]!;
+                  final col = sc >= 1.0 ? Colors.greenAccent : sc >= 0.5 ? Colors.orangeAccent : Colors.redAccent;
+                  final lbl = sc >= 1.0 ? '●' : sc >= 0.5 ? '◑' : '○';
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Text(lbl, style: TextStyle(color: col, fontSize: 10)),
+                  );
+                }),
+              ],
+              Expanded(
+                child: Text(domain,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                    overflow: TextOverflow.ellipsis),
+              ),
+              // Hits
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: hitColor.withValues(alpha: 0.1),
+                  border: Border.all(color: hitColor.withValues(alpha: 0.5), width: 0.6),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text('✓ ${stat.hits}', style: TextStyle(color: hitColor, fontSize: 10, fontWeight: FontWeight.bold)),
+              ),
+              // Bouton Pause/Resume par serveur
+              if (_isScanning && !stat.done) ...[
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: () => setState(() => stat.paused = !stat.paused),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: stat.paused ? Colors.orange.withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: stat.paused ? Colors.orangeAccent : Colors.white24, width: 0.6),
+                    ),
+                    child: Icon(stat.paused ? Icons.play_arrow : Icons.pause,
+                        color: stat.paused ? Colors.orangeAccent : Colors.white38, size: 12),
+                  ),
+                ),
+              ],
+              // Bouton LIRE si hits
+              if (stat.hits > 0) ...[
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: () {
+                    final firstHit = _allHits.firstWhere((h) => h['_server'] == srv, orElse: () => {});
+                    if (firstHit.isNotEmpty) {
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: firstHit)));
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFF005C2E), Color(0xFF00A854)]),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.play_arrow_rounded, color: Colors.white, size: 14),
+                      SizedBox(width: 2),
+                      Text('LIRE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                    ]),
+                  ),
+                ),
+              ],
+            ]),
+            const SizedBox(height: 6),
+            // Barre de progression
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: prog,
+                minHeight: 4,
+                backgroundColor: Colors.grey[900],
+                color: stat.hits > 0 ? Colors.greenAccent : Colors.cyanAccent,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Row(children: [
+              Text('${stat.tested}/$total', style: const TextStyle(color: Colors.white38, fontSize: 9, fontFamily: 'monospace')),
+              const Spacer(),
+              if (stat.errors > 0)
+                Text('${stat.errors} err', style: const TextStyle(color: Colors.amber, fontSize: 9)),
+              const SizedBox(width: 6),
+              Text(stat.done ? 'FINI' : '${(prog * 100).round()}%',
+                  style: TextStyle(color: stat.done ? Colors.white38 : Colors.cyanAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+            ]),
+          ]),
+        );
+      },
+    );
+  }
+
+  List<Map<String, dynamic>> get _displayHits {
+    if (!_dedupHits) return _allHits;
+    final seen = <String>{};
+    return _allHits.where((h) {
+      final key = h['type'] == 'mag'
+          ? (h['mac'] ?? '').toString()
+          : '${h['user'] ?? ''}:${h['pass'] ?? ''}';
+      return seen.add(key);
+    }).toList();
+  }
+
+  // ── Onglet Hits ───────────────────────────────────────────────────────────
+  Widget _buildHitsTab() {
+    final hits = _displayHits;
+    if (_allHits.isEmpty) {
+      return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.search, size: 48, color: Colors.white12),
+        const SizedBox(height: 12),
+        const Text('Aucun hit pour l\'instant.', style: TextStyle(color: Colors.white38)),
+        const SizedBox(height: 4),
+        Text('Scan en cours sur ${widget.servers.length} serveurs...', style: const TextStyle(color: Colors.white24, fontSize: 11)),
+      ]));
+    }
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Row(children: [
+          Text('${hits.length} hits', style: const TextStyle(color: Colors.greenAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+          const Spacer(),
+          GestureDetector(
+            onTap: () => setState(() => _dedupHits = !_dedupHits),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: _dedupHits ? Colors.green.withValues(alpha: 0.15) : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: _dedupHits ? Colors.greenAccent : Colors.white24, width: 0.6),
+              ),
+              child: Text('1/compte', style: TextStyle(fontSize: 10, color: _dedupHits ? Colors.greenAccent : Colors.white38)),
+            ),
+          ),
+        ]),
+      ),
+      Expanded(child: ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      itemCount: hits.length,
+      itemBuilder: (_, i) {
+        final hit = hits[hits.length - 1 - i]; // plus récent en tête
+        final srv = hit['_server']?.toString() ?? hit['host'] ?? '?';
+        final domain = Uri.tryParse(srv)?.host ?? srv;
+        final isMag = hit['type'] == 'mag';
+        final cred = isMag ? '${hit['mac']}' : '${hit['user']} : ${hit['pass']}';
+        final hitType = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0A2010),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.35), width: 0.7),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: isMag ? Colors.blue : Colors.deepPurple, borderRadius: BorderRadius.circular(3)),
+                child: Text(hitType, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: Colors.cyanAccent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(3)),
+                child: Text(domain, style: const TextStyle(color: Colors.cyanAccent, fontSize: 9)),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: isMag ? '${hit['mac']}' : '${hit['user']}:${hit['pass']}'));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('✓ Copié'), duration: Duration(seconds: 1), backgroundColor: Colors.green),
+                  );
+                },
+                child: const Icon(Icons.copy, size: 14, color: Colors.white38),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit))),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [Color(0xFF005C2E), Color(0xFF00A854)]),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.play_arrow_rounded, color: Colors.white, size: 14),
+                    SizedBox(width: 2),
+                    Text('LIRE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                  ]),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 5),
+            Text(cred, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 2),
+            Row(children: [
+              Text('⏳ Expire: ${hit['exp'] ?? '?'}  •  📺 ${hit['live'] ?? '0'}  🎬 ${hit['vod'] ?? '0'}',
+                  style: const TextStyle(color: Colors.white54, fontSize: 10)),
+              if ((hit['country'] ?? '').toString().isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text('${hit['country']}', style: const TextStyle(fontSize: 10)),
+              ],
+            ]),
+          ]),
+        );
+      },
+    )),   // end Expanded + ListView
+    ]);   // end Column of _buildHitsTab
+  }
+
+  Widget _statBox(String label, String value, Color color) => Expanded(
+    child: Column(children: [
+      Text(value, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 13)),
+      Text(label, style: const TextStyle(color: Colors.white38, fontSize: 8)),
+    ]),
+  );
+
+  Future<bool> _confirmStop() async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: Colors.grey[900],
+        title: const Text('Arrêter le multi-scan ?', style: TextStyle(color: Colors.redAccent)),
+        content: Text('${_totalHits} hits trouvés sur ${_totalTested} combos testés.', style: const TextStyle(color: Colors.white)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Continuer', style: TextStyle(color: Colors.cyan))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () { _isScanning = false; Navigator.pop(context, true); },
+            child: const Text('Arrêter', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
+}
