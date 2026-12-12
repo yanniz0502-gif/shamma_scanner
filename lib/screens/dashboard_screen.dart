@@ -2118,7 +2118,28 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 if (pm.blacklistedCount > 0) '🚫 ${pm.blacklistedCount} bannis',
                 _formatBytes(_scanner.totalBytesDownloaded),
               ];
-              return _dashRow(Icons.vpn_lock, 'Proxies', parts.join('  •  '), Colors.blueAccent);
+              final last = pm.lastUsed;
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _dashRow(Icons.vpn_lock, 'Proxies', parts.join('  •  '), Colors.blueAccent),
+                if (last != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 32, top: 2, bottom: 2),
+                    child: Row(children: [
+                      const Icon(Icons.swap_horiz, size: 11, color: Colors.blueAccent),
+                      const SizedBox(width: 5),
+                      Expanded(child: Text(
+                        last,
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Color(0xFF5BC4F5)),
+                        overflow: TextOverflow.ellipsis,
+                      )),
+                      const SizedBox(width: 8),
+                      Text(
+                        '↻ ${pm.usedCount}',
+                        style: const TextStyle(fontSize: 10, color: Colors.blueGrey, fontFamily: 'monospace'),
+                      ),
+                    ]),
+                  ),
+              ]);
             }),
 
           // ── Panel software + Code HTTP ────────────────────────
