@@ -174,10 +174,19 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
             _sectionTitle('1. Fichier de combos (user:pass)'),
             const SizedBox(height: 6),
             OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(foregroundColor: Colors.greenAccent, side: const BorderSide(color: Colors.greenAccent, width: 0.8)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.greenAccent,
+                side: BorderSide(color: Colors.greenAccent.withValues(alpha: 0.6), width: 0.8),
+                backgroundColor: Colors.greenAccent.withValues(alpha: 0.06),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
               onPressed: _loadComboFile,
               icon: const Icon(Icons.file_open, size: 16),
-              label: Text(_comboFile != null ? '$_comboFile  (${_combos.length})' : 'Charger combos.txt'),
+              label: Text(
+                _comboFile != null ? '$_comboFile  (${_combos.length})' : 'Charger combos.txt',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
             ),
 
             const SizedBox(height: 20),
@@ -203,10 +212,16 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              ElevatedButton(
+              OutlinedButton(
                 onPressed: _addManual,
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700], padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14)),
-                child: const Text('Ajouter'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.cyanAccent,
+                  side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.6), width: 0.8),
+                  backgroundColor: Colors.cyanAccent.withValues(alpha: 0.07),
+                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                child: const Text('Ajouter', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               ),
             ]),
             const SizedBox(height: 8),
@@ -340,8 +355,11 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
     );
   }
 
-  Widget _sectionTitle(String text) => Text(text,
-      style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13));
+  Widget _sectionTitle(String text) => Row(children: [
+    Container(width: 2, height: 13, color: Colors.cyanAccent, margin: const EdgeInsets.only(right: 7)),
+    Text(text, style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold,
+        fontSize: 11, letterSpacing: 0.8, fontFamily: 'monospace')),
+  ]);
 
   Widget _chip(String label, Color color) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

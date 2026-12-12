@@ -195,7 +195,7 @@ class _ServerTypeScreenState extends State<ServerTypeScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: Colors.black26,
+                color: const Color(0xFF111E2B),
                 border: Border.all(color: Colors.white12),
                 borderRadius: BorderRadius.circular(8),
               ),
@@ -213,7 +213,7 @@ class _ServerTypeScreenState extends State<ServerTypeScreen> {
           // Bouton toujours visible en bas
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: ElevatedButton(
+            child: OutlinedButton.icon(
               onPressed: () {
                 Navigator.push(context, MaterialPageRoute(
                   builder: (_) => ComboScreen(
@@ -229,11 +229,17 @@ class _ServerTypeScreenState extends State<ServerTypeScreen> {
                   ),
                 ));
               },
-              style: ElevatedButton.styleFrom(
+              icon: const Icon(Icons.arrow_forward, size: 18),
+              label: Text(t('next'),
+                style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.cyanAccent,
+                side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.7), width: 1),
+                backgroundColor: Colors.cyanAccent.withValues(alpha: 0.08),
                 padding: const EdgeInsets.all(16),
                 minimumSize: const Size.fromHeight(52),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              child: Text(t('next')),
             ),
           ),
         ],
