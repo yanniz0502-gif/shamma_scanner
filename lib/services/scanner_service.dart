@@ -171,7 +171,7 @@ class ScannerService {
   static const _retryCodes = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524};
   static const _nullDates = {'', 'null', 'None', '0', 'false', '0000-00-00', '0000-00-00 00:00:00', '1970-01-01'};
   static const _expKeys = [
-    'phone', 'exp_date', 'end_date', 'expires', 'expire', 'expiration',
+    'exp_date', 'end_date', 'expires', 'expire', 'expiration',
     'expiry', 'exp', 'tariff_expired_date', 'expiration_date',
     'expire_date', 'validity', 'valid_till', 'end_time', 'subscription_end',
   ];
@@ -977,25 +977,42 @@ class ScannerService {
     return dt.isBefore(DateTime.now());
   }
 
+  static const _monthNames = {
+    'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6,
+    'july': 7, 'august': 8, 'september': 9, 'october': 10, 'november': 11, 'december': 12,
+    'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'jun': 6, 'jul': 7, 'aug': 8,
+    'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+  };
+
   DateTime? _parseExpiryDate(String raw) {
     final s = raw.split('(').first.trim();
     final ts = int.tryParse(s);
     if (ts != null && ts > 1000000000) {
       return DateTime.fromMillisecondsSinceEpoch(ts * 1000);
     }
-    for (final fmt in [
-      RegExp(r'^(\d{4})-(\d{2})-(\d{2})'),
-      RegExp(r'^(\d{2})/(\d{2})/(\d{4})'),
-    ]) {
-      final m = fmt.firstMatch(s);
-      if (m != null) {
-        try {
-          if (fmt.pattern.startsWith(r'^(\d{4})')) {
-            return DateTime(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!));
-          } else {
-            return DateTime(int.parse(m.group(3)!), int.parse(m.group(2)!), int.parse(m.group(1)!));
-          }
-        } catch (_) {}
+    // YYYY-MM-DD  ou  YYYY-MM-DD HH:MM:SS
+    final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(s);
+    if (iso != null) {
+      try { return DateTime(int.parse(iso.group(1)!), int.parse(iso.group(2)!), int.parse(iso.group(3)!)); } catch (_) {}
+    }
+    // DD/MM/YYYY
+    final dmy = RegExp(r'^(\d{2})/(\d{2})/(\d{4})').firstMatch(s);
+    if (dmy != null) {
+      try { return DateTime(int.parse(dmy.group(3)!), int.parse(dmy.group(2)!), int.parse(dmy.group(1)!)); } catch (_) {}
+    }
+    // DD.MM.YYYY
+    final dot = RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})').firstMatch(s);
+    if (dot != null) {
+      try { return DateTime(int.parse(dot.group(3)!), int.parse(dot.group(2)!), int.parse(dot.group(1)!)); } catch (_) {}
+    }
+    // "May 10, 2026" ou "May 10, 2026, 10:06 pm"
+    final eng = RegExp(r'([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})').firstMatch(s);
+    if (eng != null) {
+      final m = _monthNames[eng.group(1)!.toLowerCase()];
+      final d = int.tryParse(eng.group(2)!);
+      final y = int.tryParse(eng.group(3)!);
+      if (m != null && d != null && y != null) {
+        try { return DateTime(y, m, d); } catch (_) {}
       }
     }
     return null;
