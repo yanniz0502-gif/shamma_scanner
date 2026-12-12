@@ -824,153 +824,321 @@ class _SourceScreenState extends State<SourceScreen> {
 
                 const Divider(height: 32),
 
-                // ── Section 1 : Entrée manuelle ───────────────
-                Text('1. ${t('manual_input')}',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
+                // ── Section 1 : Saisie manuelle ───────────────
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text('SAISIE MANUELLE',
+                      style: TextStyle(color: Colors.white30, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+                ),
 
-                TextField(
-                  controller: _serverCtrl,
-                  focusNode: _serverFocus,
-                  onChanged: (_) => setState(() { _serverInfo = null; }),
-                  decoration: InputDecoration(
-                    labelText: t('enter_server'),
-                    border: const OutlineInputBorder(),
+                // ── Carte TARGET // SERVER ─────────────────────
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0d1a2a),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
                   ),
-                  onSubmitted: (_) {
-                    if (_serverCtrl.text.trim().isNotEmpty) _analyzeServer();
-                  },
-                ),
-                const SizedBox(height: 10),
-
-                TextField(
-                  controller: _nameCtrl,
-                  focusNode: _nameFocus,
-                  decoration: const InputDecoration(
-                    labelText: 'Nom du Scanner (apparaîtra dans les hits)',
-                    border: OutlineInputBorder(),
-                  ),
-                  onSubmitted: (_) => _unfocus(),
-                ),
-                const SizedBox(height: 10),
-
-                // Identifiants optionnels
-                Row(
-                  children: [
-                    const Icon(Icons.vpn_key_outlined, size: 14, color: Colors.orange),
-                    const SizedBox(width: 6),
-                    Text('Identifiants optionnels (test Xtream direct)',
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _userCtrl,
-                      focusNode: _userFocus,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Username',
-                        prefixIcon: Icon(Icons.person_outline, size: 18),
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    // Header carte
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.cyanAccent.withValues(alpha: 0.04),
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+                        border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.05))),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _passCtrl,
-                      focusNode: _passFocus,
-                      obscureText: _passObscure,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline, size: 18),
-                        border: const OutlineInputBorder(),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                        suffixIcon: IconButton(
-                          icon: Icon(_passObscure ? Icons.visibility_off : Icons.visibility, size: 18),
-                          onPressed: () => setState(() => _passObscure = !_passObscure),
+                      child: Row(children: [
+                        Container(
+                          width: 32, height: 32,
+                          decoration: BoxDecoration(
+                            color: Colors.cyanAccent.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(Icons.dns_rounded, color: Colors.cyanAccent, size: 17),
                         ),
-                      ),
+                        const SizedBox(width: 10),
+                        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('TARGET // SERVER',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
+                                  fontSize: 12, letterSpacing: 0.5, fontFamily: 'monospace')),
+                          SizedBox(height: 1),
+                          Text('URL · Identifiants · Scan direct',
+                              style: TextStyle(color: Colors.white30, fontSize: 10)),
+                        ]),
+                      ]),
                     ),
-                  ),
-                ]),
-                const SizedBox(height: 10),
+                    // Corps
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        // URL
+                        TextField(
+                          controller: _serverCtrl,
+                          focusNode: _serverFocus,
+                          onChanged: (_) => setState(() { _serverInfo = null; }),
+                          style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                          decoration: InputDecoration(
+                            labelText: t('enter_server'),
+                            labelStyle: const TextStyle(fontSize: 12, color: Colors.white38),
+                            filled: true,
+                            fillColor: Colors.white.withValues(alpha: 0.04),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          ),
+                          onSubmitted: (_) {
+                            if (_serverCtrl.text.trim().isNotEmpty) _analyzeServer();
+                          },
+                        ),
+                        const SizedBox(height: 10),
 
-                // Boutons d'action
-                Row(children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: serverFilled && !_isAnalyzing ? _analyzeServer : null,
-                      icon: _isAnalyzing
-                          ? const SizedBox(width: 16, height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                          : const Icon(Icons.search, size: 18),
-                      label: Text(_isAnalyzing ? 'Analyse...' : 'Analyser'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.teal[700],
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
+                        // Nom du scanner
+                        TextField(
+                          controller: _nameCtrl,
+                          focusNode: _nameFocus,
+                          style: const TextStyle(fontSize: 13),
+                          decoration: InputDecoration(
+                            labelText: 'Nom du Scanner',
+                            labelStyle: const TextStyle(fontSize: 12, color: Colors.white38),
+                            filled: true,
+                            fillColor: Colors.white.withValues(alpha: 0.04),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.5),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.8),
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          ),
+                          onSubmitted: (_) => _unfocus(),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // User + pass
+                        Row(children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _userCtrl,
+                              focusNode: _userFocus,
+                              onChanged: (_) => setState(() {}),
+                              style: const TextStyle(fontSize: 13),
+                              decoration: InputDecoration(
+                                labelText: 'Username',
+                                labelStyle: const TextStyle(fontSize: 12, color: Colors.white38),
+                                prefixIcon: const Icon(Icons.person_outline, size: 17, color: Colors.white38),
+                                filled: true,
+                                fillColor: Colors.white.withValues(alpha: 0.04),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _passCtrl,
+                              focusNode: _passFocus,
+                              obscureText: _passObscure,
+                              onChanged: (_) => setState(() {}),
+                              style: const TextStyle(fontSize: 13),
+                              decoration: InputDecoration(
+                                labelText: 'Password',
+                                labelStyle: const TextStyle(fontSize: 12, color: Colors.white38),
+                                prefixIcon: const Icon(Icons.lock_outline, size: 17, color: Colors.white38),
+                                filled: true,
+                                fillColor: Colors.white.withValues(alpha: 0.04),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                                suffixIcon: IconButton(
+                                  icon: Icon(_passObscure ? Icons.visibility_off : Icons.visibility,
+                                      size: 17, color: Colors.white38),
+                                  onPressed: () => setState(() => _passObscure = !_passObscure),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ]),
+                        const SizedBox(height: 12),
+
+                        // Boutons Analyser / Valider
+                        Row(children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: serverFilled && !_isAnalyzing ? _analyzeServer : null,
+                              icon: _isAnalyzing
+                                  ? const SizedBox(width: 15, height: 15,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent))
+                                  : const Icon(Icons.search, size: 17),
+                              label: Text(_isAnalyzing ? 'Analyse...' : 'Analyser',
+                                  style: const TextStyle(fontSize: 13)),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.cyanAccent,
+                                side: BorderSide(color: Colors.cyanAccent.withValues(alpha: serverFilled ? 0.5 : 0.2)),
+                                backgroundColor: Colors.cyanAccent.withValues(alpha: serverFilled ? 0.07 : 0.0),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: serverFilled ? () => _analyzeAndGoScan(_serverCtrl.text.trim()) : null,
+                              icon: const Icon(Icons.arrow_forward_rounded, size: 17),
+                              label: Text(t('validate'), style: const TextStyle(fontSize: 13)),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white70,
+                                side: BorderSide(color: Colors.white.withValues(alpha: serverFilled ? 0.25 : 0.1)),
+                                backgroundColor: Colors.white.withValues(alpha: serverFilled ? 0.06 : 0.0),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                          ),
+                        ]),
+
+                        // Test Xtream direct
+                        if (serverFilled &&
+                            _userCtrl.text.trim().isNotEmpty &&
+                            _passCtrl.text.trim().isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _goDirectTest,
+                            icon: const Icon(Icons.flash_on, size: 17),
+                            label: const Text('Tester directement (Xtream)', style: TextStyle(fontSize: 13)),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.orangeAccent,
+                              side: BorderSide(color: Colors.orangeAccent.withValues(alpha: 0.5)),
+                              backgroundColor: Colors.orangeAccent.withValues(alpha: 0.07),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ],
+
+                        // Panneau d'info serveur
+                        if (_serverInfo != null) ...[
+                          const SizedBox(height: 14),
+                          _buildServerInfoPanel(_serverInfo!),
+                        ],
+                      ]),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: serverFilled ? () => _analyzeAndGoScan(_serverCtrl.text.trim()) : null,
-                      style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
-                      child: Text(t('validate')),
-                    ),
-                  ),
-                ]),
+                  ]),
+                ),
 
-                // Test rapide Xtream
-                if (serverFilled &&
-                    _userCtrl.text.trim().isNotEmpty &&
-                    _passCtrl.text.trim().isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  ElevatedButton.icon(
-                    onPressed: _goDirectTest,
-                    icon: const Icon(Icons.flash_on, size: 18),
-                    label: const Text('Tester directement (Xtream)'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.orange[800],
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ],
-
-                // ── Panneau d'info serveur ───────────────────
-                if (_serverInfo != null) ...[
-                  const SizedBox(height: 14),
-                  _buildServerInfoPanel(_serverInfo!),
-                ],
-
-                const Divider(height: 40),
+                const SizedBox(height: 20),
 
                 // ── Section 2 : urlscan.io ────────────────────
-                Text('2. urlscan.io',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text('Recherche automatique de portails IPTV (Stalker/MAG/Xtream)',
-                    style: TextStyle(color: Colors.grey.shade500, fontSize: 12)),
-                const SizedBox(height: 12),
-
-                ElevatedButton.icon(
-                  onPressed: _isLoading ? null : _fetchUrlscan,
-                  icon: _isLoading
-                      ? const SizedBox(width: 18, height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.travel_explore),
-                  label: Text(_isLoading ? 'Recherche en cours...' : 'Lancer la recherche urlscan.io'),
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    backgroundColor: Colors.blueAccent.shade700,
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [const Color(0xFF0d1a2a), const Color(0xFF0a1535)],
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.25)),
                   ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    // Header
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.blueAccent.withValues(alpha: 0.05),
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+                        border: Border(bottom: BorderSide(color: Colors.blueAccent.withValues(alpha: 0.1))),
+                      ),
+                      child: Row(children: [
+                        Container(
+                          width: 32, height: 32,
+                          decoration: BoxDecoration(
+                            color: Colors.blueAccent.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(Icons.travel_explore, color: Colors.blueAccent, size: 17),
+                        ),
+                        const SizedBox(width: 10),
+                        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('URLSCAN // IO',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
+                                  fontSize: 12, letterSpacing: 0.5, fontFamily: 'monospace')),
+                          SizedBox(height: 1),
+                          Text('Recherche automatique · Stalker / MAG / Xtream',
+                              style: TextStyle(color: Colors.white30, fontSize: 10)),
+                        ]),
+                      ]),
+                    ),
+                    // Corps
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        ElevatedButton.icon(
+                          onPressed: _isLoading ? null : _fetchUrlscan,
+                          icon: _isLoading
+                              ? const SizedBox(width: 17, height: 17,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : const Icon(Icons.radar, size: 19),
+                          label: Text(
+                            _isLoading ? 'Recherche en cours...' : 'Lancer la recherche urlscan.io',
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF1565c0),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            side: BorderSide(color: Colors.blueAccent.withValues(alpha: 0.4)),
+                          ),
+                        ),
+                        if (!_isLoading && _foundUrls.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 10),
+                            child: Text('Appuyez pour rechercher des portails IPTV.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.white24, fontSize: 10)),
+                          ),
+                      ]),
+                    ),
+                  ]),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
 
                 if (_foundUrls.isNotEmpty) ...[
                   // ── Bandeau résultat ──────────────────────────────────────
@@ -993,21 +1161,13 @@ class _SourceScreenState extends State<SourceScreen> {
                     ]),
                   ),
                   const SizedBox(height: 8),
-                  // ── Cartes enrichies ──────────────────────────────────────
                   ListView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     itemCount: _foundUrls.length,
                     itemBuilder: (context, index) => _buildUrlCard(_foundUrls[index]),
                   ),
-                ] else if (!_isLoading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(
-                      child: Text('Appuyez sur le bouton pour rechercher des portails IPTV.',
-                          style: TextStyle(color: Colors.grey), textAlign: TextAlign.center),
-                    ),
-                  ),
+                ],
               ],
             ),
           ),
