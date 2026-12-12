@@ -357,26 +357,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => DashboardScreen(
-                        server: widget.server,
-                        serverType: widget.serverType,
-                        combos: widget.combos,
-                        proxyManager: widget.proxyManager,
-                        threads: 500,
-                        language: widget.language,
-                        aiManager: widget.aiManager,
-                        telegram: widget.telegram,
-                        useProxies: false,
-                        scannerName: widget.scannerName,
-                        comboFileName: widget.comboFileName,
-                        isExtreme: true,
-                        portalEndpoint: widget.portalEndpoint,
-                        forcedUaName: widget.forcedUaName,
-                      ),
-                    ));
-                  },
+                  onPressed: _launchExtreme,
                   icon: const Icon(Icons.bolt, color: Colors.yellowAccent),
                   label: const Text('EXTRÊME', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.1)),
                   style: ElevatedButton.styleFrom(
@@ -391,6 +372,77 @@ class _ThreadScreenState extends State<ThreadScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _launchExtreme() async {
+    int xThreads = 100;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: const Color(0xFF0D1A2A),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          title: const Row(children: [
+            Icon(Icons.bolt, color: Colors.yellowAccent, size: 20),
+            SizedBox(width: 8),
+            Text('Mode EXTRÊME', style: TextStyle(color: Colors.yellowAccent, fontSize: 16, fontWeight: FontWeight.bold)),
+          ]),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Sans proxy · timeout 3 s · pas de vérification', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            const SizedBox(height: 20),
+            Row(children: [
+              const Icon(Icons.tune, size: 14, color: Colors.orangeAccent),
+              const SizedBox(width: 6),
+              const Text('Threads simultanés :', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              const Spacer(),
+              Text('$xThreads', style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold, fontSize: 16, fontFamily: 'monospace')),
+            ]),
+            Slider(
+              value: xThreads.toDouble(),
+              min: 25, max: 500, divisions: 19,
+              activeColor: Colors.orangeAccent,
+              inactiveColor: const Color(0xFF1A2E42),
+              onChanged: (v) => setLocal(() => xThreads = v.round()),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [25, 50, 100, 200, 500].map((n) => GestureDetector(
+                onTap: () => setLocal(() => xThreads = n),
+                child: Text('$n', style: TextStyle(fontSize: 10, color: xThreads == n ? Colors.orangeAccent : Colors.white38)),
+              )).toList(),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler', style: TextStyle(color: Colors.white38))),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.bolt, size: 16, color: Colors.yellowAccent),
+              label: const Text('Lancer', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B0000)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => DashboardScreen(
+        server: widget.server,
+        serverType: widget.serverType,
+        combos: widget.combos,
+        proxyManager: widget.proxyManager,
+        threads: xThreads,
+        language: widget.language,
+        aiManager: widget.aiManager,
+        telegram: widget.telegram,
+        useProxies: false,
+        scannerName: widget.scannerName,
+        comboFileName: widget.comboFileName,
+        isExtreme: true,
+        portalEndpoint: widget.portalEndpoint,
+        forcedUaName: widget.forcedUaName,
+      ),
+    ));
   }
 
   Widget _threadPreset(int n, String label) {
