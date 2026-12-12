@@ -872,6 +872,8 @@ class ScannerService {
       '$base/client/portal.php',
       '$base/server/move.php',
       '$base/xyc/server/load.php',
+      // variante orthographique FR rencontrée sur certains serveurs
+      '$base/serveur/load.php',
     ];
 
     // Si l'URL ne precise AUCUN port (donc port 80 par defaut), on tente
@@ -1205,6 +1207,41 @@ class ScannerService {
       if (_lastHandshakeCode == 429 || _lastHandshakeCode == 503) break;
     }
 
+    // ── Phase 3 : fallback prehash=262 (certains portails stricts) ───────────
+    // Seulement si phases 1+2 ont échoué ET que le serveur n'a pas rate-limité.
+    if ((token == null || token == 'null') &&
+        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
+        !_banCodes.contains(_lastHandshakeCode)) {
+      final ph262Endpoints = endpoints.take(5).toList();
+      for (final endpoint in ph262Endpoints) {
+        final sn = ids['sn_cut']!;
+        final random262 = ids['adid']!.substring(0, 8);
+        final hsUrl262 = '$endpoint?type=stb&action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$random262';
+        final hdrs262 = _getMagHeaders(endpoint, serv, methods.first['ua']!, macDecode, ids['adid']!, '');
+        try {
+          final (body, sc) = await _getWithCurl(hsUrl262, hdrs262, proxy: proxy);
+          print('[SHAMMA] [ph=262] handshake @ $endpoint -> $sc');
+          if (sc != null && sc > 0) _lastHandshakeCode = sc;
+          if (sc == 200 && body != null) {
+            String? t;
+            try { t = jsonDecode(body)['js']?['token']?.toString(); } catch (_) {
+              final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
+              if (m != null) t = m.group(1);
+            }
+            if (t != null && t != 'null' && t.isNotEmpty) {
+              token = t;
+              hostEndpoint = endpoint;
+              successMethod = 'MAG[ph=262]';
+              successModel = methods.first['model']!;
+              print('[SHAMMA] TOKEN OK [ph=262] @ $endpoint');
+              break;
+            }
+          }
+          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase); break; }
+        } catch (_) {}
+      }
+    }
+
     if (token == null || token == 'null' || successMethod == null || successModel == null) {
       print('[SHAMMA] AUCUN TOKEN pour $macDecode (tous les chemins ont echoue)');
       if (_banCodes.contains(_lastHandshakeCode)) {
@@ -1350,26 +1387,30 @@ class ScannerService {
       String? idChaine;
       String? realCmd;
       try {
-        final channelsUrl = '$hostEndpoint?type=itv&action=get_ordered_list&genre=$genreId&force_ch_link_check=&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml';
+        // genre=* est un fallback universel si genreId spécifique retourne vide
+        final genreIdFinal = genreId.isNotEmpty ? genreId : '*';
+        for (final gId in [genreIdFinal, if (genreIdFinal != '*') '*']) {
+        final channelsUrl = '$hostEndpoint?type=itv&action=get_ordered_list&genre=$gId&force_ch_link_check=&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml';
         final (chBody, _) = await _getWithCurl(channelsUrl, stbHeaders, proxy: proxy);
         final chText = chBody ?? '';
         if (!chText.contains('localhost') && !chText.contains('AD_Puree') && chText.contains('"cmd":"')) {
           final m = RegExp(r'"cmd"\s*:\s*"([^"]+)"').firstMatch(chText);
-          if (m != null) realCmd = m.group(1)!.replaceAll(r'\/', '/');
+          if (m != null) { realCmd = m.group(1)!.replaceAll(r'\/', '/'); break; }
         } else {
           try {
             final chData = jsonDecode(chText);
             final jsNode = chData is Map ? chData['js'] : null;
             if (jsNode is Map && jsNode['data'] is List && (jsNode['data'] as List).isNotEmpty) {
-              idChaine = jsNode['data'][0]['id'].toString();
+              idChaine = jsNode['data'][0]['id'].toString(); break;
             } else if (jsNode is List && jsNode.isNotEmpty) {
-              idChaine = jsNode[0]['id'].toString();
+              idChaine = jsNode[0]['id'].toString(); break;
             }
           } catch (_) {
             final m2 = RegExp(r'"id"\s*:\s*"?(\d+)"?').firstMatch(chText);
             if (m2 != null) idChaine = m2.group(1);
           }
         }
+        } // fin for genre fallback
       } catch (_) {}
 
       if (realCmd == null && idChaine != null) {
