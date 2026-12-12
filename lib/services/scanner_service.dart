@@ -174,6 +174,8 @@ class ScannerService {
     'exp_date', 'end_date', 'expires', 'expire', 'expiration',
     'expiry', 'exp', 'tariff_expired_date', 'expiration_date',
     'expire_date', 'validity', 'valid_till', 'end_time', 'subscription_end',
+    // champs supplémentaires détectés dans scannerv5
+    'account_expire', 'expire_billing_date', 'expiry_date', 'tariff_end', 'ttlExpired',
   ];
 
   int _slowCount = 0;
@@ -937,12 +939,15 @@ class ScannerService {
     return null;
   }
 
-  Future<String?> _deepExtractExpiration(String hostEndpoint, Map<String, String> headers, Map<String, String>? proxy) async {
+  Future<String?> _deepExtractExpiration(String hostEndpoint, Map<String, String> headers, Map<String, String>? proxy, {String? token}) async {
+    final tok = token ?? '';
     final endpoints = [
       '$hostEndpoint?type=account_info&action=get_main_info&JsHttpRequest=1-xml',
+      if (tok.isNotEmpty) '$hostEndpoint?type=account_info&action=get_main_info&JsHttpRequest=1-xml&token=$tok',
       '$hostEndpoint?type=account_info&action=get_info&JsHttpRequest=1-xml',
       '$hostEndpoint?type=account_info&action=get_account_info&JsHttpRequest=1-xml',
       '$hostEndpoint?type=stb&action=get_profile&auth_second_step=1&hw_version_2=adece2bb1c34aa23affc14565c630e11f6e73ad1&JsHttpRequest=1-xml',
+      '$hostEndpoint?type=stb&action=get_profile&hd=1&ver=218&JsHttpRequest=1-xml',
       '$hostEndpoint?type=account_info&action=get_main_info&phone=&JsHttpRequest=1-xml',
     ];
     for (final ep in endpoints) {
@@ -1267,7 +1272,7 @@ class ScannerService {
 
       String expires = _extractExpiryFromJs(accountJs) ?? 'Inconnu';
       if (expires == 'Inconnu') {
-        expires = await _deepExtractExpiration(hostEndpoint, stbHeaders, proxy) ?? 'Inconnu';
+        expires = await _deepExtractExpiration(hostEndpoint, stbHeaders, proxy, token: token) ?? 'Inconnu';
       }
 
       if (expires != 'Inconnu' && _isExpiryPast(expires)) {
