@@ -171,21 +171,65 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
 
             // ── 1. Combo file ──────────────────────────────────────────────
-            _sectionTitle('1. Fichier de combos (user:pass)'),
-            const SizedBox(height: 6),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.greenAccent,
-                side: BorderSide(color: Colors.greenAccent.withValues(alpha: 0.6), width: 0.8),
-                backgroundColor: Colors.greenAccent.withValues(alpha: 0.06),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              onPressed: _loadComboFile,
-              icon: const Icon(Icons.file_open, size: 16),
-              label: Text(
-                _comboFile != null ? '$_comboFile  (${_combos.length})' : 'Charger combos.txt',
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            _sectionTitle('1. COMBO // FILE'),
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: _loadComboFile,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D1A2A),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _comboFile != null ? Colors.greenAccent.withValues(alpha: 0.3) : const Color(0xFF1A2E42)),
+                ),
+                child: Stack(children: [
+                  Positioned(
+                    left: 0, top: 0, bottom: 0,
+                    child: Container(
+                      width: 3,
+                      decoration: BoxDecoration(
+                        color: _comboFile != null ? Colors.greenAccent : const Color(0xFF1A2E42),
+                        borderRadius: const BorderRadius.only(topLeft: Radius.circular(10), bottomLeft: Radius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 12, right: 12, top: 12, bottom: 12),
+                    child: Row(children: [
+                      Container(
+                        width: 36, height: 36,
+                        decoration: BoxDecoration(
+                          color: _comboFile != null ? Colors.greenAccent.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.04),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(Icons.file_open, size: 18, color: _comboFile != null ? Colors.greenAccent : Colors.white38),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(
+                          _comboFile != null ? _comboFile! : 'CHARGER COMBOS.TXT',
+                          style: TextStyle(fontFamily: 'monospace', fontSize: 12, fontWeight: FontWeight.bold, color: _comboFile != null ? Colors.greenAccent : const Color(0xFF5A7A99), letterSpacing: 0.3),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          _comboFile != null ? '${_combos.length} entrées chargées' : 'user:pass — un par ligne',
+                          style: const TextStyle(fontSize: 10, color: Color(0xFF3A5A70)),
+                        ),
+                      ])),
+                      if (_comboFile != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.greenAccent.withValues(alpha: 0.1),
+                            border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.4), width: 0.5),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text('${_combos.length}', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+                        )
+                      else
+                        const Icon(Icons.chevron_right, color: Color(0xFF3A5A70), size: 18),
+                    ]),
+                  ),
+                ]),
               ),
             ),
 

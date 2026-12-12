@@ -508,44 +508,91 @@ class _ProxyScreenState extends State<ProxyScreen> {
   }
 
   Widget _buildTypeSelector() {
+    const types = ['http', 'https', 'elite', 'residential', 'mobile', 'forge', 'socks4', 'socks5'];
     const labels = {
-      'http': 'HTTP',
-      'https': 'HTTPS',
-      'elite': 'Élite',
-      'residential': 'Résidentiel',
-      'mobile': 'Mobile',
-      'forge': 'Forge',
-      'socks4': 'SOCKS4',
-      'socks5': 'SOCKS5',
+      'http': 'HTTP', 'https': 'HTTPS', 'elite': 'ÉLITE',
+      'residential': 'RÉSIDENTIEL', 'mobile': 'MOBILE', 'forge': 'FORGE',
+      'socks4': 'SOCKS4', 'socks5': 'SOCKS5',
     };
-    const colors = {
-      'http':        Colors.blue,
-      'https':       Colors.teal,
-      'elite':       Colors.cyanAccent,
-      'residential': Colors.green,
-      'mobile':      Colors.lightBlue,
-      'forge':       Colors.deepOrange,
-      'socks4':      Colors.orange,
-      'socks5':      Colors.purple,
+    const descs = {
+      'http': '~43 sources', 'https': 'Chiffré TLS', 'elite': 'Anonymat total',
+      'residential': 'IP réelle', 'mobile': '4G / LTE', 'forge': 'Synthétique',
+      'socks4': '~24 sources', 'socks5': '~44 sources',
     };
-    return Wrap(
-      spacing: 8,
-      children: ProxyScraper.types.map((type) {
-        final selected = _selectedTypes.contains(type);
-        return FilterChip(
-          label: Text(labels[type] ?? type),
-          selected: selected,
-          selectedColor: (colors[type] ?? Colors.blue).withValues(alpha: 0.3),
-          checkmarkColor: colors[type],
-          labelStyle: TextStyle(
-            color: selected ? colors[type] : Colors.grey,
-            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+    const clrs = {
+      'http':        Color(0xFF3498DB), 'https':       Color(0xFF1ABC9C),
+      'elite':       Color(0xFF00B4D8), 'residential': Color(0xFF2ECC71),
+      'mobile':      Color(0xFF5DADE2), 'forge':       Color(0xFFE67E22),
+      'socks4':      Color(0xFFFFB300), 'socks5':      Color(0xFF9B59B6),
+    };
+    const icns = {
+      'http': Icons.language, 'https': Icons.lock, 'elite': Icons.security,
+      'residential': Icons.home, 'mobile': Icons.phone_android, 'forge': Icons.build,
+      'socks4': Icons.hub, 'socks5': Icons.account_tree,
+    };
+    final busy = _isScraping || _isChecking;
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      childAspectRatio: 2.8,
+      children: types.map((type) {
+        final sel = _selectedTypes.contains(type);
+        final clr = clrs[type]!;
+        return GestureDetector(
+          onTap: busy ? null : () => setState(() { if (sel) _selectedTypes.remove(type); else _selectedTypes.add(type); }),
+          child: Container(
+            decoration: BoxDecoration(
+              color: sel ? const Color(0xFF0E2235) : const Color(0xFF0D1A2A),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: sel ? clr.withValues(alpha: 0.35) : const Color(0xFF1A2E42)),
+            ),
+            child: Stack(children: [
+              Positioned(
+                left: 0, top: 0, bottom: 0,
+                child: Container(
+                  width: 3,
+                  decoration: BoxDecoration(
+                    color: sel ? clr : Colors.transparent,
+                    borderRadius: const BorderRadius.only(topLeft: Radius.circular(10), bottomLeft: Radius.circular(10)),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 10, right: 8, top: 7, bottom: 7),
+                child: Row(children: [
+                  Container(
+                    width: 28, height: 28,
+                    decoration: BoxDecoration(
+                      color: sel ? clr.withValues(alpha: 0.15) : Colors.white.withValues(alpha: 0.04),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icns[type], size: 15, color: sel ? clr : Colors.white38),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(labels[type]!, style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.bold, color: sel ? clr : const Color(0xFF5A7A99), letterSpacing: 0.3)),
+                      Text(descs[type]!, style: const TextStyle(fontSize: 9, color: Color(0xFF3A5A70))),
+                    ],
+                  )),
+                  Container(
+                    width: 16, height: 16,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: sel ? clr.withValues(alpha: 0.2) : Colors.transparent,
+                      border: Border.all(color: sel ? clr : const Color(0xFF3A5A70), width: 1.5),
+                    ),
+                    child: sel ? Icon(Icons.check, size: 10, color: clr) : null,
+                  ),
+                ]),
+              ),
+            ]),
           ),
-          onSelected: (_isScraping || _isChecking) ? null : (val) {
-            setState(() {
-              if (val) _selectedTypes.add(type); else _selectedTypes.remove(type);
-            });
-          },
         );
       }).toList(),
     );
