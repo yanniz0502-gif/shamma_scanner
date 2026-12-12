@@ -176,6 +176,8 @@ class ScannerService {
     'expire_date', 'validity', 'valid_till', 'end_time', 'subscription_end',
     // champs supplémentaires détectés dans scannerv5
     'account_expire', 'expire_billing_date', 'expiry_date', 'tariff_end', 'ttlExpired',
+    // RED-BLACK : phone et end_date stockent un Unix timestamp dans get_main_info
+    'phone',
   ];
 
   int _slowCount = 0;
@@ -921,18 +923,28 @@ class ScannerService {
     return out;
   }
 
+  /// Convertit un timestamp Unix brut en DD/MM/YYYY pour l'affichage.
+  String _normalizeExpiry(String raw) {
+    final ts = int.tryParse(raw.split('(').first.trim());
+    if (ts != null && ts > 946684800) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+      return '${dt.day.toString().padLeft(2,'0')}/${dt.month.toString().padLeft(2,'0')}/${dt.year}';
+    }
+    return raw;
+  }
+
   String? _extractExpiryFromJs(dynamic js) {
     if (js is! Map) return null;
     for (final k in _expKeys) {
       final v = (js[k] ?? '').toString().trim();
-      if (v.isNotEmpty && !_nullDates.contains(v)) return v;
+      if (v.isNotEmpty && !_nullDates.contains(v)) return _normalizeExpiry(v);
     }
     for (final sub in ['data', 'account', 'user', 'info']) {
       final sd = js[sub];
       if (sd is Map) {
         for (final k in _expKeys) {
           final v = (sd[k] ?? '').toString().trim();
-          if (v.isNotEmpty && !_nullDates.contains(v)) return v;
+          if (v.isNotEmpty && !_nullDates.contains(v)) return _normalizeExpiry(v);
         }
       }
     }
@@ -966,7 +978,7 @@ class ScannerService {
           final m = RegExp('"$k"\\s*:\\s*"?([^",}\\]]+)"?').firstMatch(text);
           if (m != null) {
             final v = m.group(1)!.trim();
-            if (v.isNotEmpty && !_nullDates.contains(v)) return v;
+            if (v.isNotEmpty && !_nullDates.contains(v)) return _normalizeExpiry(v);
           }
         }
       } catch (_) {
