@@ -238,110 +238,218 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final inputStyle = TextStyle(
+      color: Colors.white,
+      fontSize: 13,
+      fontFamily: 'monospace',
+    );
+    final inputDecBase = InputDecoration(
+      filled: true,
+      fillColor: const Color(0xFF111E2B),
+      hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
+      labelStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: Colors.white12, width: 1),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      isDense: true,
+    );
+
     return GestureDetector(
       onTap: () => FocusScope.of(context).requestFocus(FocusNode()),
       child: Scaffold(
+        backgroundColor: const Color(0xFF080D12),
         resizeToAvoidBottomInset: false,
-        appBar: AppBar(title: Text(t('test_server'))),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF0D1A2A),
+          title: Row(children: [
+            const Icon(Icons.manage_search, color: Colors.cyanAccent, size: 18),
+            const SizedBox(width: 8),
+            Text(
+              t('test_server'),
+              style: const TextStyle(
+                color: Colors.cyanAccent,
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ]),
+        ),
         body: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(
-                  controller: _serverCtrl,
-                  decoration: InputDecoration(
-                    labelText: t('enter_server'),
-                    hintText: 'http://host:port/c/',
-                    border: const OutlineInputBorder(),
+
+                // ── Carte principale ──────────────────────────────────────
+                Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0d1a2a),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.06), width: 1),
+                  ),
+                  child: Column(
+                    children: [
+                      // Header carte
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF0A1829),
+                          borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+                        ),
+                        child: Row(children: [
+                          Container(width: 3, height: 14, color: Colors.cyanAccent,
+                            margin: const EdgeInsets.only(right: 8)),
+                          const Text('TARGET // SERVER',
+                            style: TextStyle(color: Colors.cyanAccent, fontSize: 11,
+                              fontWeight: FontWeight.bold, letterSpacing: 1.0, fontFamily: 'monospace')),
+                        ]),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // URL
+                            TextField(
+                              controller: _serverCtrl,
+                              style: inputStyle,
+                              decoration: inputDecBase.copyWith(
+                                hintText: 'http://host:port/c/',
+                                labelText: t('enter_server'),
+                                prefixIcon: const Icon(Icons.dns_outlined, color: Colors.cyanAccent, size: 18),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+
+                            // Type selector chips
+                            Row(children: [
+                              const Text('TYPE', style: TextStyle(color: Colors.white38, fontSize: 10,
+                                letterSpacing: 0.6, fontWeight: FontWeight.bold)),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      for (final opt in [
+                                        ('auto',   '⚡ AUTO'),
+                                        ('xtream', 'XTREAM'),
+                                        ('mag',    'MAG'),
+                                        ('m3u',    'M3U'),
+                                      ])
+                                        _typeChip(opt.$1, opt.$2),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ]),
+                            const SizedBox(height: 10),
+
+                            // Champs identifiants selon le type
+                            if (_isSplitMode) ...[
+                              TextField(
+                                controller: _userCtrl,
+                                style: inputStyle,
+                                decoration: inputDecBase.copyWith(
+                                  labelText: 'Username',
+                                  hintText: 'mon_user',
+                                  prefixIcon: const Icon(Icons.person_outline, color: Colors.white38, size: 18),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _passCtrl,
+                                style: inputStyle,
+                                decoration: inputDecBase.copyWith(
+                                  labelText: 'Password',
+                                  hintText: 'mon_pass',
+                                  prefixIcon: const Icon(Icons.lock_outline, color: Colors.white38, size: 18),
+                                ),
+                              ),
+                            ] else
+                              TextField(
+                                controller: _comboCtrl,
+                                style: inputStyle,
+                                decoration: inputDecBase.copyWith(
+                                  labelText: _type == 'mag' ? 'Adresse MAC' : t('ts_combo'),
+                                  hintText: _type == 'mag' ? '00:1A:79:XX:XX:XX' : 'user:pass  ou  MAC',
+                                  prefixIcon: Icon(
+                                    _type == 'mag' ? Icons.router_outlined : Icons.vpn_key_outlined,
+                                    color: Colors.white38, size: 18,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+
                 const SizedBox(height: 12),
-                // Sélecteur de type
-                InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: t('ts_type'),
-                    border: const OutlineInputBorder(),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _type,
-                      isExpanded: true,
-                      items: const [
-                        DropdownMenuItem(value: 'auto',   child: Text('Auto (détection)')),
-                        DropdownMenuItem(value: 'xtream', child: Text('Xtream Codes')),
-                        DropdownMenuItem(value: 'mag',    child: Text('MAG / Stalker')),
-                        DropdownMenuItem(value: 'm3u',    child: Text('M3U')),
-                      ],
-                      onChanged: (v) => setState(() {
-                        _type = v ?? 'auto';
-                        _result = null;
-                        _streamResult = null;
-                      }),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // Champs identifiants selon le type
-                if (_isSplitMode) ...[
-                  TextField(
-                    controller: _userCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Nom d\'utilisateur (Username)',
-                      hintText: 'mon_user',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.person_outline),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _passCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Mot de passe (Password)',
-                      hintText: 'mon_pass',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.lock_outline),
-                    ),
-                  ),
-                ] else
-                  TextField(
-                    controller: _comboCtrl,
-                    decoration: InputDecoration(
-                      labelText: _type == 'mag' ? 'Adresse MAC' : t('ts_combo'),
-                      hintText: _type == 'mag' ? '00:1A:79:XX:XX:XX' : 'MAC  ou  user:pass',
-                      border: const OutlineInputBorder(),
-                      prefixIcon: Icon(_type == 'mag' ? Icons.router_outlined : Icons.vpn_key_outlined),
-                    ),
-                  ),
-                const SizedBox(height: 16),
+
+                // ── Boutons action ────────────────────────────────────────
                 Row(children: [
                   Expanded(
-                    child: ElevatedButton.icon(
+                    child: OutlinedButton.icon(
                       onPressed: _loading ? null : _check,
                       icon: _loading
-                          ? const SizedBox(
-                              width: 18, height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.search),
-                      label: Text(_loading ? t('ts_checking') : t('ts_check')),
+                          ? const SizedBox(width: 15, height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.cyanAccent))
+                          : const Icon(Icons.search, size: 16),
+                      label: Text(_loading ? t('ts_checking') : t('ts_check'),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _loading ? Colors.white38 : Colors.cyanAccent,
+                        side: BorderSide(
+                          color: _loading
+                              ? Colors.white12
+                              : Colors.cyanAccent.withValues(alpha: 0.7),
+                          width: 1,
+                        ),
+                        backgroundColor: _loading
+                            ? Colors.transparent
+                            : Colors.cyanAccent.withValues(alpha: 0.08),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: _savePortal,
-                    icon: const Icon(Icons.bookmark_add_outlined),
-                    label: Text(t('ts_save')),
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+                    label: Text(t('ts_save'), style: const TextStyle(fontSize: 13)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white60,
+                      side: const BorderSide(color: Colors.white24, width: 1),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
                   ),
                 ]),
+
                 if (_saved.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(t('ts_saved_portals'),
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                  ),
+                  Row(children: [
+                    Container(width: 2, height: 12, color: Colors.white38),
+                    const SizedBox(width: 6),
+                    Text(t('ts_saved_portals'),
+                        style: const TextStyle(color: Colors.white60, fontSize: 11,
+                          fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+                  ]),
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
@@ -369,6 +477,43 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                 if (_result != null) _buildResult(_result!),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _typeChip(String value, String label) {
+    final sel = _type == value;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _type = value;
+        _result = null;
+        _streamResult = null;
+      }),
+      child: Container(
+        margin: const EdgeInsets.only(right: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: sel
+              ? Colors.cyanAccent.withValues(alpha: 0.15)
+              : Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: sel
+                ? Colors.cyanAccent.withValues(alpha: 0.6)
+                : Colors.white12,
+            width: sel ? 1.0 : 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: sel ? Colors.cyanAccent : Colors.white38,
+            fontSize: 10,
+            fontWeight: sel ? FontWeight.bold : FontWeight.normal,
+            letterSpacing: 0.5,
+            fontFamily: 'monospace',
           ),
         ),
       ),
