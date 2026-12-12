@@ -592,6 +592,71 @@ class _SourceScreenState extends State<SourceScreen> {
     setState(() { _foundUrls = results; _isLoading = false; });
   }
 
+  // ── UI helpers ───────────────────────────────────────────────
+
+  Widget _toolCard({
+    required Color accentColor,
+    required IconData icon,
+    required Color iconBg,
+    required String title,
+    required String subtitle,
+    required String badge,
+    required Color badgeColor,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF0d1a2a),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.06), width: 1),
+        ),
+        child: Row(children: [
+          // Barre accent gauche
+          Container(
+            width: 4, height: 70,
+            decoration: BoxDecoration(
+              color: accentColor,
+              borderRadius: const BorderRadius.horizontal(left: Radius.circular(12)),
+            ),
+          ),
+          const SizedBox(width: 14),
+          // Icône
+          Container(
+            width: 42, height: 42,
+            decoration: BoxDecoration(color: iconBg, borderRadius: BorderRadius.circular(10)),
+            child: Icon(icon, color: accentColor, size: 22),
+          ),
+          const SizedBox(width: 14),
+          // Textes
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
+                    fontSize: 13, letterSpacing: 0.8, fontFamily: 'monospace')),
+              const SizedBox(height: 3),
+              Text(subtitle,
+                style: const TextStyle(color: Colors.white38, fontSize: 11)),
+            ]),
+          ),
+          // Badge action
+          Container(
+            margin: const EdgeInsets.only(right: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: badgeColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: badgeColor.withValues(alpha: 0.4), width: 0.8),
+            ),
+            child: Text(badge,
+              style: TextStyle(color: badgeColor, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+          ),
+        ]),
+      ),
+    );
+  }
+
   // ── UI ────────────────────────────────────────────────────────
 
   @override
@@ -610,49 +675,114 @@ class _SourceScreenState extends State<SourceScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        _unfocus();
-                        Navigator.push(context, MaterialPageRoute(
-                          builder: (_) => ServerTestScreen(language: widget.language),
-                        ));
-                      },
-                      icon: const Icon(Icons.network_check, size: 16),
-                      label: Text(t('test_server')),
+                // ── Hero header ───────────────────────────────────────────────
+                Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF0a1628), Color(0xFF0d2040)],
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
                     ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.18), width: 1),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.cyanAccent,
-                        side: const BorderSide(color: Colors.cyanAccent, width: 0.8),
+                  child: Row(children: [
+                    Container(
+                      width: 40, height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF00d4ff), Color(0xFF7B2FBE)],
+                        ),
                       ),
-                      onPressed: () {
-                        _unfocus();
-                        Navigator.push(context, MaterialPageRoute(
-                          builder: (_) => UrlScanScreen(
-                            language: widget.language,
-                            aiManager: widget.aiManager,
-                            telegram: widget.telegram,
-                            proxyManager: widget.proxyManager,
-                          ),
-                        ));
-                      },
-                      icon: const Icon(Icons.radar, size: 16),
-                      label: const Text('URLScan'),
+                      child: const Icon(Icons.radar, color: Colors.white, size: 22),
                     ),
-                  ),
-                ]),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        RichText(text: const TextSpan(
+                          style: TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.bold, fontSize: 15, letterSpacing: 1),
+                          children: [
+                            TextSpan(text: 'SHAMMA', style: TextStyle(color: Color(0xFF00d4ff))),
+                            TextSpan(text: '//', style: TextStyle(color: Colors.white38)),
+                            TextSpan(text: 'SCANNER', style: TextStyle(color: Colors.white)),
+                          ],
+                        )),
+                        const SizedBox(height: 2),
+                        const Text('MAG · Xtream · M3U · Multi-Scan',
+                            style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.5)),
+                      ]),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.greenAccent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.5), width: 0.8),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Container(width: 6, height: 6,
+                          decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.greenAccent)),
+                        const SizedBox(width: 5),
+                        const Text('ACTIF', style: TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                      ]),
+                    ),
+                  ]),
+                ),
+
+                // ── Outils exclusifs ──────────────────────────────────────────
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text('OUTILS EXCLUSIFS', style: TextStyle(color: Colors.white30, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+                ),
+
+                _toolCard(
+                  accentColor: const Color(0xFF00d4ff),
+                  icon: Icons.network_check_rounded,
+                  iconBg: const Color(0xFF003a4d),
+                  title: 'PROBE // SERVER',
+                  subtitle: 'Test de connectivité · UA · Latence',
+                  badge: 'TESTER',
+                  badgeColor: const Color(0xFF00d4ff),
+                  onTap: () {
+                    _unfocus();
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => ServerTestScreen(language: widget.language),
+                    ));
+                  },
+                ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.tealAccent,
-                    side: const BorderSide(color: Colors.tealAccent, width: 0.8),
-                  ),
-                  onPressed: () {
+                _toolCard(
+                  accentColor: Colors.cyanAccent,
+                  icon: Icons.radar,
+                  iconBg: const Color(0xFF003a3a),
+                  title: 'URL // SCAN',
+                  subtitle: 'Recherche IPTV automatique · MAG/Xtream',
+                  badge: 'RADAR',
+                  badgeColor: Colors.cyanAccent,
+                  onTap: () {
+                    _unfocus();
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => UrlScanScreen(
+                        language: widget.language,
+                        aiManager: widget.aiManager,
+                        telegram: widget.telegram,
+                        proxyManager: widget.proxyManager,
+                      ),
+                    ));
+                  },
+                ),
+                const SizedBox(height: 8),
+                _toolCard(
+                  accentColor: Colors.tealAccent,
+                  icon: Icons.link_rounded,
+                  iconBg: const Color(0xFF00302a),
+                  title: 'URL // CHECKER',
+                  subtitle: 'Analyse portail · Détection type · M3U',
+                  badge: 'ANALYSE',
+                  badgeColor: Colors.tealAccent,
+                  onTap: () {
                     _unfocus();
                     Navigator.push(context, MaterialPageRoute(
                       builder: (_) => UrlCheckerScreen(
@@ -663,16 +793,17 @@ class _SourceScreenState extends State<SourceScreen> {
                       ),
                     ));
                   },
-                  icon: const Icon(Icons.link, size: 16),
-                  label: const Text('URL Checker — Analyser un serveur'),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.blueAccent,
-                    side: const BorderSide(color: Colors.blueAccent, width: 0.8),
-                  ),
-                  onPressed: () {
+                _toolCard(
+                  accentColor: const Color(0xFF7B2FBE),
+                  icon: Icons.blur_on,
+                  iconBg: const Color(0xFF1e0a3a),
+                  title: 'MULTI // SCAN',
+                  subtitle: 'N serveurs simultanés · Parallèle · Brute',
+                  badge: 'SCAN',
+                  badgeColor: const Color(0xFF9B5FDE),
+                  onTap: () {
                     _unfocus();
                     Navigator.push(context, MaterialPageRoute(
                       builder: (_) => MultiScanSetupScreen(
@@ -684,9 +815,8 @@ class _SourceScreenState extends State<SourceScreen> {
                       ),
                     ));
                   },
-                  icon: const Icon(Icons.blur_on, size: 16),
-                  label: const Text('Multi-Scan (N serveurs simultanés)'),
                 ),
+
                 const Divider(height: 32),
 
                 // ── Favoris ───────────────────────────────────
