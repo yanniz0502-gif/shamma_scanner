@@ -93,7 +93,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   int _expired = 0;
   int _invalid = 0;
   int _errors = 0;
-  int _unknownExp = 0;
 
   // Timeout global par MAC : libère le thread même si le serveur ne répond jamais.
   Duration get _macTimeout {
@@ -693,7 +692,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     setState(() {
       _isScanning = false;
       _isPaused = false;
-      _tested = 0; _hits = 0; _expired = 0; _invalid = 0; _errors = 0; _unknownExp = 0;
+      _tested = 0; _hits = 0; _expired = 0; _invalid = 0; _errors = 0;
       _fullHits = 0; _liveHits = 0; _vodHits = 0; _seriesHits = 0; _trialHits = 0;
       _consecutiveHits = 0; _isHoneypot = false;
       _banCount = 0;
@@ -818,16 +817,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 else if (ht == 'VOD') _vodHits++;
                 else if (ht == 'SERIES') _seriesHits++;
                 else if (ht == 'TRIAL') _trialHits++;
-                final _exp = (res['exp'] ?? '').toString().trim().toLowerCase();
-                final _hasKnownExp = _exp.isNotEmpty && _exp != '?' && _exp != 'inconnu';
-                if (_hasKnownExp) {
-                  _foundHits.add(res);
-                  _saveHitToDisk(res);
-                  _persistHit(res);
-                  widget.telegram.notifyHit(res);
-                } else {
-                  _unknownExp++;
-                }
+                // MAG portals often don't expose expiry → 'Inconnu' is legitimate, always save.
+                // Xtream never returns 'Inconnu' (uses 'Unlimited' or a real date).
+                _foundHits.add(res);
+                _saveHitToDisk(res);
+                _persistHit(res);
+                widget.telegram.notifyHit(res);
                 _playHitSound();
                 _pushLog(combo, code, 'hit');
                 NotificationService.notifyHit(
@@ -1480,7 +1475,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   const SizedBox(width: 8),
                   Text('⌛$_expired', style: const TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold)),
                   const SizedBox(width: 8),
-                  if (_unknownExp > 0) Text('❓$_unknownExp', style: const TextStyle(color: Colors.grey, fontSize: 10, fontWeight: FontWeight.bold)),
                 ]),
                 const SizedBox(height: 8),
                 Wrap(
