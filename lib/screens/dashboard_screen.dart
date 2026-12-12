@@ -159,10 +159,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _loadSoundPrefs();
     NotificationService.init();
     _scanner.extremeMode = widget.isExtreme;
-    _scanner.antiBan = _antiBan;
-    _scanner.stealthMode = _stealthMode;
-    _scanner.stealthDelayMs = _stealthDelayMs;
-    _scanner.stealthJitterMs = _stealthJitterMs;
     _logScrollCtrl.addListener(() {
       // Si l'utilisateur remonte en haut (position 0), réactiver l'auto-scroll
       if (_logScrollCtrl.position.pixels <= 4) {
@@ -213,9 +209,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           _stealthDelayMs = stealthDelay;
           _stealthJitterMs = stealthJitter;
         });
-        _scanner.stealthMode = stealthOn;
-        _scanner.stealthDelayMs = stealthDelay;
-        _scanner.stealthJitterMs = stealthJitter;
       }
     } catch (_) {}
   }
@@ -696,7 +689,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   }
 
   void _resetScan() {
-    ScannerService.clearSessionBans();
     setState(() {
       _isScanning = false;
       _isPaused = false;
@@ -1318,17 +1310,31 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                       AnimatedBuilder(
                         animation: _pulseAnim,
-                        builder: (_, __) => Text(
-                          '$_hits',
-                          style: TextStyle(
-                            color: _hits > 0
+                        builder: (_, __) {
+                          final textColor = _hits > 0
                               ? Color.lerp(Colors.greenAccent, Colors.white, 1.0 - _pulseAnim.value * (_isScanning ? 0.4 : 0))!
-                              : Colors.white24,
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                            height: 1.0,
-                          ),
-                        ),
+                              : Colors.white24;
+                          return AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 350),
+                            transitionBuilder: (child, anim) => SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.6),
+                                end: Offset.zero,
+                              ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut)),
+                              child: FadeTransition(opacity: anim, child: child),
+                            ),
+                            child: Text(
+                              '$_hits',
+                              key: ValueKey(_hits),
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: 28,
+                                fontWeight: FontWeight.bold,
+                                height: 1.0,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                       Text('HITS', style: const TextStyle(color: Colors.white38, fontSize: 8, letterSpacing: 1.2)),
                     ])),
@@ -1374,15 +1380,55 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 8, offset: const Offset(0, 2))],
               ),
-              child: IntrinsicHeight(
-                child: Row(children: [
-                  Expanded(child: _buildStatCell('$percent%', '$_tested / $total', Colors.cyanAccent)),
-                  VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
-                  Expanded(child: _buildStatCell('$_cpm', 'CPM', Colors.purpleAccent)),
-                  VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
-                  Expanded(child: _buildStatCell('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', Colors.orangeAccent)),
-                ]),
-              ),
+              child: Column(children: [
+                IntrinsicHeight(
+                  child: Row(children: [
+                    Expanded(child: _buildStatCell('$percent%', '$_tested / $total', Colors.cyanAccent)),
+                    VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
+                    Expanded(child: _buildStatCell('$_cpm', 'CPM', Colors.purpleAccent)),
+                    VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
+                    Expanded(child: _buildStatCell('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', Colors.orangeAccent)),
+                  ]),
+                ),
+                // ── Barre de progression dégradée ───────────────────────────
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  child: LayoutBuilder(builder: (_, bc) {
+                    final w = bc.maxWidth * progress.clamp(0.0, 1.0);
+                    return Stack(children: [
+                      Container(
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.07),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      AnimatedBuilder(
+                        animation: _pulseAnim,
+                        builder: (_, __) => AnimatedContainer(
+                          duration: const Duration(milliseconds: 400),
+                          curve: Curves.easeOut,
+                          height: 4,
+                          width: w,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(2),
+                            gradient: LinearGradient(colors: [
+                              Colors.cyanAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
+                              Colors.purpleAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
+                            ]),
+                            boxShadow: _isScanning ? [
+                              BoxShadow(
+                                color: Colors.cyanAccent.withValues(alpha: 0.35 * _pulseAnim.value),
+                                blurRadius: 6,
+                              ),
+                            ] : null,
+                          ),
+                        ),
+                      ),
+                    ]);
+                  }),
+                ),
+              ]),
             ),
 
             const SizedBox(height: 8),
@@ -1861,7 +1907,28 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                                 Text('${hit['country']}', style: const TextStyle(fontSize: 11)),
                               ],
                             ]),
-                            Text('📺 $live  🎬 $vod  📼 $series', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                            Row(children: [
+                              if ((int.tryParse(live) ?? 0) > 0)
+                                _miniStatBadge('📺', live, Colors.cyanAccent),
+                              if ((int.tryParse(vod) ?? 0) > 0) ...[
+                                const SizedBox(width: 4),
+                                _miniStatBadge('🎬', vod, Colors.purpleAccent),
+                              ],
+                              if ((int.tryParse(series) ?? 0) > 0) ...[
+                                const SizedBox(width: 4),
+                                _miniStatBadge('📼', series, Colors.orangeAccent),
+                              ],
+                              const Spacer(),
+                              if ((hit['host'] ?? '').toString().isNotEmpty)
+                                Flexible(
+                                  child: Text(
+                                    (hit['host']!.toString()).replaceFirst(RegExp(r'^https?://'), ''),
+                                    style: const TextStyle(color: Colors.white24, fontSize: 9, fontFamily: 'monospace'),
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.right,
+                                  ),
+                                ),
+                            ]),
                             Builder(builder: (_) {
                               final countryMap = _detectCountries(cardLiveCats);
                               if (countryMap.isEmpty) return const SizedBox.shrink();
@@ -2100,136 +2167,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 _statusRow(_lastTestedMac, _lastHttpCode, codeColor),
               // ── Stealth / Anti-ban ──────────────────────────────
               const SizedBox(height: 4),
-              Row(children: [
-                // FURTIF label+valeur
-                Expanded(child: _dashRow(
-                    Icons.shield_outlined,
-                    'FURTIF',
-                    _antiBan ? 'Actif' : 'Inactif',
-                    _antiBan ? Colors.greenAccent : Colors.grey)),
-                // Bouton toggle ANTI-BAN style proto
-                GestureDetector(
-                  onTap: () => setState(() {
-                    _antiBan = !_antiBan;
-                    _scanner.antiBan = _antiBan;
-                  }),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _antiBan ? Colors.green.shade700 : Colors.grey.shade800,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: _antiBan ? Colors.greenAccent : Colors.white24,
-                        width: 1,
-                      ),
-                    ),
-                    child: Text(
-                      _antiBan ? '🛡 ANTI-BAN ON' : '🚫 ANTI-BAN OFF',
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
-                    ),
-                  ),
-                ),
-              ]),
-              // STEALTH : langue spoofée
-              _dashRow(Icons.language, 'STEALTH',
-                  '🛡 ${_scanner.lastStealthLang}',
-                  Colors.tealAccent),
-              const SizedBox(height: 6),
-              // ── Mode Stealth : délai inter-MAC + jitter ──────────────
-              Row(children: [
-                Expanded(child: _dashRow(
-                    Icons.timer_outlined,
-                    'STEALTH DELAY',
-                    _stealthMode ? '${_stealthDelayMs}ms ±${_stealthJitterMs}ms' : 'Désactivé',
-                    _stealthMode ? Colors.amberAccent : Colors.grey)),
-                GestureDetector(
-                  onTap: () async {
-                    setState(() {
-                      _stealthMode = !_stealthMode;
-                      _scanner.stealthMode = _stealthMode;
-                    });
-                    await _saveSoundPrefs();
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _stealthMode ? Colors.amber.shade800 : Colors.grey.shade800,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: _stealthMode ? Colors.amberAccent : Colors.white24,
-                        width: 1,
-                      ),
-                    ),
-                    child: Text(
-                      _stealthMode ? '⏱ STEALTH ON' : '⏱ STEALTH OFF',
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
-                    ),
-                  ),
-                ),
-              ]),
-              if (_stealthMode) ...[
-                const SizedBox(height: 4),
-                Row(children: [
-                  const Icon(Icons.arrow_right, size: 12, color: Colors.white38),
-                  const SizedBox(width: 4),
-                  Text('Délai : ${_stealthDelayMs}ms',
-                      style: const TextStyle(fontSize: 10, color: Colors.white54)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 2,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                        activeTrackColor: Colors.amberAccent,
-                        inactiveTrackColor: Colors.white12,
-                        thumbColor: Colors.amberAccent,
-                      ),
-                      child: Slider(
-                        min: 200, max: 10000, divisions: 49,
-                        value: _stealthDelayMs.toDouble(),
-                        onChanged: (v) async {
-                          setState(() {
-                            _stealthDelayMs = v.round();
-                            _scanner.stealthDelayMs = _stealthDelayMs;
-                          });
-                          await _saveSoundPrefs();
-                        },
-                      ),
-                    ),
-                  ),
-                ]),
-                Row(children: [
-                  const Icon(Icons.arrow_right, size: 12, color: Colors.white38),
-                  const SizedBox(width: 4),
-                  Text('Jitter : ±${_stealthJitterMs}ms',
-                      style: const TextStyle(fontSize: 10, color: Colors.white54)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 2,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                        activeTrackColor: Colors.orangeAccent,
-                        inactiveTrackColor: Colors.white12,
-                        thumbColor: Colors.orangeAccent,
-                      ),
-                      child: Slider(
-                        min: 0, max: 5000, divisions: 50,
-                        value: _stealthJitterMs.toDouble(),
-                        onChanged: (v) async {
-                          setState(() {
-                            _stealthJitterMs = v.round();
-                            _scanner.stealthJitterMs = _stealthJitterMs;
-                          });
-                          await _saveSoundPrefs();
-                        },
-                      ),
-                    ),
-                  ),
-                ]),
-              ],
             ]);
           }),
 
@@ -2814,6 +2751,22 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Erreur export CSV : $e')));
     }
+  }
+
+  Widget _miniStatBadge(String emoji, String count, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withValues(alpha: 0.35), width: 0.5),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text(emoji, style: const TextStyle(fontSize: 10)),
+        const SizedBox(width: 3),
+        Text(count, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
+      ]),
+    );
   }
 
   Widget _buildHitTypeBadge(String type, int count, Color color) {

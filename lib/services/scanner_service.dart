@@ -19,14 +19,9 @@ class ScannerService {
   // Mis à true par PlayerScreen pour suspendre le scan pendant la lecture
   static bool playerActive = false;
 
-  // ── Anti-ban & mémoire session ───────────────────────────────────────────
-  /// IPs bannies dans cette session de scan (évite de retenter en vain)
-  static final Set<String> _sessionBannedHosts = {};
-
+  // ── Mémoire session ─────────────────────────────────────────────────────
   /// Meilleur UA par hôte serveur (persisté dans SharedPreferences)
   static final Map<String, String> _bestUaByServer = {};
-
-  static void clearSessionBans() => _sessionBannedHosts.clear();
 
   static Future<void> loadBestUaPrefs() async {
     try {
@@ -46,11 +41,6 @@ class ScannerService {
       await prefs.setString('shamma_best_ua_map', jsonEncode(_bestUaByServer));
     } catch (_) {}
   }
-
-  // Anti-ban : active la rotation UA + IP spoofing + headers réalistes
-  bool antiBan = true;
-  // Dernière langue stealth utilisée (pour affichage dans CONFIG)
-  String lastStealthLang = 'fr-FR,fr;q=0.9,en;q=0.7';
 
   // ── MAG / Stalker STB User-Agents (modèles réels, firmwares réels) ──────
   static const _magUserAgents = [
@@ -177,14 +167,6 @@ class ScannerService {
     'Asia/Dubai', 'Asia/Riyadh', 'Asia/Istanbul',
   ];
 
-  static const _frenchIpRanges = [
-    [2, 8, 0, 0, 16], [2, 9, 0, 0, 17], [5, 48, 0, 0, 14], [31, 32, 0, 0, 13],
-    [37, 160, 0, 0, 12], [62, 34, 0, 0, 15], [78, 192, 0, 0, 11], [80, 214, 0, 0, 17],
-    [82, 64, 0, 0, 14], [83, 152, 0, 0, 13], [88, 120, 0, 0, 13], [89, 80, 0, 0, 12],
-    [90, 0, 0, 0, 9], [91, 160, 0, 0, 12], [94, 238, 0, 0, 15], [109, 0, 0, 0, 11],
-    [176, 128, 0, 0, 10], [193, 248, 0, 0, 14], [194, 158, 96, 0, 19], [213, 44, 0, 0, 16],
-  ];
-
   static const _banCodes = {402, 403, 407, 429, 502, 520};
   static const _retryCodes = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524};
   static const _nullDates = {'', 'null', 'None', '0', 'false', '0000-00-00', '0000-00-00 00:00:00', '1970-01-01'};
@@ -197,10 +179,6 @@ class ScannerService {
   int _slowCount = 0;
   final _rnd = Random();
 
-  // Throttle adaptatif par serveur (429 répétés → cooldown progressif)
-  final Map<String, int> _srv429Count = {};
-  final Map<String, DateTime> _srvCooldownUntil = {};
-
   // Compteur de données téléchargées (tous les Dio confondus)
   int _totalBytesDownloaded = 0;
   int get totalBytesDownloaded => _totalBytesDownloaded;
@@ -208,13 +186,30 @@ class ScannerService {
   /// true → timeouts réduits à 3 s pour le scan extrême
   bool extremeMode = false;
 
-  // ── Mode Stealth : délai inter-MAC + jitter ──────────────────────────────
-  /// Active la pause entre chaque MAC (délai + jitter aléatoire).
-  bool stealthMode = false;
-  /// Délai fixe entre deux MACs en ms (ScannerV5 lbl_delay).
-  int stealthDelayMs = 1000;
-  /// Jitter max additionnel en ms (ScannerV5 lbl_jitter) : ajoute 0..jitter ms.
-  int stealthJitterMs = 500;
+  // ── Cooldown adaptatif par serveur ─────────────────────────────────────────
+  // Activé uniquement après un HTTP 429 réel. Pas de délai par défaut.
+  // 1er 429 → 2 s · 2ème → 5 s · 3ème+ → 10 s.  Réinitialisé sur succès.
+  final Map<String, int> _srv429Count = {};
+  final Map<String, DateTime> _srvCooldownUntil = {};
+
+  void _note429(String base) {
+    final count = (_srv429Count[base] ?? 0) + 1;
+    _srv429Count[base] = count;
+    final seconds = count == 1 ? 2 : count == 2 ? 5 : 10;
+    _srvCooldownUntil[base] = DateTime.now().add(Duration(seconds: seconds));
+  }
+
+  Future<void> _waitCooldown(String base) async {
+    final until = _srvCooldownUntil[base];
+    if (until == null) return;
+    final remaining = until.difference(DateTime.now());
+    if (!remaining.isNegative) await Future.delayed(remaining);
+  }
+
+  void _resetCooldown(String base) {
+    _srv429Count.remove(base);
+    _srvCooldownUntil.remove(base);
+  }
 
   int get _baseConnectTimeout => extremeMode ? 3 : 12;
   int get _baseReceiveTimeout => extremeMode ? 3 : 20;
@@ -335,35 +330,6 @@ class ScannerService {
     return base;
   }
 
-  void _note429(String base) {
-    final count = (_srv429Count[base] ?? 0) + 1;
-    _srv429Count[base] = count;
-    if (count >= 3) {
-      // 3→5s, 6→15s, 9+→30s de cooldown progressif
-      final sec = count >= 9 ? 30 : (count >= 6 ? 15 : 5);
-      _srvCooldownUntil[base] = DateTime.now().add(Duration(seconds: sec));
-      print('[SHAMMA] throttle: $base → cooldown ${sec}s (429×$count)');
-    }
-  }
-
-  /// Retourne true si le cooldown est trop long pour le scan (> 3 s).
-  /// Dans ce cas, le caller doit retourner BAN_IP immédiatement au lieu d'attendre
-  /// et risquer un T/O (le macTimeout = 10 s < cooldown max 30 s).
-  /// Retourne false si pas de cooldown ou cooldown court (≤ 3 s, attend).
-  Future<bool> _waitCooldown(String base) async {
-    final until = _srvCooldownUntil[base];
-    if (until == null) return false;
-    final diff = until.difference(DateTime.now());
-    if (diff.inMilliseconds <= 0) return false;
-    if (diff.inSeconds > 3) {
-      print('[SHAMMA] throttle: cooldown ${diff.inSeconds}s actif → BAN_IP immédiat pour $base');
-      return true; // sortie immédiate → BAN_IP (session ban géré par l'appelant si sans proxy)
-    }
-    print('[SHAMMA] throttle: attente ${diff.inMilliseconds}ms pour $base');
-    await Future.delayed(diff);
-    return false;
-  }
-
   /// Sonde légère (5 s max) : teste si un serveur Xtream est réactif.
   /// Retourne 1.0 (réactif), 0.5 (rate-limit), 0.0 (injoignable).
   Future<double> probeServer(String server, {Map<String, String>? proxy}) async {
@@ -380,7 +346,7 @@ class ScannerService {
       final resp = await dio.get(url, options: Options(headers: headers));
       final code = resp.statusCode ?? 0;
       if (code == 200 || code == 401 || code == 403 || code == 404 || code == 512) return 1.0;
-      if (code == 429 || code == 503) { if (proxy == null) _note429(base); return 0.5; }
+      if (code == 429 || code == 503) return 0.5;
       return 0.3;
     } catch (_) {
       return 0.0;
@@ -490,17 +456,6 @@ class ScannerService {
     return m?.group(1) ?? 'MAG250';
   }
 
-  String _randomFrenchIp() {
-    final range = _frenchIpRanges[_rnd.nextInt(_frenchIpRanges.length)];
-    final bits = range[4];
-    final mask = bits == 0 ? 0 : (~((1 << (32 - bits)) - 1)) & 0xFFFFFFFF;
-    var start = (range[0] << 24) | (range[1] << 16) | (range[2] << 8) | range[3];
-    start = start & mask;
-    final end = start | (~mask & 0xFFFFFFFF);
-    final ipInt = start + _rnd.nextInt(max(1, end - start + 1));
-    return "${(ipInt >> 24) & 255}.${(ipInt >> 16) & 255}.${(ipInt >> 8) & 255}.${ipInt & 255}";
-  }
-
   Future<bool> isServerReachable(String url, {Map<String, String>? proxy}) async {
     final headers = {
       'User-Agent': _randomUa(_magUserAgents),
@@ -550,63 +505,23 @@ class ScannerService {
     return RegExp(r'^([0-9A-F]{2}:){5}[0-9A-F]{2}$').hasMatch(m);
   }
 
-  Map<String, String> _getMagHeaders(String hostEndpoint, String serv, String ua, String macDecode, String adid, String ip, String token) {
+  Map<String, String> _getMagHeaders(String hostEndpoint, String serv, String ua, String macDecode, String adid, String token) {
     final tz = _randomTz();
     final model = _magModelFromUa(ua);
-    // Langue STB selon timezone
     final lang = tz.startsWith('Europe/Paris') || tz.startsWith('Africa/') ? 'fr' :
                  tz.startsWith('Europe/London') ? 'en' :
                  tz.startsWith('Europe/Berlin') ? 'de' :
                  tz.startsWith('Europe/Madrid') ? 'es' :
                  tz.startsWith('Europe/Rome') ? 'it' :
                  tz.startsWith('Europe/') ? 'en' : 'en';
-    final regionCode = tz.split('/').last.substring(0, 2).toUpperCase();
-    // Mise à jour de la langue stealth visible dans le CONFIG
-    lastStealthLang = '$lang-${regionCode.toUpperCase()},$lang;q=0.9,en;q=0.7';
-
-    if (!antiBan) {
-      // Mode simplifié sans stealth : headers minimaux, UA fixe, pas d'IP spoofing
-      return {
-        "Referer": hostEndpoint,
-        "Host": serv,
-        "User-Agent": "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 4 rev: 1612 Mobile Safari/533.3",
-        "Cookie": "mac=$macDecode; stb_lang=en; timezone=Europe/London",
-        "X-User-Agent": "Model: MAG250; Link: Ethernet",
-        if (token.isNotEmpty) "Authorization": "Bearer $token",
-      };
-    }
-
-    final linkType = _rnd.nextBool() ? 'Ethernet' : 'WiFi';
-    final headers = {
+    return {
       "Referer": hostEndpoint,
       "Host": serv,
       "User-Agent": ua,
-      "Accept": "application/json,application/javascript,text/javascript,text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-      "Accept-Language": lastStealthLang,
-      "Connection": "keep-alive",
-      "Accept-Encoding": "gzip, deflate, identity",
-      // Cookie enrichi : timezone rotatif, langue, serial number, debug
-      "Cookie": "mac=$macDecode; stb_lang=$lang; timezone=$tz; debug=1; adid=$adid; sn=${adid.substring(0, 10).toUpperCase()}; device_id=$adid; device_id2=${adid.split('').reversed.join('')}",
-      "Cache-Control": "no-store, no-cache, must-revalidate",
-      "Pragma": "no-cache",
-      "X-User-Agent": "Model: $model; Link: $linkType",
-      "X-Forwarded-For": ip,
-      "X-Real-IP": ip,
-      "CF-Connecting-IP": ip,
-      "X-Originating-IP": ip,
-      "X-Forwarded-Host": hostEndpoint,
-      "X-Forwarded-Proto": "https",
-      "X-Requested-With": "XMLHttpRequest",
-      "X-proxy-cache": "MISS",
-      "Icy-MetaData": "1",
-      "Upgrade-Insecure-Requests": "1",
-      "DNT": "1",
-      "Sec-Fetch-Dest": "empty",
-      "Sec-Fetch-Mode": "cors",
-      "Sec-Fetch-Site": "same-origin",
+      "Cookie": "mac=$macDecode; stb_lang=$lang; timezone=$tz",
+      "X-User-Agent": "Model: $model; Link: Ethernet",
+      if (token.isNotEmpty) "Authorization": "Bearer $token",
     };
-    if (token.isNotEmpty) headers["Authorization"] = "Bearer $token";
-    return headers;
   }
 
   /// GET avec retry/backoff sur les codes transitoires (429/5xx) et timeout adaptatif.
@@ -675,9 +590,13 @@ class ScannerService {
       final t = _adaptiveTimeout(baseTimeout);
       final args = <String>[
         '-s', '-k',
+        '--compressed',    // décompresse automatiquement gzip/deflate (sinon réponse binaire)
         '--max-time', '$t',
         '--connect-timeout', '${(t / 2).ceil()}',
-        '-w', '\n__HTTP_CODE__:%{http_code}',
+        // r'\n' = backslash+n littéral → curl l'interprète comme newline dans la sortie.
+        // NE PAS utiliser '\n' (LF Dart) : sur Windows, Process.run encode mal un LF
+        // dans la ligne de commande CreateProcessW et curl ne reçoit pas le séparateur.
+        '-w', r'\n__HTTP_CODE__:%{http_code}',
         for (final e in headers.entries) ...['-H', '${e.key}: ${e.value}'],
         if (proxy?['http'] != null) ...['--proxy', proxy!['http']!],
         url,
@@ -700,6 +619,8 @@ class ScannerService {
       return (body.isEmpty ? null : body, statusCode > 0 ? statusCode : null);
     } catch (e) {
       _noteSlow(true);
+      // ProcessException = curl introuvable → activer le fallback Dio pour les prochains appels
+      if (e is ProcessException) _curlExeAvailable = false;
       return (null, null);
     }
   }
@@ -778,23 +699,7 @@ class ScannerService {
   }
 
   Future<Map<String, dynamic>> checkAccount(String server, String combo, String type, Map<String, String>? proxy, {String? portalEndpoint, String? forcedUaName}) async {
-    // ── Mode Stealth : délai inter-MAC ───────────────────────────────────────
-    if (stealthMode && stealthDelayMs > 0) {
-      final jitter = stealthJitterMs > 0 ? _rnd.nextInt(stealthJitterMs) : 0;
-      await Future.delayed(Duration(milliseconds: stealthDelayMs + jitter));
-    }
-
     final c = combo.trim();
-
-    // Ignorer les hôtes déjà bannis dans cette session (seulement sans proxy : avec proxy, l'IP est différente)
-    if (proxy == null) {
-      try {
-        final host = Uri.parse(server.startsWith('http') ? server : 'http://$server').host;
-        if (host.isNotEmpty && _sessionBannedHosts.contains(host)) {
-          return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'Hôte banni (session)'};
-        }
-      } catch (_) {}
-    }
 
     // Détection automatique FIABLE basée sur le format du combo :
     // un MAC → MAG, sinon user:pass → Xtream (repli M3U en mode universal).
@@ -1112,13 +1017,9 @@ class ScannerService {
     var hostEndpoint = portal['hostEndpoint']!;
     final portalBase = portal['portalBase']!;
     final serv = portal['serv']!;
-    final ip = _randomFrenchIp();
 
-    // Respecter le cooldown anti-ban avant tout handshake sur ce serveur
-    // Cooldown anti-ban uniquement sans proxy (en mode proxy, chaque compte a une IP distincte)
-    if (proxy == null && await _waitCooldown(portalBase)) {
-      return {'valid': false, 'reason': 'Cooldown anti-ban (rate-limit actif)', 'responseCode': 'BAN_IP'};
-    }
+    // Cooldown adaptatif : attend si ce portail a renvoyé 429 récemment
+    if (proxy == null) await _waitCooldown(portalBase);
 
     // Si un endpoint est forcé manuellement, ne tester que celui-là
     final endpoints = portalEndpoint != null
@@ -1173,7 +1074,7 @@ class ScannerService {
       final batchResults = await Future.wait(
         batchEndpoints.map((ep) async {
           final url = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
-          final hdrs = _getMagHeaders(ep, serv, firstMethod['ua']!, macDecode, ids['adid']!, ip, '');
+          final hdrs = _getMagHeaders(ep, serv, firstMethod['ua']!, macDecode, ids['adid']!, '');
           try {
             final (body, statusCode) = await _getWithCurl(url, hdrs, proxy: proxy);
             print('[SHAMMA] [batch] handshake ${firstMethod['name']} @ $ep -> $statusCode');
@@ -1194,7 +1095,6 @@ class ScannerService {
         }),
       );
 
-      final batch403Endpoints = <String>[];
       bool batch429 = false;
       for (final r in batchResults) {
         if (r['token'] != null) {
@@ -1207,47 +1107,12 @@ class ScannerService {
         }
         final sc = r['status'] as int? ?? 0;
         if (sc > 0) _lastHandshakeCode = sc;
-        if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase); batch429 = true; }
-        if (sc == 403) batch403Endpoints.add(r['endpoint'] as String);
+        if (sc == 429 || sc == 503) batch429 = true;
       }
-      // Serveur rate-limit → arrêter immédiatement ce MAC
+      // Serveur rate-limit → noter le cooldown et arrêter ce MAC
       if (token == null && batch429) {
+        if (proxy == null) _note429(portalBase);
         return {'valid': false, 'reason': 'Rate-limit (HTTP 429/503)', 'responseCode': 'BAN_IP'};
-      }
-
-      // Retry 403 du batch sans IP spoofing
-      if (token == null && batch403Endpoints.isNotEmpty) {
-        final strippedHdrs = Map<String, String>.from(
-            _getMagHeaders(batch403Endpoints.first, serv, firstMethod['ua']!, macDecode, ids['adid']!, ip, ''))
-          ..remove('X-Forwarded-For')
-          ..remove('X-Real-IP')
-          ..remove('CF-Connecting-IP')
-          ..remove('X-Originating-IP')
-          ..remove('X-Forwarded-Host')
-          ..remove('X-Forwarded-Proto');
-        for (final ep403 in batch403Endpoints) {
-          final url403 = '$ep403?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
-          try {
-            final (b403, s403) = await _getWithCurl(url403, strippedHdrs, proxy: proxy);
-            print('[SHAMMA] 403-retry batch stripped @ $ep403 -> $s403');
-            if ((s403 ?? 0) > 0) _lastHandshakeCode = s403!;
-            if (s403 == 200 && b403 != null) {
-              String? t;
-              try { t = jsonDecode(b403)['js']?['token']?.toString(); } catch (_) {
-                final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(b403);
-                if (m != null) t = m.group(1);
-              }
-              if (t != null && t != 'null' && t.isNotEmpty) {
-                token = t;
-                hostEndpoint = ep403;
-                successMethod = firstMethod['name'];
-                successModel = firstMethod['model'];
-                print('[SHAMMA] TOKEN OK [403-retry batch] @ $ep403');
-                break;
-              }
-            }
-          } catch (_) {}
-        }
       }
     }
 
@@ -1265,15 +1130,8 @@ class ScannerService {
       final methodsToTry = methods.skip(startIdx).toList();
 
       for (final method in methodsToTry) {
-        // Délai anti-ban : inutile en mode proxy (chaque requête vient d'une IP différente)
-        if (antiBan && proxy == null) await Future.delayed(const Duration(milliseconds: 50));
-        // Vérifier à chaque itération si un cooldown a été déclenché (sans proxy uniquement)
-        if (proxy == null && await _waitCooldown(portalBase)) {
-          return {'valid': false, 'reason': 'Cooldown anti-ban (rate-limit actif)', 'responseCode': 'BAN_IP'};
-        }
-
         final handshakeUrl = '$endpoint?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
-        final handshakeHeaders = _getMagHeaders(endpoint, serv, method['ua']!, macDecode, ids['adid']!, ip, '');
+        final handshakeHeaders = _getMagHeaders(endpoint, serv, method['ua']!, macDecode, ids['adid']!, '');
 
         try {
           final (body, statusCode) = await _getWithCurl(handshakeUrl, handshakeHeaders, proxy: proxy);
@@ -1281,38 +1139,17 @@ class ScannerService {
           if ((statusCode ?? 0) > 0) _lastHandshakeCode = statusCode!;
 
           if (statusCode == 404) break;
-          // 429/503 → enregistrer le rate-limit et arrêter immédiatement
           if (statusCode == 429 || statusCode == 503) {
-            if (proxy == null) _note429(portalBase); // mode proxy : IP différente, pas de ban global
+            if (proxy == null) _note429(portalBase);
             break;
           }
 
-          // ── Retry 403 sans IP spoofing ──────────────────────────────────────
-          // Certains WAF/portails bloquent X-Forwarded-For aléatoire mais laissent
-          // passer la requête directe avec headers minimaux.
-          String? activeBody = body;
-          int? activeStatus = statusCode;
-          if (statusCode == 403) {
-            final strippedHeaders = Map<String, String>.from(handshakeHeaders)
-              ..remove('X-Forwarded-For')
-              ..remove('X-Real-IP')
-              ..remove('CF-Connecting-IP')
-              ..remove('X-Originating-IP')
-              ..remove('X-Forwarded-Host')
-              ..remove('X-Forwarded-Proto');
-            final (body2, statusCode2) = await _getWithCurl(handshakeUrl, strippedHeaders, proxy: proxy);
-            print('[SHAMMA] 403-retry stripped @ $endpoint -> $statusCode2');
-            if ((statusCode2 ?? 0) > 0) _lastHandshakeCode = statusCode2!;
-            activeBody = body2;
-            activeStatus = statusCode2;
-          }
-
-          if (activeStatus == 200 && activeBody != null) {
+          if (statusCode == 200 && body != null) {
             try {
-              final data = jsonDecode(activeBody);
+              final data = jsonDecode(body);
               token = data['js']?['token']?.toString();
             } catch (_) {
-              final match = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(activeBody);
+              final match = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
               if (match != null) token = match.group(1);
             }
 
@@ -1320,6 +1157,7 @@ class ScannerService {
               hostEndpoint = endpoint;
               successMethod = method['name'];
               successModel = method['model'];
+              if (proxy == null) _resetCooldown(portalBase);
               print('[SHAMMA] TOKEN OK via ${method['name']} @ $endpoint');
               break;
             }
@@ -1336,12 +1174,6 @@ class ScannerService {
     if (token == null || token == 'null' || successMethod == null || successModel == null) {
       print('[SHAMMA] AUCUN TOKEN pour $macDecode (tous les chemins ont echoue)');
       if (_banCodes.contains(_lastHandshakeCode)) {
-        if (proxy == null) {
-          try {
-            final bannedHost = Uri.parse(server.startsWith('http') ? server : 'http://$server').host;
-            if (bannedHost.isNotEmpty) _sessionBannedHosts.add(bannedHost);
-          } catch (_) {}
-        }
         return {'valid': false, 'reason': 'IP bloquée au handshake (HTTP $_lastHandshakeCode)', 'responseCode': 'BAN_IP'};
       }
       final failCode = _lastHandshakeCode > 0 ? _lastHandshakeCode.toString() : 'FAIL';
@@ -1350,7 +1182,7 @@ class ScannerService {
 
     final stbHeaders = _getMagHeaders(hostEndpoint, serv,
         methods.firstWhere((m) => m['name'] == successMethod)['ua']!,
-        macDecode, ids['adid']!, ip, token);
+        macDecode, ids['adid']!, token);
 
     // Étape get_profile (protocole Stalker standard).
     // Certains portails stricts refusent account_info sans cette étape.
@@ -1384,12 +1216,6 @@ class ScannerService {
       }
       // BAN_IP : le serveur/WAF bloque notre IP (code HTTP de blocage)
       if (_banCodes.contains(accStatus)) {
-        if (proxy == null) {
-          try {
-            final bh = Uri.parse(server.startsWith('http') ? server : 'http://$server').host;
-            if (bh.isNotEmpty) _sessionBannedHosts.add(bh);
-          } catch (_) {}
-        }
         return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'IP bloquée (HTTP $accStatus)'};
       }
       // BAN_MAC : HTTP 200 mais le serveur signale que cette MAC est bannie
@@ -1738,7 +1564,6 @@ class ScannerService {
     final portal = _normalizeMagPortal(server);
     final serv = portal['serv']!;
     final endpoints = _magEndpointCandidates(server);
-    final ip = _randomFrenchIp();
     const ua = 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 '
         '(KHTML, like Gecko) MAG250 stbapp ver: 4 rev: 1612 Mobile Safari/533.3';
 
@@ -1748,7 +1573,7 @@ class ScannerService {
     for (final ep in endpoints) {
       final hsUrl = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
       final (body, st) = await _getWithCurl(
-          hsUrl, _getMagHeaders(ep, serv, ua, macDecode, ids['adid']!, ip, ''),
+          hsUrl, _getMagHeaders(ep, serv, ua, macDecode, ids['adid']!, ''),
           proxy: null);
       if (st == 404) continue;
       if (st == 200 && body != null) {
@@ -1759,7 +1584,7 @@ class ScannerService {
     if (token == null || token.isEmpty) {
       return {'ok': false, 'reason': 'Pas de token en direct (ton IP est peut-etre bloquee pour le handshake).'};
     }
-    final headers = _getMagHeaders(host, serv, ua, macDecode, ids['adid']!, ip, token);
+    final headers = _getMagHeaders(host, serv, ua, macDecode, ids['adid']!, token);
 
     // 1b) get_profile — portails stricts refusent type=itv sans cette étape
     try {
@@ -1934,15 +1759,12 @@ class ScannerService {
     final portal = _normalizeMagPortal(server);
     final serv = portal['serv']!;
     final endpoints = _magEndpointCandidates(server);
-    // IP déterministe : même valeur que dans createMagStreamUrl → le token reste valide
-    final ip = _deterministicIp(macDecode);
-
     String? token;
     String host = endpoints.first;
     for (final ep in endpoints) {
       final hsUrl = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
       final (body, st) = await _getWithCurl(
-          hsUrl, _getMagHeaders(ep, serv, _magUa, macDecode, ids['adid']!, ip, ''),
+          hsUrl, _getMagHeaders(ep, serv, _magUa, macDecode, ids['adid']!, ''),
           proxy: null);
       if (st == 404) continue;
       if (st == 200 && body != null) {
@@ -1953,7 +1775,7 @@ class ScannerService {
     if (token == null || token.isEmpty) {
       return {'ok': false, 'reason': 'Pas de token en direct (IP peut-etre bloquee).'};
     }
-    final headers = _getMagHeaders(host, serv, _magUa, macDecode, ids['adid']!, ip, token);
+    final headers = _getMagHeaders(host, serv, _magUa, macDecode, ids['adid']!, token);
 
     // 1) Table des genres/categories : id -> titre (dans l'ordre du portail).
     final genreTitle = <String, String>{};
@@ -2067,8 +1889,7 @@ class ScannerService {
     required String type, // 'vod' ou 'series'
   }) async {
     final ids = _generateIds(mac);
-    final ip = _deterministicIp(mac); // cohérence avec le token obtenu dans getMagChannelList
-    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
+    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, token);
 
     final catTitle = <String, String>{};
     final catOrder = <String>[];
@@ -2153,8 +1974,7 @@ class ScannerService {
     String catId = '',
   }) async {
     final ids = _generateIds(mac);
-    final ip = _deterministicIp(mac); // cohérence avec le token de session
-    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
+    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, token);
     final episodes = <Map<String, String>>[];
     // On parcourt quelques pages (saisons/episodes selon le portail).
     for (int page = 1; page <= 3; page++) {
@@ -2208,8 +2028,7 @@ class ScannerService {
   }) async {
     if (chId.isEmpty) return {};
     final ids = _generateIds(mac);
-    final ip = _randomFrenchIp();
-    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
+    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, token);
     final url = '$host?type=itv&action=get_short_epg&ch_id=$chId&count=2&JsHttpRequest=1-xml';
     final body = await _curlRetry(url, headers);
     if (body == null) return {};
@@ -2257,13 +2076,6 @@ class ScannerService {
   static String _parseMagCmd(String raw) =>
       raw.replaceFirst(RegExp(r'^(?:ffmpeg|auto|vlc|mpv|mplayer|avplayer)\s+', caseSensitive: false), '').trim();
 
-  /// IP déterministe liée au MAC — même token = même IP sur tous les appels de session.
-  /// Plage Orange France (90.x.x.x) : cohérence handshake ↔ create_link.
-  static String _deterministicIp(String mac) {
-    final bytes = md5.convert(utf8.encode(mac.toUpperCase())).bytes;
-    return '90.${bytes[0]}.${bytes[1]}.${bytes[2]}';
-  }
-
   /// Genere l'URL de flux reelle d'un item choisi (create_link), avec le token
   /// de session deja obtenu. [type] = itv (live), vod (film) ou series.
   /// [episode] = numero d'episode (series uniquement).
@@ -2277,9 +2089,7 @@ class ScannerService {
     String episode = '',
   }) async {
     final ids = _generateIds(mac);
-    // IP déterministe : toujours la même pour ce MAC → cohérence avec le token du handshake
-    final ip = _deterministicIp(mac);
-    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, ip, token);
+    final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, token);
     final cmdEnc = Uri.encodeComponent(cmd);
     // Les portails Stalker exigent type=vod pour create_link sur les épisodes
     // (type=series renvoie une réponse vide). Le numéro d'épisode va en &series=N.
@@ -2311,7 +2121,7 @@ class ScannerService {
         for (final ep in _magEndpointCandidates(serv)) {
           final hsUrl = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
           final (body, st) = await _getWithCurl(
-              hsUrl, _getMagHeaders(ep, serv, _magUa, mac, ids['adid']!, ip, ''),
+              hsUrl, _getMagHeaders(ep, serv, _magUa, mac, ids['adid']!, ''),
               proxy: null);
           if (st == 200 && body != null) {
             final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
@@ -2319,7 +2129,7 @@ class ScannerService {
           }
         }
         if (freshToken != null && freshToken.isNotEmpty) {
-          final freshHeaders = _getMagHeaders(freshHost, serv, _magUa, mac, ids['adid']!, ip, freshToken);
+          final freshHeaders = _getMagHeaders(freshHost, serv, _magUa, mac, ids['adid']!, freshToken);
           final lk2 = await _curlRetry(
               '$freshHost?type=$linkType&action=create_link&cmd=$cmdEnc$epParam&JsHttpRequest=1-xml',
               freshHeaders);
@@ -2421,14 +2231,16 @@ class ScannerService {
       }
       final sc = r.statusCode ?? 0;
       if (sc > 0 && sc < 600) {
-        if (!hasProxy) _srv429Count[base] = 0;
         final raw = r.data.toString();
         final brace = raw.indexOf('{');
         final bracket = raw.indexOf('[');
         final start = (brace >= 0 && (bracket < 0 || brace < bracket)) ? brace : bracket;
         if (start >= 0) {
           try {
-            if (jsonDecode(raw.substring(start)) is Map) return r;
+            if (jsonDecode(raw.substring(start)) is Map) {
+              if (!hasProxy) _resetCooldown(base);
+              return r;
+            }
           } catch (_) {}
         }
       }
@@ -2455,11 +2267,10 @@ class ScannerService {
     final ua = _randomUa(_xtreamUserAgents);
     final headers = {'User-Agent': ua, 'Accept': '*/*', 'Connection': 'keep-alive'};
 
-    final hp = proxy != null; // mode proxy = IPs distinctes → pas de cooldown global
-    // Cooldown anti-ban : si actif et > 3 s, sortie immédiate (seulement sans proxy)
-    if (!hp && await _waitCooldown(base)) {
-      return {'valid': false, 'reason': 'Cooldown anti-ban (rate-limit actif)', 'responseCode': 'BAN_IP'};
-    }
+    final hp = proxy != null;
+
+    // Cooldown adaptatif : attend si ce serveur a renvoyé 429 récemment
+    if (!hp) await _waitCooldown(base);
 
     final resp = await _tryXtreamEndpoints(dio, base, user, pass, headers, 12, hasProxy: hp);
     if (resp == null) {
