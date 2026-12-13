@@ -80,6 +80,9 @@ class ScannerService {
     "Mozilla/5.0 (Linux; Android 11; MAG420 Build/RQ3A.210905.001) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.127 Mobile Safari/537.36",
     "Mozilla/5.0 (Linux; Android 11; MAG424 Build/RQ3A.210905.001) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.127 Mobile Safari/537.36",
     "Mozilla/5.0 (Linux; Android 12; MAG425A Build/SP1A.210812.016) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/107.0.5304.105 Mobile Safari/537.36",
+    // Samsung Smart TV (Tizen)
+    "Mozilla/5.0 (SMART-TV; Linux; Tizen 4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/4.0 TV Safari/538.1",
+    "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/5.0 TV Safari/538.1",
     // Formuler Z séries
     "Mozilla/5.0 (Linux; Android 9; Formuler Z7+ Build/PPR1.180610.011) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/74.0.3729.157 Mobile Safari/537.36",
     "Mozilla/5.0 (Linux; Android 9; Formuler Z8 Build/PPR1.180610.011) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.101 Mobile Safari/537.36",
@@ -836,6 +839,7 @@ class ScannerService {
       '$base/c/server/load.php',
       '$base/server/load.php',
       '$base/stalker_portal/server/load.php',
+      '$base/stalker_portal/load.php',
       // Chemins supplémentaires (from proto v5.0.6)
       '$base/stalker_u.php',
       '$base/BoSSxxxx/portal.php',
@@ -1276,6 +1280,13 @@ class ScannerService {
         await _getWithCurl(fallbackUrl, stbHeaders, proxy: proxy)
             .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
       }
+    } catch (_) {}
+
+    // get_localization — optionnel, certains portails l'exigent pour init la session
+    try {
+      final locUrl = '$hostEndpoint?type=stb&action=get_localization&JsHttpRequest=1-xml';
+      await _getWithCurl(locUrl, stbHeaders, proxy: proxy)
+          .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
     } catch (_) {}
 
     try {
