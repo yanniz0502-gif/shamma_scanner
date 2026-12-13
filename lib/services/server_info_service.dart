@@ -43,6 +43,11 @@ class ServerInfo {
   final String detectedPortalPath;
   // UAs observés par URLScan.io pour ce domaine (nom court → meilleur code HTTP)
   final Map<String, int> urlscanUas;
+  // VPN / datacenter détecté (ip-api.com proxy+hosting)
+  final bool isVpn;
+  final bool isHosting;
+  // Chaîne de redirections HTTP suivies (CDN layer)
+  final List<String> redirectChain;
 
   /// Type à pré-sélectionner dans ServerTypeScreen.
   /// Combine detectedType ET panelSoftware pour les cas où les probes
@@ -86,6 +91,9 @@ class ServerInfo {
     this.portalVersion = '',
     this.detectedPortalPath = '',
     this.urlscanUas = const {},
+    this.isVpn = false,
+    this.isHosting = false,
+    this.redirectChain = const [],
   });
 }
 
@@ -151,8 +159,9 @@ class ServerInfoService {
     final uri = Uri.parse(serverUrl);
     final host = uri.host;
 
-    // URLScan.io : UAs observés sur ce domaine (lancé en parallèle dès le départ)
+    // URLScan.io + redirects lancés en parallèle dès le départ
     final urlscanFuture = _fetchUrlScanUas(host);
+    final redirectFuture = followRedirects(serverUrl);
 
     // ── 1. Résolution IP ─────────────────────────────────────
     String ip = host;
@@ -166,10 +175,11 @@ class ServerInfoService {
     String country = '?', countryCode = '?', region = '?', city = '?';
     String isp = '?', org = '?', timezone = '?';
     double lat = 0, lon = 0;
+    bool isVpn = false, isHosting = false;
     try {
       final geoRes = await http
           .get(Uri.parse(
-              'http://ip-api.com/json/$ip?fields=status,country,countryCode,regionName,city,isp,org,timezone,lat,lon'))
+              'http://ip-api.com/json/$ip?fields=status,country,countryCode,regionName,city,isp,org,timezone,lat,lon,proxy,hosting'))
           .timeout(_timeoutFast);
       if (geoRes.statusCode == 200) {
         final j = jsonDecode(geoRes.body) as Map<String, dynamic>;
@@ -183,6 +193,8 @@ class ServerInfoService {
           timezone    = j['timezone']   ?? '?';
           lat         = (j['lat'] as num?)?.toDouble() ?? 0;
           lon         = (j['lon'] as num?)?.toDouble() ?? 0;
+          isVpn       = j['proxy'] == true;
+          isHosting   = j['hosting'] == true;
         }
       }
     } catch (_) {}
@@ -535,6 +547,7 @@ class ServerInfoService {
     }
 
     final urlscanUas = await urlscanFuture;
+    final redirectChain = await redirectFuture;
 
     final result = ServerInfo(
       ip: ip,
@@ -563,6 +576,9 @@ class ServerInfoService {
       portalVersion: portalVersion,
       detectedPortalPath: activePortalPath,
       urlscanUas: urlscanUas,
+      isVpn: isVpn,
+      isHosting: isHosting,
+      redirectChain: redirectChain,
     );
     // Stocker en cache 1 heure
     _cache[serverUrl] = result;
@@ -773,6 +789,43 @@ class ServerInfoService {
   static int? _parseInt(dynamic v) {
     if (v == null) return null;
     return int.tryParse(v.toString());
+  }
+
+  /// Suit les redirections HTTP manuellement (max 8 hops) — détecte les CDN.
+  /// Retourne la chaîne ["301 ➜ http://cdn.com/...", "200 ✓ http://..."]
+  static Future<List<String>> followRedirects(String startUrl) async {
+    final chain = <String>[];
+    var current = startUrl;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 4)
+      ..idleTimeout = const Duration(seconds: 4);
+    try {
+      for (int i = 0; i < 8; i++) {
+        try {
+          final uri = Uri.parse(current);
+          final req = await client.getUrl(uri).timeout(const Duration(seconds: 4));
+          req.followRedirects = false;
+          req.headers.set('User-Agent',
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
+          final resp = await req.close().timeout(const Duration(seconds: 4));
+          await resp.drain<void>();
+          if (resp.isRedirect) {
+            final loc = resp.headers.value(HttpHeaders.locationHeader);
+            if (loc == null || loc.isEmpty) break;
+            final next = loc.startsWith('http') ? loc
+                : '${uri.scheme}://${uri.host}${loc.startsWith('/') ? '' : '/'}$loc';
+            chain.add('${resp.statusCode} ➜ $next');
+            current = next;
+          } else {
+            if (chain.isEmpty) chain.add('${resp.statusCode} ✓ $current');
+            break;
+          }
+        } catch (_) { break; }
+      }
+    } finally {
+      client.close();
+    }
+    return chain;
   }
 
   /// Interroge URLScan.io pour récupérer les UAs observés sur ce domaine.

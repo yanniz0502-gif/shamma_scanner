@@ -20,6 +20,7 @@ import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import '../services/scanner_service.dart';
 import 'settings_screen.dart';
+import 'monkey_host_screen.dart';
 
 // ── Modèle favori ─────────────────────────────────────────────────────────────
 class FavoriteServer {
@@ -435,7 +436,7 @@ class _SourceScreenState extends State<SourceScreen> {
   }
 
   // ── Scan classique ────────────────────────────────────────────
-  void _goToServerType(String url, {ServerInfo? info}) async {
+  void _goToServerType(String url, {ServerInfo? info, String? forcedType}) async {
     _unfocus();
     showDialog(
       context: context,
@@ -449,7 +450,7 @@ class _SourceScreenState extends State<SourceScreen> {
 
     // Utiliser l'analyse déjà faite (ou celle en cache) pour pré-sélectionner le type
     final si = info ?? _serverInfo;
-    final String? preType = si?.suggestedScanType;
+    final String? preType = forcedType ?? si?.suggestedScanType;
     final String? prePortal = si?.detectedPortalPath.isNotEmpty == true
         ? si!.detectedPortalPath : null;
 
@@ -518,8 +519,13 @@ class _SourceScreenState extends State<SourceScreen> {
   }
 
   // ── Preflight analyse + lancement depuis la liste URLScan ────────
-  Future<void> _analyzeAndGoScan(String url) async {
+  Future<void> _analyzeAndGoScan(String url, {String? forcedType}) async {
     _unfocus();
+    // Si le type est forcé (depuis MonkeyHost), aller directement sans analyse
+    if (forcedType != null) {
+      _goToServerType(url, info: _serverInfo, forcedType: forcedType);
+      return;
+    }
     ServerInfoService.invalidateCache(url); // forcer résultat frais (GET UA test)
     ServerInfo? info;
     bool loading = true;
@@ -691,12 +697,36 @@ class _SourceScreenState extends State<SourceScreen> {
           title: Text(t('server_source')),
           actions: [
             IconButton(
+              icon: const Text('🐒', style: TextStyle(fontSize: 20)),
+              tooltip: 'Monkey Host Probe',
+              onPressed: () {
+                final url = _serverCtrl.text.trim();
+                if (url.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text('Entre d\'abord une URL serveur'),
+                    duration: Duration(seconds: 2),
+                  ));
+                  return;
+                }
+                Navigator.push(context, MaterialPageRoute(
+                  builder: (_) => MonkeyHostScreen(
+                    serverUrl: url,
+                    language: widget.language,
+                    onUseScan: (serverUrl, type) {
+                      // Remplir l'URL et naviguer vers le type de scan
+                      setState(() => _serverCtrl.text = serverUrl);
+                      _analyzeAndGoScan(serverUrl, forcedType: type);
+                    },
+                  ),
+                ));
+              },
+            ),
+            IconButton(
               icon: const Icon(Icons.settings_outlined),
               tooltip: 'Paramètres',
               onPressed: () => Navigator.push(context, MaterialPageRoute(
                 builder: (_) => SettingsScreen(language: widget.language),
               )).then((_) {
-                // Recharger le nom sauvegardé si modifié dans les settings
                 SharedPreferences.getInstance().then((p) {
                   final saved = p.getString(ShammaSettings.kName) ?? '';
                   if (saved.isNotEmpty && mounted) {
