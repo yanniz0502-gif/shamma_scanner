@@ -116,7 +116,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
         title: const Row(children: [
           Icon(Icons.radar, color: Colors.cyanAccent, size: 22),
           SizedBox(width: 10),
-          Text('Monkey Host Probe',
+          Text('Panel Probe',
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
         ]),
         bottom: const PreferredSize(
