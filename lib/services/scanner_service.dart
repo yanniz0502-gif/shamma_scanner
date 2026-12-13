@@ -25,6 +25,14 @@ class ScannerService {
   /// Nombre de tentatives par combo — 1 = sans retry, 2 = 1 retry sur T/O.
   static int macRetryCount = 1;
 
+  // ── Stealth Mode ──────────────────────────────────────────────────────────
+  /// Si true : délai aléatoire entre chaque combo pour imiter un trafic humain.
+  static bool stealthMode = false;
+  /// Délai minimum entre requêtes en mode stealth (ms).
+  static int stealthDelayMinMs = 300;
+  /// Délai maximum entre requêtes en mode stealth (ms, inclut le jitter).
+  static int stealthDelayMaxMs = 1500;
+
   // ── Mémoire session ─────────────────────────────────────────────────────
   /// Meilleur UA par hôte serveur (persisté dans SharedPreferences)
   static final Map<String, String> _bestUaByServer = {};

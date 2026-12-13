@@ -1,6 +1,6 @@
 // ignore_for_file: avoid_print
 import 'dart:io';
-import 'dart:math' show max;
+import 'dart:math' show max, Random;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -751,6 +751,15 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         }
         if (!mounted || !_isScanning) return;
 
+        // Stealth Mode : délai aléatoire pour imiter un trafic humain (jitter)
+        if (ScannerService.stealthMode) {
+          final minMs = ScannerService.stealthDelayMinMs;
+          final maxMs = ScannerService.stealthDelayMaxMs;
+          final jitter = minMs + Random().nextInt((maxMs - minMs).clamp(1, 60000));
+          await Future.delayed(Duration(milliseconds: jitter));
+          if (!mounted || !_isScanning) return;
+        }
+
         // Dédup temps réel
         final normCombo = combo.trim().toLowerCase();
         if (_testedCombos.contains(normCombo)) {
@@ -1314,6 +1323,26 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   const Text('MODE EXTRÊME ACTIF', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1.2)),
                   const Spacer(),
                   Text('${widget.threads} threads • timeout 3s', style: const TextStyle(color: Colors.white70, fontSize: 10)),
+                ]),
+              ),
+            if (ScannerService.stealthMode)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.green.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.5)),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.visibility_off, color: Colors.greenAccent, size: 14),
+                  const SizedBox(width: 6),
+                  const Text('🕵️ STEALTH MODE', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 1.1)),
+                  const Spacer(),
+                  Text(
+                    '${ScannerService.stealthDelayMinMs}–${ScannerService.stealthDelayMaxMs}ms jitter',
+                    style: const TextStyle(color: Colors.white54, fontSize: 10),
+                  ),
                 ]),
               ),
             if (_isHoneypot)

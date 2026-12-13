@@ -45,6 +45,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
   int _threads = 10;
   int _timeout = 12;
   int _retries = 1;
+  bool _stealth = false;
+  int _stealthMin = 300;
+  int _stealthMax = 1500;
   late bool _telegramEnabled;
   final _tgTokenCtrl = TextEditingController();
   final _tgChatCtrl = TextEditingController();
@@ -342,6 +345,109 @@ class _ThreadScreenState extends State<ThreadScreen> {
               ],
             ),
 
+            const SizedBox(height: 14),
+
+            // ── Stealth Mode ──────────────────────────────────
+            GestureDetector(
+              onTap: () => setState(() => _stealth = !_stealth),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _stealth
+                      ? Colors.green.withValues(alpha: 0.08)
+                      : Colors.grey.withValues(alpha: 0.06),
+                  border: Border.all(
+                    color: _stealth
+                        ? Colors.greenAccent.withValues(alpha: 0.5)
+                        : Colors.grey.withValues(alpha: 0.2),
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(
+                    _stealth ? Icons.visibility_off : Icons.visibility_off_outlined,
+                    color: _stealth ? Colors.greenAccent : Colors.grey,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '🕵️ Stealth Mode${_stealth ? '  ON' : ''}',
+                        style: TextStyle(
+                          color: _stealth ? Colors.greenAccent : Colors.grey,
+                          fontWeight: _stealth ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
+                      Text(
+                        'Délai aléatoire entre requêtes — moins détectable',
+                        style: const TextStyle(color: Colors.white38, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Switch(
+                    value: _stealth,
+                    onChanged: (v) => setState(() => _stealth = v),
+                    activeColor: Colors.greenAccent,
+                  ),
+                ]),
+              ),
+            ),
+
+            if (_stealth) ...[
+              const SizedBox(height: 10),
+              Row(children: [
+                const Icon(Icons.timer_outlined, color: Colors.greenAccent, size: 13),
+                const SizedBox(width: 6),
+                const Text('Délai min', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                const Spacer(),
+                Text('${_stealthMin}ms', style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
+              ]),
+              Slider(
+                value: _stealthMin.toDouble(),
+                min: 100, max: 2000, divisions: 19,
+                activeColor: Colors.greenAccent,
+                inactiveColor: Colors.white12,
+                onChanged: (v) => setState(() {
+                  _stealthMin = v.round();
+                  if (_stealthMin >= _stealthMax) _stealthMax = _stealthMin + 500;
+                }),
+              ),
+              Row(children: [
+                const Icon(Icons.timer, color: Colors.greenAccent, size: 13),
+                const SizedBox(width: 6),
+                const Text('Délai max (jitter)', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                const Spacer(),
+                Text('${_stealthMax}ms', style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
+              ]),
+              Slider(
+                value: _stealthMax.toDouble(),
+                min: 500, max: 5000, divisions: 18,
+                activeColor: Colors.greenAccent,
+                inactiveColor: Colors.white12,
+                onChanged: (v) => setState(() {
+                  _stealthMax = v.round();
+                  if (_stealthMax <= _stealthMin) _stealthMin = (_stealthMax - 300).clamp(100, 4500);
+                }),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.green.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.2)),
+                ),
+                child: Text(
+                  '⏱ Délai aléatoire entre ${_stealthMin}ms et ${_stealthMax}ms par requête\n'
+                  '→ Vitesse estimée : ~${(_stealthMin + _stealthMax) ~/ 2 ~/ 10} CPM max (au lieu de ${_threads * 200})',
+                  style: const TextStyle(color: Colors.white54, fontSize: 10),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+
             const SizedBox(height: 20),
 
             // ── Mode telegram ─────────────────────────────────
@@ -384,6 +490,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   onPressed: () {
                     ScannerService.networkTimeoutSec = _timeout;
                     ScannerService.macRetryCount = _retries;
+                    ScannerService.stealthMode = _stealth;
+                    ScannerService.stealthDelayMinMs = _stealthMin;
+                    ScannerService.stealthDelayMaxMs = _stealthMax;
                     Navigator.push(context, MaterialPageRoute(
                       builder: (_) => DashboardScreen(
                         server: widget.server,
@@ -483,6 +592,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
     if (confirmed != true || !mounted) return;
     ScannerService.networkTimeoutSec = 3; // extrême = timeout minimal
     ScannerService.macRetryCount = 1;
+    ScannerService.stealthMode = false; // extrême = pas de stealth
     Navigator.push(context, MaterialPageRoute(
       builder: (_) => DashboardScreen(
         server: widget.server,
