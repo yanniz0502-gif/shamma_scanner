@@ -697,7 +697,7 @@ class _SourceScreenState extends State<SourceScreen> {
           title: Text(t('server_source')),
           actions: [
             IconButton(
-              icon: const Text('🐒', style: TextStyle(fontSize: 20)),
+              icon: const Icon(Icons.radar, color: Colors.cyanAccent),
               tooltip: 'Monkey Host Probe',
               onPressed: () {
                 final url = _serverCtrl.text.trim();

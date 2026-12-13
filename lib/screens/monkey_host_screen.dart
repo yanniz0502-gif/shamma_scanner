@@ -114,7 +114,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
           onPressed: () => Navigator.pop(context),
         ),
         title: const Row(children: [
-          Text('🐒', style: TextStyle(fontSize: 20)),
+          Icon(Icons.radar, color: Colors.cyanAccent, size: 22),
           SizedBox(width: 10),
           Text('Monkey Host Probe',
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
