@@ -19,6 +19,12 @@ class ScannerService {
   // Mis à true par PlayerScreen pour suspendre le scan pendant la lecture
   static bool playerActive = false;
 
+  // ── Paramètres réseau configurables (depuis ThreadScreen) ───────────────
+  /// Timeout réseau en secondes (défaut 12 s, range 8-30 s).
+  static int networkTimeoutSec = 12;
+  /// Nombre de tentatives par combo — 1 = sans retry, 2 = 1 retry sur T/O.
+  static int macRetryCount = 1;
+
   // ── Mémoire session ─────────────────────────────────────────────────────
   /// Meilleur UA par hôte serveur (persisté dans SharedPreferences)
   static final Map<String, String> _bestUaByServer = {};
@@ -97,10 +103,12 @@ class ScannerService {
     "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/537.36 (KHTML, like Gecko) Zgemma stbapp ver: 2 rev: 250 Safari/537.36",
     // Lavf / ffmpeg
     "Lavf/56.40.101",
+    "Lavf/57.83.100",
     "Lavf/58.76.100",
     "Lavf/62.4.100",
     "ffmpeg/4.4.2",
     // VLC
+    "VLC/3.0.16 LibVLC/3.0.16",
     "VLC/3.0.18 LibVLC/3.0.18",
     "VLC/3.0.20 LibVLC/3.0.20",
     "VLC/3.0.21 LibVLC/3.0.21",
@@ -704,6 +712,26 @@ class ScannerService {
   bool _looksLikeMac(String combo) {
     final m = Uri.decodeComponent(combo.trim()).toUpperCase().replaceAll('-', ':');
     return RegExp(r'^([0-9A-F]{2}:){5}[0-9A-F]{2}$').hasMatch(m);
+  }
+
+  /// Re-tente d'extraire la date d'expiration pour un hit MAG qui a renvoyé "Inconnu".
+  /// [hostEndpoint] = URL complète du portail (ex: http://srv:8080/c/portal.php)
+  /// [mac] = adresse MAC (xx:xx:xx:xx:xx:xx)
+  /// [token] = token de session du hit (peut être vide)
+  /// Retourne la date formatée (DD/MM/YYYY) ou null si toujours inconnue.
+  Future<String?> recheckExpiry(String hostEndpoint, String mac, String token, Map<String, String>? proxy) async {
+    final macDecode = mac.toUpperCase().replaceAll('-', ':');
+    final ids = _generateIds(macDecode);
+    try {
+      final uri = Uri.parse(hostEndpoint);
+      final port = uri.port;
+      final serv = uri.host + (port != 80 && port != 443 && port != 0 ? ':$port' : '');
+      final ua = _randomUa(_magUserAgents);
+      final headers = _getMagHeaders(hostEndpoint, serv, ua, macDecode, ids['adid']!, token);
+      return await _deepExtractExpiration(hostEndpoint, headers, proxy, token: token);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Map<String, dynamic>> checkAccount(String server, String combo, String type, Map<String, String>? proxy, {String? portalEndpoint, String? forcedUaName}) async {
@@ -2359,7 +2387,7 @@ class ScannerService {
     // Cooldown adaptatif : attend si ce serveur a renvoyé 429 récemment
     if (!hp) await _waitCooldown(base);
 
-    final resp = await _tryXtreamEndpoints(dio, base, user, pass, headers, 12, hasProxy: hp);
+    final resp = await _tryXtreamEndpoints(dio, base, user, pass, headers, networkTimeoutSec, hasProxy: hp);
     if (resp == null) {
       return {'valid': false, 'reason': 'Serveur injoignable ou réponse non reconnue', 'responseCode': 'FAIL'};
     }

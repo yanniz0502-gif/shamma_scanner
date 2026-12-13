@@ -94,11 +94,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   int _invalid = 0;
   int _errors = 0;
 
+  bool _checkExpiryRunning = false;
+
   // Timeout global par MAC : libère le thread même si le serveur ne répond jamais.
   Duration get _macTimeout {
     if (widget.isExtreme) return const Duration(seconds: 10);
     if (widget.useProxies) return const Duration(seconds: 45);
-    return const Duration(seconds: 35);
+    return Duration(seconds: ScannerService.networkTimeoutSec + 20);
   }
   final List<Map<String, dynamic>> _foundHits = [];
   final List<Map<String, dynamic>> _liveLogs = [];
@@ -767,8 +769,17 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         Map<String, String>? proxyMap = widget.useProxies ? widget.proxyManager.getProxy() : null;
 
         try {
-          final res = await _scanner.checkAccount(widget.server, combo, widget.serverType, proxyMap, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName)
+          var res = await _scanner.checkAccount(widget.server, combo, widget.serverType, proxyMap, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName)
               .timeout(_macTimeout, onTimeout: () => {'valid': false, 'reason': 'timeout_global', 'responseCode': 'T/O'});
+
+          // Retry sur T/O si macRetryCount > 1
+          if (res['reason'] == 'timeout_global' && ScannerService.macRetryCount > 1) {
+            final retryProxy = widget.useProxies ? widget.proxyManager.getProxy() : proxyMap;
+            try {
+              res = await _scanner.checkAccount(widget.server, combo, widget.serverType, retryProxy, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName)
+                  .timeout(_macTimeout, onTimeout: () => {'valid': false, 'reason': 'timeout_global', 'responseCode': 'T/O'});
+            } catch (_) {}
+          }
 
           // Proxy a répondu → réinitialiser ses échecs consécutifs
           if (widget.useProxies && proxyMap != null) {
@@ -915,6 +926,40 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     try { WakelockPlus.disable(); } catch (_) {} // relâche le CPU une fois le scan terminé
     if (mounted) setState(() => _isScanning = false);
     NotificationService.notifyScanDone(hits: _hits, tested: _tested, server: widget.server);
+  }
+
+  /// Relance la vérification d'expiry pour tous les hits MAG avec exp == "Inconnu".
+  Future<void> _recheckAllExpiry() async {
+    if (_checkExpiryRunning) return;
+    final inconnus = _foundHits
+        .where((h) => h['type'] == 'mag' && (h['exp'] == 'Inconnu' || h['exp'] == null || h['exp'] == ''))
+        .toList();
+    if (inconnus.isEmpty) return;
+    if (!mounted) return;
+    setState(() => _checkExpiryRunning = true);
+    int updated = 0;
+    for (final hit in inconnus) {
+      if (!mounted) break;
+      final hostEndpoint = hit['host']?.toString() ?? '';
+      final mac = hit['mac']?.toString() ?? '';
+      final token = hit['token']?.toString() ?? '';
+      if (hostEndpoint.isEmpty || mac.isEmpty) continue;
+      try {
+        final newExp = await _scanner.recheckExpiry(hostEndpoint, mac, token, null);
+        if (newExp != null && newExp != 'Inconnu' && mounted) {
+          setState(() {
+            hit['exp'] = newExp;
+            updated++;
+          });
+        }
+      } catch (_) {}
+    }
+    if (mounted) {
+      setState(() => _checkExpiryRunning = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Check Expiry : $updated/${inconnus.length} dates récupérées'), duration: const Duration(seconds: 3)),
+      );
+    }
   }
 
   void _pushLog(String combo, String code, String type) {
@@ -1603,6 +1648,33 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             ]),
 
             const SizedBox(height: 10),
+
+            // ── Bouton Check Expiry (MAG inconnus, scan terminé) ───────────
+            if (!_isScanning && _foundHits.any((h) => h['type'] == 'mag' && (h['exp'] == 'Inconnu' || h['exp'] == null || h['exp'] == '')))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: GestureDetector(
+                  onTap: _checkExpiryRunning ? null : _recheckAllExpiry,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withValues(alpha: 0.08),
+                      border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(children: [
+                      _checkExpiryRunning
+                          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.amber))
+                          : const Icon(Icons.search, color: Colors.amber, size: 14),
+                      const SizedBox(width: 8),
+                      Text(
+                        _checkExpiryRunning ? 'Récupération des dates en cours…' : '🔍 Relancer Check Expiry (dates inconnues)',
+                        style: const TextStyle(color: Colors.amber, fontSize: 11),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
 
             if (_foundHits.isNotEmpty) ...[
               const SizedBox(height: 8),

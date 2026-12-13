@@ -5,6 +5,7 @@ import '../services/translations.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
+import '../services/scanner_service.dart';
 
 class ThreadScreen extends StatefulWidget {
   final String server;
@@ -42,6 +43,8 @@ class ThreadScreen extends StatefulWidget {
 
 class _ThreadScreenState extends State<ThreadScreen> {
   int _threads = 10;
+  int _timeout = 12;
+  int _retries = 1;
   late bool _telegramEnabled;
   final _tgTokenCtrl = TextEditingController();
   final _tgChatCtrl = TextEditingController();
@@ -288,6 +291,57 @@ class _ThreadScreenState extends State<ThreadScreen> {
               ],
             ),
 
+            const SizedBox(height: 16),
+
+            // ── Timeout réseau ────────────────────────────────
+            Row(children: [
+              const Icon(Icons.timer_outlined, color: Colors.orangeAccent, size: 14),
+              const SizedBox(width: 6),
+              Text('Timeout réseau', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text('${_timeout}s', style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+            ]),
+            Slider(
+              value: _timeout.toDouble(),
+              min: 8, max: 30, divisions: 11,
+              activeColor: Colors.orangeAccent,
+              inactiveColor: Colors.white12,
+              onChanged: (v) => setState(() => _timeout = v.round()),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [8, 12, 20, 30].map((n) => GestureDetector(
+                onTap: () => setState(() => _timeout = n),
+                child: Text('${n}s', style: TextStyle(fontSize: 10, color: _timeout == n ? Colors.orangeAccent : Colors.white38)),
+              )).toList(),
+            ),
+
+            const SizedBox(height: 14),
+
+            // ── Retries par combo ─────────────────────────────
+            Row(children: [
+              const Icon(Icons.replay_outlined, color: Colors.purpleAccent, size: 14),
+              const SizedBox(width: 6),
+              Text('Retries par T/O', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text('×$_retries', style: const TextStyle(color: Colors.purpleAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+            ]),
+            Slider(
+              value: _retries.toDouble(),
+              min: 1, max: 3, divisions: 2,
+              activeColor: Colors.purpleAccent,
+              inactiveColor: Colors.white12,
+              onChanged: (v) => setState(() => _retries = v.round()),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _retryLabel(1, '1 × (défaut)'),
+                _retryLabel(2, '2 × (lent)'),
+                _retryLabel(3, '3 × (très lent)'),
+              ],
+            ),
+
             const SizedBox(height: 20),
 
             // ── Mode telegram ─────────────────────────────────
@@ -328,6 +382,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: () {
+                    ScannerService.networkTimeoutSec = _timeout;
+                    ScannerService.macRetryCount = _retries;
                     Navigator.push(context, MaterialPageRoute(
                       builder: (_) => DashboardScreen(
                         server: widget.server,
@@ -425,6 +481,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    ScannerService.networkTimeoutSec = 3; // extrême = timeout minimal
+    ScannerService.macRetryCount = 1;
     Navigator.push(context, MaterialPageRoute(
       builder: (_) => DashboardScreen(
         server: widget.server,
@@ -443,6 +501,14 @@ class _ThreadScreenState extends State<ThreadScreen> {
         forcedUaName: widget.forcedUaName,
       ),
     ));
+  }
+
+  Widget _retryLabel(int n, String label) {
+    final sel = _retries == n;
+    return GestureDetector(
+      onTap: () => setState(() => _retries = n),
+      child: Text(label, style: TextStyle(fontSize: 10, color: sel ? Colors.purpleAccent : Colors.white38, fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
+    );
   }
 
   Widget _threadPreset(int n, String label) {
