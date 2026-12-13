@@ -394,7 +394,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const Text('v6.6.20',
                   style: TextStyle(color: Colors.white54, fontSize: 13)),
                 const SizedBox(height: 2),
-                Text('by Yanni • MAG / Xtream / M3U',
+                Text('by PRL • MAG / Xtream / M3U',
                   style: TextStyle(color: Colors.white38, fontSize: 10)),
               ]),
             ),
