@@ -90,8 +90,8 @@ class ServerInfo {
 }
 
 class ServerInfoService {
-  static const _timeout       = Duration(seconds: 15);
-  static const _timeoutFast   = Duration(seconds: 8);  // geo, DNS
+  static const _timeout       = Duration(seconds: 6);  // réduit de 15 → 6
+  static const _timeoutFast   = Duration(seconds: 4);  // réduit de 8 → 4
 
   // ── Cache 1 heure ─────────────────────────────────────────────────────────
   static final Map<String, ServerInfo> _cache = {};
@@ -284,7 +284,7 @@ class ServerInfoService {
         if (!found) {
           try {
             final apiUrl = '$serverUrl/api/index.php?username=&password=&action=get_vod_info';
-            final apiRes = await http.get(Uri.parse(apiUrl)).timeout(const Duration(seconds: 8));
+            final apiRes = await http.get(Uri.parse(apiUrl)).timeout(const Duration(seconds: 4));
             if (apiRes.statusCode == 200) {
               try {
                 final j = jsonDecode(apiRes.body);
@@ -497,7 +497,7 @@ class ServerInfoService {
           final vUrl = '$serverUrl$activePortalPath?action=handshake&type=stb&token=&JsHttpRequest=1-xml';
           final vRes = await http.get(Uri.parse(vUrl),
               headers: {'User-Agent': magUas['MAG254']!})
-              .timeout(const Duration(seconds: 5));
+              .timeout(const Duration(seconds: 3));
           if (vRes.statusCode == 200) {
             final j = jsonDecode(vRes.body) as Map<String, dynamic>? ?? {};
             final js = j['js'] as Map<String, dynamic>? ?? {};
@@ -512,15 +512,17 @@ class ServerInfoService {
     }
 
     // Test UA en parallèle pour tout type de serveur détecté
-    // GET (pas HEAD) : beaucoup de portails Stalker rejettent HEAD sur .php
-    if (isStalkerCompat || isXtreamCompat) {
+    // Skip si le serveur n'a jamais répondu (httpStatus == 0 ET latencyMs hors norme)
+    // → évite 24 × 5s sur des serveurs muets
+    final serverUnreachable = httpStatus == 0 && latencyMs > 11000;
+    if (!serverUnreachable && (isStalkerCompat || isXtreamCompat)) {
       await Future.wait(magUas.entries.map((entry) async {
         final sw2 = Stopwatch()..start();
         try {
           final r = await http.get(
             Uri.parse('$serverUrl$activePortalPath'),
             headers: {'User-Agent': entry.value},
-          ).timeout(const Duration(seconds: 8));
+          ).timeout(const Duration(seconds: 5));
           sw2.stop();
           uaCompat[entry.key] = r.statusCode;
           uaLatency[entry.key] = sw2.elapsedMilliseconds;
@@ -632,9 +634,9 @@ class ServerInfoService {
         try {
           final fetches = await Future.wait([
             http.get(Uri.parse('$origin$baseSuffix/c/version.js'), headers: hdr)
-                .timeout(const Duration(seconds: 4)),
+                .timeout(const Duration(seconds: 3)),
             http.get(Uri.parse('$origin$baseSuffix/c/xpcom.common.js'), headers: hdr)
-                .timeout(const Duration(seconds: 4)),
+                .timeout(const Duration(seconds: 3)),
           ]);
           final vjsOk = fetches[0].statusCode == 200;
           final xpcomOk = fetches[1].statusCode == 200;
@@ -658,7 +660,7 @@ class ServerInfoService {
           String portalPath = defaultPortalPath;
           try {
             final tr = await http.get(Uri.parse('$origin$baseSuffix/c/'), headers: hdr)
-                .timeout(const Duration(seconds: 3));
+                .timeout(const Duration(seconds: 2));
             if (tr.body.contains('<title>')) {
               final title = tr.body
                   .split('<title>')[1]
@@ -704,11 +706,11 @@ class ServerInfoService {
           final handshakes = await Future.wait([
             http.get(Uri.parse('$origin$path?action=handshake&type=stb&token=&JsHttpRequest=1-xml'),
                     headers: hdr)
-                .timeout(const Duration(seconds: 5))
+                .timeout(const Duration(seconds: 3))
                 .catchError((_) => http.Response('', 0)),
             http.get(Uri.parse('$origin$path?action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$ts'),
                     headers: hdr)
-                .timeout(const Duration(seconds: 5))
+                .timeout(const Duration(seconds: 3))
                 .catchError((_) => http.Response('', 0)),
           ]);
           for (final r in handshakes) {
@@ -782,7 +784,7 @@ class ServerInfoService {
             Uri.parse('https://urlscan.io/api/v1/search/?q=domain:$host&size=50'),
             headers: {'Accept': 'application/json'},
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 7));
       if (resp.statusCode != 200) return {};
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
       final rawResults = data['results'];

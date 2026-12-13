@@ -101,6 +101,7 @@ class _SourceScreenState extends State<SourceScreen> {
   List<UrlScanResult> _foundUrls = [];
   bool _isLoading = false;
   bool _isAnalyzing = false;
+  int _analysisGeneration = 0; // incrémenté pour annuler l'analyse en cours
   ServerInfo? _serverInfo;
   final _scanner = ScannerService();
 
@@ -348,38 +349,44 @@ class _SourceScreenState extends State<SourceScreen> {
   void _unfocus() => FocusScope.of(context).requestFocus(FocusNode());
 
   // ── Analyse serveur ───────────────────────────────────────────
+  void _cancelAnalysis() {
+    setState(() { _analysisGeneration++; _isAnalyzing = false; });
+  }
+
   Future<void> _analyzeServer() async {
     final url = _serverCtrl.text.trim();
     if (url.isEmpty) return;
     _unfocus();
     ServerInfoService.invalidateCache(url); // toujours forcer un résultat frais
+    final gen = ++_analysisGeneration;
     setState(() { _isAnalyzing = true; _serverInfo = null; });
     try {
-      final info = await ServerInfoService.analyze(url);
-      if (mounted) {
-        setState(() { _serverInfo = info; _isAnalyzing = false; });
-        _autoFillFavoriteFromAnalysis(url, info);
-        // Sauver le meilleur UA pour ce serveur → utilisé en priorité au scan
-        if (info.uaCompatibility.isNotEmpty) {
-          var greenEntry = info.uaCompatibility.entries.firstWhere(
-            (e) => e.value == 200 || e.value == 512 || (e.value > 0 && e.value < 400),
+      // Timeout global 20 s : évite les serveurs qui bloquent indéfiniment
+      final info = await ServerInfoService.analyze(url)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted || _analysisGeneration != gen) return;
+      setState(() { _serverInfo = info; _isAnalyzing = false; });
+      _autoFillFavoriteFromAnalysis(url, info);
+      // Sauver le meilleur UA pour ce serveur → utilisé en priorité au scan
+      if (info.uaCompatibility.isNotEmpty) {
+        var greenEntry = info.uaCompatibility.entries.firstWhere(
+          (e) => e.value == 200 || e.value == 512 || (e.value > 0 && e.value < 400),
+          orElse: () => const MapEntry('', 0),
+        );
+        // Fallback : 401/403 = serveur répond (Stalker requiert auth)
+        if (greenEntry.key.isEmpty) {
+          greenEntry = info.uaCompatibility.entries.firstWhere(
+            (e) => e.value == 401 || e.value == 403,
             orElse: () => const MapEntry('', 0),
           );
-          // Fallback : 401/403 = serveur répond (Stalker requiert auth)
-          if (greenEntry.key.isEmpty) {
-            greenEntry = info.uaCompatibility.entries.firstWhere(
-              (e) => e.value == 401 || e.value == 403,
-              orElse: () => const MapEntry('', 0),
-            );
-          }
-          if (greenEntry.key.isNotEmpty) {
-            final host = Uri.tryParse(url.startsWith('http') ? url : 'http://$url')?.host ?? '';
-            if (host.isNotEmpty) ScannerService.saveBestUa(host, greenEntry.key);
-          }
+        }
+        if (greenEntry.key.isNotEmpty) {
+          final host = Uri.tryParse(url.startsWith('http') ? url : 'http://$url')?.host ?? '';
+          if (host.isNotEmpty) ScannerService.saveBestUa(host, greenEntry.key);
         }
       }
     } catch (_) {
-      if (mounted) setState(() => _isAnalyzing = false);
+      if (mounted && _analysisGeneration == gen) setState(() => _isAnalyzing = false);
     }
   }
 
@@ -1033,17 +1040,29 @@ class _SourceScreenState extends State<SourceScreen> {
                         Row(children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: serverFilled && !_isAnalyzing ? _analyzeServer : null,
+                              onPressed: _isAnalyzing
+                                  ? _cancelAnalysis
+                                  : (serverFilled ? _analyzeServer : null),
                               icon: _isAnalyzing
-                                  ? const SizedBox(width: 15, height: 15,
-                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent))
+                                  ? const Icon(Icons.close, size: 17, color: Colors.orangeAccent)
                                   : const Icon(Icons.search, size: 17),
-                              label: Text(_isAnalyzing ? 'Analyse...' : 'Analyser',
-                                  style: const TextStyle(fontSize: 13)),
+                              label: Row(mainAxisSize: MainAxisSize.min, children: [
+                                if (_isAnalyzing) ...[
+                                  const SizedBox(width: 10, height: 10,
+                                      child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.orangeAccent)),
+                                  const SizedBox(width: 6),
+                                  const Text('Annuler', style: TextStyle(fontSize: 13, color: Colors.orangeAccent)),
+                                ] else
+                                  const Text('Analyser', style: TextStyle(fontSize: 13)),
+                              ]),
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.cyanAccent,
-                                side: BorderSide(color: Colors.cyanAccent.withValues(alpha: serverFilled ? 0.5 : 0.2)),
-                                backgroundColor: Colors.cyanAccent.withValues(alpha: serverFilled ? 0.07 : 0.0),
+                                foregroundColor: _isAnalyzing ? Colors.orangeAccent : Colors.cyanAccent,
+                                side: BorderSide(color: _isAnalyzing
+                                    ? Colors.orangeAccent.withValues(alpha: 0.6)
+                                    : Colors.cyanAccent.withValues(alpha: serverFilled ? 0.5 : 0.2)),
+                                backgroundColor: _isAnalyzing
+                                    ? Colors.orange.withValues(alpha: 0.06)
+                                    : Colors.cyanAccent.withValues(alpha: serverFilled ? 0.07 : 0.0),
                                 padding: const EdgeInsets.symmetric(vertical: 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
