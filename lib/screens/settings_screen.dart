@@ -1,0 +1,542 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../services/scanner_service.dart';
+import '../services/translations.dart';
+
+// ── Clés SharedPreferences ────────────────────────────────────────────────────
+class ShammaSettings {
+  static const kThreads    = 'shamma_default_threads';
+  static const kTimeout    = 'shamma_timeout_sec';
+  static const kRetries    = 'shamma_retry_count';
+  static const kName       = 'shamma_scanner_name';
+  static const kStealth    = 'shamma_stealth_mode';
+  static const kStealthMin = 'shamma_stealth_min_ms';
+  static const kStealthMax = 'shamma_stealth_max_ms';
+  static const kAntiBan    = 'shamma_anti_ban';
+  static const kProxyProto = 'shamma_proxy_protocol';
+
+  static Future<Map<String, dynamic>> load() async {
+    final p = await SharedPreferences.getInstance();
+    return {
+      kThreads:    p.getInt(kThreads)    ?? 10,
+      kTimeout:    p.getInt(kTimeout)    ?? 12,
+      kRetries:    p.getInt(kRetries)    ?? 1,
+      kName:       p.getString(kName)    ?? 'Papy Gogo',
+      kStealth:    p.getBool(kStealth)   ?? false,
+      kStealthMin: p.getInt(kStealthMin) ?? 300,
+      kStealthMax: p.getInt(kStealthMax) ?? 1500,
+      kAntiBan:    p.getBool(kAntiBan)   ?? true,
+      kProxyProto: p.getString(kProxyProto) ?? 'auto',
+    };
+  }
+
+  static Future<void> save(Map<String, dynamic> s) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(kThreads,       s[kThreads]);
+    await p.setInt(kTimeout,       s[kTimeout]);
+    await p.setInt(kRetries,       s[kRetries]);
+    await p.setString(kName,       s[kName]);
+    await p.setBool(kStealth,      s[kStealth]);
+    await p.setInt(kStealthMin,    s[kStealthMin]);
+    await p.setInt(kStealthMax,    s[kStealthMax]);
+    await p.setBool(kAntiBan,      s[kAntiBan]);
+    await p.setString(kProxyProto, s[kProxyProto]);
+  }
+
+  // Applique les valeurs aux statics ScannerService
+  static void apply(Map<String, dynamic> s) {
+    ScannerService.networkTimeoutSec  = s[kTimeout];
+    ScannerService.macRetryCount      = s[kRetries];
+    ScannerService.stealthMode        = s[kStealth];
+    ScannerService.stealthDelayMinMs  = s[kStealthMin];
+    ScannerService.stealthDelayMaxMs  = s[kStealthMax];
+    ScannerService.antiBanEnabled     = s[kAntiBan];
+  }
+}
+
+// ── SettingsScreen ────────────────────────────────────────────────────────────
+class SettingsScreen extends StatefulWidget {
+  final String language;
+  const SettingsScreen({super.key, required this.language});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _loaded = false;
+
+  int    _threads    = 10;
+  int    _timeout    = 12;
+  int    _retries    = 1;
+  String _name       = 'Papy Gogo';
+  bool   _stealth    = false;
+  int    _stealthMin = 300;
+  int    _stealthMax = 1500;
+  bool   _antiBan    = true;
+  String _proxyProto = 'auto';
+
+  final _nameCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSettings() async {
+    final s = await ShammaSettings.load();
+    if (!mounted) return;
+    setState(() {
+      _threads    = s[ShammaSettings.kThreads];
+      _timeout    = s[ShammaSettings.kTimeout];
+      _retries    = s[ShammaSettings.kRetries];
+      _name       = s[ShammaSettings.kName];
+      _stealth    = s[ShammaSettings.kStealth];
+      _stealthMin = s[ShammaSettings.kStealthMin];
+      _stealthMax = s[ShammaSettings.kStealthMax];
+      _antiBan    = s[ShammaSettings.kAntiBan];
+      _proxyProto = s[ShammaSettings.kProxyProto];
+      _nameCtrl.text = _name;
+      _loaded = true;
+    });
+  }
+
+  Future<void> _save() async {
+    _name = _nameCtrl.text.trim().isEmpty ? 'Papy Gogo' : _nameCtrl.text.trim();
+    final s = {
+      ShammaSettings.kThreads:    _threads,
+      ShammaSettings.kTimeout:    _timeout,
+      ShammaSettings.kRetries:    _retries,
+      ShammaSettings.kName:       _name,
+      ShammaSettings.kStealth:    _stealth,
+      ShammaSettings.kStealthMin: _stealthMin,
+      ShammaSettings.kStealthMax: _stealthMax,
+      ShammaSettings.kAntiBan:    _antiBan,
+      ShammaSettings.kProxyProto: _proxyProto,
+    };
+    await ShammaSettings.save(s);
+    ShammaSettings.apply(s);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('✅ Paramètres sauvegardés'),
+        backgroundColor: Color(0xFF1a2a1a),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _reset() async {
+    final p = await SharedPreferences.getInstance();
+    for (final k in [
+      ShammaSettings.kThreads, ShammaSettings.kTimeout, ShammaSettings.kRetries,
+      ShammaSettings.kName, ShammaSettings.kStealth, ShammaSettings.kStealthMin,
+      ShammaSettings.kStealthMax, ShammaSettings.kAntiBan, ShammaSettings.kProxyProto,
+    ]) { await p.remove(k); }
+    if (!mounted) return;
+    setState(() {
+      _threads = 10; _timeout = 12; _retries = 1; _name = 'Papy Gogo';
+      _stealth = false; _stealthMin = 300; _stealthMax = 1500;
+      _antiBan = true; _proxyProto = 'auto';
+      _nameCtrl.text = _name;
+    });
+    ShammaSettings.apply({
+      ShammaSettings.kTimeout: 12, ShammaSettings.kRetries: 1,
+      ShammaSettings.kStealth: false, ShammaSettings.kStealthMin: 300,
+      ShammaSettings.kStealthMax: 1500, ShammaSettings.kAntiBan: true,
+    });
+  }
+
+  // ── Build ─────────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) {
+      return const Scaffold(
+        backgroundColor: Color(0xFF06060f),
+        body: Center(child: CircularProgressIndicator(color: Colors.cyanAccent)),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF06060f),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0a0a1a),
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white70, size: 20),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Row(children: [
+          Icon(Icons.settings, color: Colors.cyanAccent, size: 20),
+          SizedBox(width: 10),
+          Text('Settings', style: TextStyle(
+            color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18,
+            letterSpacing: 0.5,
+          )),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: _reset,
+            child: const Text('Reset', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+          ),
+        ],
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: Color(0xFF1a1a3a)),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        children: [
+          _section('SCANNER DEFAULTS', Colors.amberAccent),
+          const SizedBox(height: 8),
+          _settingRow(
+            icon: Icons.tune,
+            iconColor: Colors.cyanAccent,
+            title: 'Default Threads',
+            subtitle: 'Number of concurrent threads',
+            trailing: _cycleBadge('$_threads', onTap: () => setState(() {
+              _threads = _threads >= 50 ? 5 : (_threads < 10 ? 10 : (_threads < 20 ? 20 : (_threads < 30 ? 30 : (_threads < 50 ? 50 : 5))));
+            })),
+          ),
+          const SizedBox(height: 8),
+          _settingRow(
+            icon: Icons.timer_outlined,
+            iconColor: Colors.orangeAccent,
+            title: 'Connection Timeout',
+            subtitle: 'Timeout in seconds',
+            trailing: _cycleBadge('${_timeout}s', onTap: () => setState(() {
+              const steps = [8, 10, 12, 15, 20, 25, 30];
+              final i = steps.indexOf(_timeout);
+              _timeout = steps[(i + 1) % steps.length];
+            })),
+          ),
+          const SizedBox(height: 8),
+          _settingRow(
+            icon: Icons.replay,
+            iconColor: Colors.purpleAccent,
+            title: 'Mac Retries',
+            subtitle: 'Retry on timeout',
+            trailing: _cycleBadge(_retries == 1 ? '1× (défaut)' : _retries == 2 ? '2× (lent)' : '3× (très lent)',
+              onTap: () => setState(() => _retries = _retries >= 3 ? 1 : _retries + 1)),
+          ),
+          const SizedBox(height: 8),
+          _settingRow(
+            icon: Icons.person_outline,
+            iconColor: Colors.tealAccent,
+            title: 'Default Pseudo',
+            subtitle: 'Your scanner name',
+            trailing: null,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
+            child: _card(
+              child: TextField(
+                controller: _nameCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'Ex: Papy Gogo',
+                  hintStyle: const TextStyle(color: Colors.white38),
+                  filled: true,
+                  fillColor: const Color(0xFF0d0d20),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: Color(0xFF2a2a4a)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: Color(0xFF2a2a4a)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: Colors.cyanAccent),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  prefixIcon: const Icon(Icons.badge_outlined, color: Colors.tealAccent, size: 18),
+                ),
+                onChanged: (v) => _name = v,
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+          _section('SECURITY', Colors.greenAccent),
+          const SizedBox(height: 8),
+
+          // Stealth Mode
+          GestureDetector(
+            onTap: () => setState(() => _stealth = !_stealth),
+            child: _card(
+              color: _stealth ? const Color(0xFF0a1a0a) : null,
+              border: _stealth ? Colors.greenAccent.withValues(alpha: 0.5) : null,
+              child: Row(children: [
+                Icon(Icons.visibility_off,
+                  color: _stealth ? Colors.greenAccent : Colors.white38, size: 20),
+                const SizedBox(width: 12),
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Stealth Mode', style: TextStyle(
+                      color: _stealth ? Colors.greenAccent : Colors.white,
+                      fontWeight: FontWeight.w600,
+                    )),
+                    const Text('Header rotation + jitter delay',
+                      style: TextStyle(color: Colors.white38, fontSize: 11)),
+                  ],
+                )),
+                _badgeText(_stealth ? 'Active' : 'Off',
+                  color: _stealth ? Colors.greenAccent : Colors.white30),
+              ]),
+            ),
+          ),
+          if (_stealth) ...[
+            const SizedBox(height: 6),
+            _card(child: Column(children: [
+              _sliderRow(
+                label: 'Délai min',
+                value: _stealthMin.toDouble(),
+                min: 100, max: 2000, divisions: 19,
+                display: '${_stealthMin}ms',
+                color: Colors.greenAccent,
+                onChanged: (v) => setState(() {
+                  _stealthMin = v.round();
+                  if (_stealthMin >= _stealthMax) _stealthMax = _stealthMin + 300;
+                }),
+              ),
+              const Divider(color: Color(0xFF1a2a1a), height: 1),
+              _sliderRow(
+                label: 'Délai max (jitter)',
+                value: _stealthMax.toDouble(),
+                min: 500, max: 5000, divisions: 18,
+                display: '${_stealthMax}ms',
+                color: Colors.greenAccent,
+                onChanged: (v) => setState(() {
+                  _stealthMax = v.round();
+                  if (_stealthMax <= _stealthMin) _stealthMin = (_stealthMax - 300).clamp(100, 4500);
+                }),
+              ),
+            ])),
+          ],
+          const SizedBox(height: 8),
+
+          // Anti-Ban
+          GestureDetector(
+            onTap: () => setState(() => _antiBan = !_antiBan),
+            child: _card(
+              color: _antiBan ? const Color(0xFF0a0e1a) : null,
+              border: _antiBan ? Colors.cyanAccent.withValues(alpha: 0.3) : null,
+              child: Row(children: [
+                Icon(Icons.shield_outlined,
+                  color: _antiBan ? Colors.cyanAccent : Colors.white38, size: 20),
+                const SizedBox(width: 12),
+                const Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Anti-Ban', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    Text('Ban detection + smart recovery',
+                      style: TextStyle(color: Colors.white38, fontSize: 11)),
+                  ],
+                )),
+                Switch(
+                  value: _antiBan,
+                  onChanged: (v) => setState(() => _antiBan = v),
+                  activeColor: Colors.cyanAccent,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          // Proxy Protocol
+          _settingRow(
+            icon: Icons.language,
+            iconColor: Colors.blueAccent,
+            title: 'Proxy Protocol',
+            subtitle: 'Default proxy type',
+            trailing: GestureDetector(
+              onTap: () {
+                const opts = ['auto', 'http', 'socks4', 'socks5'];
+                final i = opts.indexOf(_proxyProto);
+                setState(() => _proxyProto = opts[(i + 1) % opts.length]);
+              },
+              child: _badgeText(
+                _proxyProto == 'auto' ? 'Auto Detect' : _proxyProto.toUpperCase(),
+                color: Colors.blueAccent,
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+          _section('ABOUT', Colors.purpleAccent),
+          const SizedBox(height: 8),
+          _card(child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(children: [
+                const Text('⚡ SHAMMA SCANNER',
+                  style: TextStyle(
+                    color: Colors.cyanAccent,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                    letterSpacing: 2,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text('v6.6.20',
+                  style: TextStyle(color: Colors.white54, fontSize: 13)),
+                const SizedBox(height: 2),
+                Text('by Yanni • MAG / Xtream / M3U',
+                  style: TextStyle(color: Colors.white38, fontSize: 10)),
+              ]),
+            ),
+          )),
+
+          const SizedBox(height: 28),
+          // Bouton Sauvegarder
+          GestureDetector(
+            onTap: _save,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF0066cc), Color(0xFF00aaff)],
+                ),
+                borderRadius: BorderRadius.circular(10),
+                boxShadow: [BoxShadow(
+                  color: Colors.cyanAccent.withValues(alpha: 0.2),
+                  blurRadius: 12, offset: const Offset(0, 4),
+                )],
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.save_outlined, color: Colors.white, size: 18),
+                  SizedBox(width: 10),
+                  Text('Sauvegarder', style: TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold,
+                    fontSize: 15, letterSpacing: 0.8,
+                  )),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  // ── Helpers visuels ───────────────────────────────────────────────────────
+
+  Widget _section(String label, Color color) => Padding(
+    padding: const EdgeInsets.only(left: 2, bottom: 2),
+    child: Text(label, style: TextStyle(
+      color: color, fontWeight: FontWeight.bold,
+      fontSize: 12, letterSpacing: 1.6,
+    )),
+  );
+
+  Widget _card({Widget? child, Color? color, Color? border}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    decoration: BoxDecoration(
+      color: color ?? const Color(0xFF0e0e22),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: border ?? const Color(0xFF1e1e38)),
+    ),
+    child: child,
+  );
+
+  Widget _settingRow({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required Widget? trailing,
+  }) => _card(child: Row(children: [
+    Container(
+      width: 32, height: 32,
+      decoration: BoxDecoration(
+        color: iconColor.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Icon(icon, color: iconColor, size: 17),
+    ),
+    const SizedBox(width: 12),
+    Expanded(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+        Text(subtitle, style: const TextStyle(color: Colors.white38, fontSize: 10)),
+      ],
+    )),
+    if (trailing != null) trailing,
+  ]));
+
+  Widget _cycleBadge(String label, {required VoidCallback onTap}) => GestureDetector(
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0a0a1e),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xFF2a2a50)),
+      ),
+      child: Text(label, style: const TextStyle(
+        color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 12,
+      )),
+    ),
+  );
+
+  Widget _badgeText(String label, {required Color color}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    decoration: BoxDecoration(
+      color: const Color(0xFF0a0a1e),
+      borderRadius: BorderRadius.circular(6),
+      border: Border.all(color: color.withValues(alpha: 0.4)),
+    ),
+    child: Text(label, style: TextStyle(
+      color: color, fontWeight: FontWeight.bold, fontSize: 12,
+    )),
+  );
+
+  Widget _sliderRow({
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required String display,
+    required Color color,
+    required ValueChanged<double> onChanged,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Column(children: [
+      Row(children: [
+        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        const Spacer(),
+        Text(display, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12)),
+      ]),
+      SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 2,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+        ),
+        child: Slider(
+          value: value, min: min, max: max, divisions: divisions,
+          activeColor: color, inactiveColor: Colors.white10,
+          onChanged: onChanged,
+        ),
+      ),
+    ]),
+  );
+}

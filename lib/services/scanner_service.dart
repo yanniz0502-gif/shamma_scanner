@@ -33,6 +33,10 @@ class ScannerService {
   /// Délai maximum entre requêtes en mode stealth (ms, inclut le jitter).
   static int stealthDelayMaxMs = 1500;
 
+  // ── Anti-Ban ──────────────────────────────────────────────────────────────
+  /// Si true : rotation d'UA + cooldown sur erreur 429/403.
+  static bool antiBanEnabled = true;
+
   // ── Mémoire session ─────────────────────────────────────────────────────
   /// Meilleur UA par hôte serveur (persisté dans SharedPreferences)
   static final Map<String, String> _bestUaByServer = {};

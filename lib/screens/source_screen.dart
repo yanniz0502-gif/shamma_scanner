@@ -19,6 +19,7 @@ import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import '../services/scanner_service.dart';
+import 'settings_screen.dart';
 
 // ── Modèle favori ─────────────────────────────────────────────────────────────
 class FavoriteServer {
@@ -111,6 +112,17 @@ class _SourceScreenState extends State<SourceScreen> {
   void initState() {
     super.initState();
     _loadFavorites();
+    _applyPersistedSettings();
+  }
+
+  Future<void> _applyPersistedSettings() async {
+    final s = await ShammaSettings.load();
+    if (!mounted) return;
+    final savedName = s[ShammaSettings.kName] as String;
+    if (savedName.isNotEmpty) {
+      setState(() => _nameCtrl.text = savedName);
+    }
+    ShammaSettings.apply(s);
   }
 
   @override
@@ -668,7 +680,26 @@ class _SourceScreenState extends State<SourceScreen> {
       onTap: _unfocus,
       child: Scaffold(
         resizeToAvoidBottomInset: false,
-        appBar: AppBar(title: Text(t('server_source'))),
+        appBar: AppBar(
+          title: Text(t('server_source')),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.settings_outlined),
+              tooltip: 'Paramètres',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => SettingsScreen(language: widget.language),
+              )).then((_) {
+                // Recharger le nom sauvegardé si modifié dans les settings
+                SharedPreferences.getInstance().then((p) {
+                  final saved = p.getString(ShammaSettings.kName) ?? '';
+                  if (saved.isNotEmpty && mounted) {
+                    setState(() => _nameCtrl.text = saved);
+                  }
+                });
+              }),
+            ),
+          ],
+        ),
         body: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16.0),

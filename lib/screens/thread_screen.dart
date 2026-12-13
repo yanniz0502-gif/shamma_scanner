@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
+import 'settings_screen.dart';
 import '../widgets/info_row.dart';
 import '../services/translations.dart';
 import '../services/ai_manager.dart';
@@ -56,6 +57,20 @@ class _ThreadScreenState extends State<ThreadScreen> {
   void initState() {
     super.initState();
     _telegramEnabled = widget.telegram.enabled;
+    _loadSavedDefaults();
+  }
+
+  Future<void> _loadSavedDefaults() async {
+    final s = await ShammaSettings.load();
+    if (!mounted) return;
+    setState(() {
+      _threads    = s[ShammaSettings.kThreads];
+      _timeout    = s[ShammaSettings.kTimeout];
+      _retries    = s[ShammaSettings.kRetries];
+      _stealth    = s[ShammaSettings.kStealth];
+      _stealthMin = s[ShammaSettings.kStealthMin];
+      _stealthMax = s[ShammaSettings.kStealthMax];
+    });
   }
 
   @override
