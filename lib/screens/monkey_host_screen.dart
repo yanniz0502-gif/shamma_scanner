@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/server_info_service.dart';
 import '../services/scanner_service.dart';
@@ -30,6 +31,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
 
   late final AnimationController _pulseCtrl;
   late final Animation<double> _pulse;
+  late final AnimationController _radarCtrl;
 
   @override
   void initState() {
@@ -38,12 +40,14 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
       vsync: this, duration: const Duration(milliseconds: 900),
     )..repeat(reverse: true);
     _pulse = Tween<double>(begin: 0.4, end: 1.0).animate(_pulseCtrl);
+    _radarCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
     _runProbe();
   }
 
   @override
   void dispose() {
     _pulseCtrl.dispose();
+    _radarCtrl.dispose();
     super.dispose();
   }
 
@@ -176,12 +180,27 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
       borderRadius: BorderRadius.circular(10),
       border: Border.all(color: const Color(0xFF1e1e38)),
     ),
-    child: Column(children: [
-      _stepRow(1, '[1/3] Extraction IP via API (ports directs)'),
-      const SizedBox(height: 10),
-      _stepRow(2, '[2/3] Suivi des redirects HTTP (CDN)'),
-      const SizedBox(height: 10),
-      _stepRow(3, '[3/3] Détection type panel'),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      // Radar animé (visible pendant l'analyse)
+      if (_step > 0 && _step < 4) ...[
+        SizedBox(
+          width: 76, height: 76,
+          child: AnimatedBuilder(
+            animation: _radarCtrl,
+            builder: (_, __) => CustomPaint(
+              painter: _RadarPainter(_radarCtrl.value, _step),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+      ],
+      Expanded(child: Column(children: [
+        _stepRow(1, '[1/3] Extraction IP via API'),
+        const SizedBox(height: 10),
+        _stepRow(2, '[2/3] Suivi redirects HTTP (CDN)'),
+        const SizedBox(height: 10),
+        _stepRow(3, '[3/3] Détection type panel'),
+      ])),
     ]),
   );
 
@@ -450,4 +469,63 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
     if (code < 500) return Colors.orangeAccent;
     return Colors.redAccent;
   }
+}
+
+class _RadarPainter extends CustomPainter {
+  final double t;
+  final int step;
+  _RadarPainter(this.t, this.step);
+
+  static const _cyan = Color(0xFF00d4ff);
+  static const _grid = Color(0xFF1a1a3a);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2 - 1;
+
+    final gridPaint = Paint()..color = _grid..strokeWidth = 0.8..style = PaintingStyle.stroke;
+    // Concentric rings
+    canvas.drawCircle(c, r, gridPaint);
+    canvas.drawCircle(c, r * 0.65, gridPaint);
+    canvas.drawCircle(c, r * 0.33, gridPaint);
+    // Cross hairs
+    canvas.drawLine(Offset(c.dx, c.dy - r), Offset(c.dx, c.dy + r), gridPaint);
+    canvas.drawLine(Offset(c.dx - r, c.dy), Offset(c.dx + r, c.dy), gridPaint);
+
+    // Sweep sector
+    final sweepStart = t * 2 * math.pi - 1.2;
+    final sweepPath = Paint()
+      ..shader = RadialGradient(colors: [
+        _cyan.withValues(alpha: 0.5),
+        _cyan.withValues(alpha: 0.0),
+      ]).createShader(Rect.fromCircle(center: c, radius: r))
+      ..style = PaintingStyle.fill;
+    canvas.drawArc(Rect.fromCircle(center: c, radius: r), sweepStart, 1.2, true, sweepPath);
+
+    // Sweep leading edge line
+    final edgeX = c.dx + r * math.cos(sweepStart + 1.2);
+    final edgeY = c.dy + r * math.sin(sweepStart + 1.2);
+    canvas.drawLine(c, Offset(edgeX, edgeY),
+        Paint()..color = _cyan.withValues(alpha: 0.8)..strokeWidth = 1.0);
+
+    // Center dot
+    canvas.drawCircle(c, 3, Paint()..color = _cyan);
+
+    // Blips per step
+    if (step >= 1) _drawBlip(canvas, c, r, 0.45, -0.35, const Color(0xFF39e070));
+    if (step >= 2) _drawBlip(canvas, c, r, -0.5, 0.45, const Color(0xFFFFB340));
+    if (step >= 3) _drawBlip(canvas, c, r, 0.25, 0.55, _cyan);
+  }
+
+  void _drawBlip(Canvas canvas, Offset c, double r, double dx, double dy, Color col) {
+    final pos = Offset(c.dx + r * dx, c.dy + r * dy);
+    canvas.drawCircle(pos, 2.5,
+        Paint()..color = col.withValues(alpha: 0.9)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2));
+    canvas.drawCircle(pos, 1.5, Paint()..color = col);
+  }
+
+  @override
+  bool shouldRepaint(_RadarPainter old) => true;
 }

@@ -88,7 +88,11 @@ class SourceScreen extends StatefulWidget {
   State<SourceScreen> createState() => _SourceScreenState();
 }
 
-class _SourceScreenState extends State<SourceScreen> {
+class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderStateMixin {
+  late final AnimationController _radarAnim = AnimationController(
+    vsync: this, duration: const Duration(seconds: 4),
+  )..repeat();
+
   final _serverCtrl = TextEditingController();
   final _nameCtrl   = TextEditingController(text: 'Papy Gogo');
   final _userCtrl   = TextEditingController();
@@ -129,6 +133,7 @@ class _SourceScreenState extends State<SourceScreen> {
 
   @override
   void dispose() {
+    _radarAnim.dispose();
     _serverCtrl.dispose();
     _nameCtrl.dispose();
     _userCtrl.dispose();
@@ -764,7 +769,10 @@ class _SourceScreenState extends State<SourceScreen> {
                           colors: [Color(0xFF00d4ff), Color(0xFF7B2FBE)],
                         ),
                       ),
-                      child: const Icon(Icons.radar, color: Colors.white, size: 22),
+                      child: RotationTransition(
+                        turns: _radarAnim,
+                        child: const Icon(Icons.radar, color: Colors.white, size: 22),
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(

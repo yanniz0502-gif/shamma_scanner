@@ -1500,6 +1500,28 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     ]);
                   }),
                 ),
+                // ── Sparkline hits + stats live ──────────────────────────────
+                if (_cpmHistory.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+                    child: Row(children: [
+                      SizedBox(
+                        width: 80, height: 28,
+                        child: _CpmSparkline(history: _cpmHistory.length > 10
+                            ? _cpmHistory.sublist(_cpmHistory.length - 10)
+                            : List.from(_cpmHistory)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _liveStatMini('$_hits', 'HITS', Colors.greenAccent),
+                          _liveStatMini('${hitRate.toStringAsFixed(1)}%', 'TAUX', Colors.amberAccent),
+                          _liveStatMini(_fmtDuration(elapsed), 'DURÉE', Colors.cyanAccent),
+                        ],
+                      )),
+                    ]),
+                  ),
               ]),
             ),
 
@@ -1887,6 +1909,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                                 ),
                                 child: Text(hitType, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
                               ),
+                              ..._tierBadgeWidgets(hit),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: GestureDetector(
@@ -2007,6 +2030,21 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                                 Text('${hit['country']}', style: const TextStyle(fontSize: 11)),
                               ],
                             ]),
+                            Builder(builder: (_) {
+                              final prog = _expiryProgress(hit['exp']?.toString());
+                              if (prog == 0) return const SizedBox.shrink();
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 5),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(2),
+                                  child: LinearProgressIndicator(
+                                    value: prog, minHeight: 3,
+                                    backgroundColor: Colors.white.withValues(alpha: 0.07),
+                                    valueColor: AlwaysStoppedAnimation<Color>(_expiryColor(prog)),
+                                  ),
+                                ),
+                              );
+                            }),
                             Row(children: [
                               if ((int.tryParse(live) ?? 0) > 0)
                                 _miniStatBadge('📺', live, Colors.cyanAccent),
@@ -2951,6 +2989,76 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         ),
       ]),
     );
+  }
+
+  Widget _liveStatMini(String value, String label, Color color) => Column(
+    crossAxisAlignment: CrossAxisAlignment.center,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(value, style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.bold)),
+      Text(label, style: const TextStyle(color: Colors.white38, fontSize: 8, letterSpacing: 0.8)),
+    ],
+  );
+
+  // ── Helpers visuels — Tier + Expiry ─────────────────────────────────────
+
+  ({String label, Color color}) _hitTier(Map<String, dynamic> hit) {
+    final live = int.tryParse(hit['live']?.toString() ?? '0') ?? 0;
+    final hitT = hit['hit_type']?.toString() ?? '';
+    if (live >= 500 || hitT == 'FULL') return (label: 'GOLD', color: const Color(0xFFFFD700));
+    if (live >= 100) return (label: 'SILVER', color: const Color(0xFF9DB4C0));
+    if (live >= 20)  return (label: 'BRONZE', color: const Color(0xFFCD7F32));
+    return (label: '', color: Colors.transparent);
+  }
+
+  double _expiryProgress(String? expiry) {
+    if (expiry == null || expiry.isEmpty || expiry == 'Inconnu') return 0;
+    if (expiry == 'Unlimited') return 1.0;
+    final clean = expiry.replaceAll(RegExp(r'[^\d/\-]'), '').trim();
+    DateTime? dt = DateTime.tryParse(clean);
+    if (dt == null) {
+      final parts = clean.split(RegExp(r'[/\-]'));
+      if (parts.length == 3) {
+        if (parts[0].length == 4) dt = DateTime.tryParse('${parts[0]}-${parts[1]}-${parts[2]}');
+        else dt = DateTime.tryParse('${parts[2]}-${parts[1]}-${parts[0]}');
+      }
+    }
+    if (dt == null) return 0;
+    final days = dt.difference(DateTime.now()).inDays;
+    if (days <= 0) return 0.0;
+    return (days / 365).clamp(0.0, 1.0);
+  }
+
+  Color _expiryColor(double p) {
+    if (p >= 0.5) return Colors.greenAccent;
+    if (p >= 0.25) return Colors.amberAccent;
+    if (p >= 0.08) return Colors.orangeAccent;
+    return Colors.redAccent;
+  }
+
+  List<Widget> _tierBadgeWidgets(Map<String, dynamic> hit) {
+    final t = _hitTier(hit);
+    if (t.label.isEmpty) return [];
+    final c = t.color;
+    return [
+      const SizedBox(width: 6),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: c.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(color: c.withValues(alpha: 0.5), width: 0.8),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 5, height: 5, decoration: BoxDecoration(
+            shape: BoxShape.circle, color: c,
+            boxShadow: [BoxShadow(color: c.withValues(alpha: 0.6), blurRadius: 3)],
+          )),
+          const SizedBox(width: 3),
+          Text(t.label, style: TextStyle(color: c, fontSize: 9, fontWeight: FontWeight.bold)),
+        ]),
+      ),
+    ];
   }
 
   Widget _buildStat(String label, String value, Color color, IconData icon) {

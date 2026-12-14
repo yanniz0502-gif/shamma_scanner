@@ -56,6 +56,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                   return Stack(
                     fit: StackFit.expand,
                     children: [
+                      CustomPaint(painter: _RadarRingsPainter(el)),
                       CustomPaint(painter: _BurstPainter(el)),
                       Center(child: _GlowLogo(t: _c.value, elapsed: el, version: _version)),
                     ],
@@ -65,6 +66,36 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
             ),
     );
   }
+}
+
+/// Cercles concentriques qui s'expandent depuis le centre avec fondu.
+class _RadarRingsPainter extends CustomPainter {
+  final double elapsed;
+  _RadarRingsPainter(this.elapsed);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final maxR = size.shortestSide * 0.72;
+    const period = 2.4;
+    const numRings = 4;
+    for (int i = 0; i < numRings; i++) {
+      final phase = (elapsed / period + i / numRings) % 1.0;
+      final r = phase * maxR;
+      final opacity = (1.0 - phase) * 0.35;
+      if (opacity <= 0) continue;
+      canvas.drawCircle(
+        center, r,
+        Paint()
+          ..color = const Color(0xFF00d4ff).withValues(alpha: opacity)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RadarRingsPainter old) => true;
 }
 
 /// Éclats lumineux qui jaillissent du logo vers les quatre coins de l'écran
