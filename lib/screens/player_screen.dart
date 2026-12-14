@@ -11,6 +11,7 @@ import '../services/scanner_service.dart';
 import '../services/xtream_service.dart';
 import '../utils/format_utils.dart';
 import '../services/tmdb_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/iptv_controls_overlay.dart';
 import 'epg_guide_screen.dart';
 
@@ -90,8 +91,36 @@ class _PlayerScreenState extends State<PlayerScreen>
   BoxFit _videoFit = BoxFit.contain;
   String _currentLogo = '';
 
-  // ── Favoris session ────────────────────────────────────────────────────────
+  // ── Favoris persistants par serveur ───────────────────────────────────────
   final Set<String> _favorites = {};
+  String get _favKey {
+    final host = widget.hit['host']?.toString() ?? widget.hit['server']?.toString() ?? '';
+    final clean = Uri.tryParse(host)?.host ?? host;
+    return 'shamma_chan_favs_$clean';
+  }
+
+  Future<void> _loadFavorites() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final list = p.getStringList(_favKey) ?? [];
+      if (mounted) setState(() { _favorites.clear(); _favorites.addAll(list); });
+    } catch (_) {}
+  }
+
+  Future<void> _saveFavorites() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setStringList(_favKey, _favorites.toList());
+    } catch (_) {}
+  }
+
+  void _toggleFavorite(String name) {
+    setState(() {
+      if (_favorites.contains(name)) _favorites.remove(name);
+      else _favorites.add(name);
+    });
+    _saveFavorites();
+  }
 
   // ── PiP ───────────────────────────────────────────────────────────────────
   static const _pipChannel   = MethodChannel('com.shamma.scanner/pip');
@@ -132,8 +161,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     _player = Player();
     _ctrl = VideoController(_player);
-    _tab = TabController(length: 3, vsync: this);
+    _tab = TabController(length: 4, vsync: this);
     _tab.addListener(_onTabChange);
+    _loadFavorites();
     // Options de base anti-gel appliquées dès l'init (avant tout open)
     Future.microtask(() => _applyMpvCacheOptions(true));
     _posSub = _player.stream.position.listen((p) {
@@ -185,6 +215,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _onTabChange() {
     if (!_tab.indexIsChanging) return;
+    if (_tab.index == 3) return; // onglet Favoris = pas de chargement réseau
     if (_isMag) {
       _loadMagTab(_tab.index);
     } else {
@@ -1028,10 +1059,19 @@ class _PlayerScreenState extends State<PlayerScreen>
           indicatorColor: Colors.cyanAccent,
           labelColor: Colors.cyanAccent,
           unselectedLabelColor: Colors.grey,
-          tabs: const [
-            Tab(icon: Icon(Icons.live_tv, size: 18), text: 'Live'),
-            Tab(icon: Icon(Icons.movie, size: 18), text: 'Films'),
-            Tab(icon: Icon(Icons.video_library, size: 18), text: 'Séries'),
+          tabs: [
+            const Tab(icon: Icon(Icons.live_tv, size: 18), text: 'Live'),
+            const Tab(icon: Icon(Icons.movie, size: 18), text: 'Films'),
+            const Tab(icon: Icon(Icons.video_library, size: 18), text: 'Séries'),
+            Tab(
+              icon: Badge(
+                isLabelVisible: _favorites.isNotEmpty,
+                label: Text('${_favorites.length}', style: const TextStyle(fontSize: 9)),
+                backgroundColor: Colors.amber,
+                child: const Icon(Icons.star, size: 18),
+              ),
+              text: 'Favoris',
+            ),
           ],
         ),
       ),
@@ -1046,6 +1086,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     _buildLiveTab(),
                     _buildVodTab(),
                     _buildSeriesTab(),
+                    _buildFavsTab(),
                   ],
                 ),
         ),
@@ -1371,13 +1412,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           isLocked: _locked,
           onBack: _exitFullscreen,
           onZap: _zapToIndexFullscreen,
-          onFavoriteToggle: () {
-            final name = _currentTitle ?? '';
-            setState(() {
-              if (_favorites.contains(name)) _favorites.remove(name);
-              else _favorites.add(name);
-            });
-          },
+          onFavoriteToggle: () => _toggleFavorite(_currentTitle ?? ''),
           onSleepTimer: (_) {},
           onFitChange: (f) => setState(() => _videoFit = f),
           onLockToggle: () => setState(() => _locked = !_locked),
@@ -1483,9 +1518,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                         const SizedBox(width: 6),
                         GestureDetector(
-                          onTap: () => setState(() {
-                            if (isFav) _favorites.remove(name); else _favorites.add(name);
-                          }),
+                          onTap: () => _toggleFavorite(name),
                           child: Icon(isFav ? Icons.star : Icons.star_border,
                               color: isFav ? Colors.amber : Colors.white24, size: 18),
                         ),
@@ -1622,6 +1655,92 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ),
       ),
     ]);
+  }
+
+  // ── FAVORIS TAB ───────────────────────────────────────────────────────────
+  Widget _buildFavsTab() {
+    final allLive = _isMag ? _filteredLiveMag : _liveItems;
+    final favItems = allLive.where((ch) => _favorites.contains(ch['name']?.toString() ?? '')).toList();
+
+    if (favItems.isEmpty) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.star_border, color: Colors.amber.withValues(alpha: 0.4), size: 56),
+          const SizedBox(height: 12),
+          const Text('Aucun favori', style: TextStyle(color: Colors.white54, fontSize: 15)),
+          const SizedBox(height: 6),
+          const Text('Appuie sur ⭐ dans la liste Live\npour ajouter une chaîne.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white38, fontSize: 12)),
+        ]),
+      );
+    }
+
+    return ListView.builder(
+      itemCount: favItems.length,
+      itemBuilder: (_, i) {
+        final item = favItems[i];
+        final name = item['name']?.toString() ?? '';
+        final logo = item['stream_icon']?.toString().isNotEmpty == true
+            ? item['stream_icon'].toString()
+            : item['logo']?.toString() ?? '';
+        final isPlaying = _currentTitle == name;
+        return InkWell(
+          onTap: () {
+            final realIdx = allLive.indexWhere((ch) => ch['name'] == name);
+            _currentChannelIndex = realIdx;
+            _isMag ? _playMagChannel(item) : _playXtreamLive(item);
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            color: isPlaying ? Colors.amber.withValues(alpha: 0.08) : Colors.transparent,
+            child: Row(children: [
+              // Logo
+              SizedBox(width: 36, height: 24,
+                child: logo.isNotEmpty
+                    ? Image.network(logo, fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Icon(Icons.live_tv,
+                            color: isPlaying ? Colors.amber : Colors.white38, size: 18))
+                    : Icon(Icons.live_tv,
+                        color: isPlaying ? Colors.amber : Colors.white38, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FutureBuilder<Map<String, dynamic>>(
+                  future: _fetchEpg(item),
+                  builder: (_, snap) {
+                    final now = snap.data?['now'] as Map<String, dynamic>?;
+                    final nowName = _decodeEpgTitle(now?['name']?.toString() ?? '');
+                    final progress = (now?['progress'] as double?) ?? 0.0;
+                    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13,
+                              color: isPlaying ? Colors.amber : Colors.white,
+                              fontWeight: isPlaying ? FontWeight.bold : FontWeight.normal)),
+                      if (nowName.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(nowName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11, color: Colors.white38)),
+                        const SizedBox(height: 2),
+                        ClipRRect(borderRadius: BorderRadius.circular(1),
+                          child: LinearProgressIndicator(value: progress, minHeight: 2,
+                              backgroundColor: const Color(0xFF1E2E3E),
+                              color: Colors.amber)),
+                      ],
+                    ]);
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: () => _toggleFavorite(name),
+                child: const Icon(Icons.star, color: Colors.amber, size: 18),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
   }
 
   // ── POSTER PLACEHOLDER ────────────────────────────────────────────────────
