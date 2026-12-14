@@ -67,15 +67,30 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     final server = _serverCtrl.text.trim();
     final combo = _effectiveCombo;
     if (server.isEmpty || combo.isEmpty || combo == ':') return;
-    // Evite les doublons (meme serveur + combo).
     _saved.removeWhere((e) => e['server'] == server && e['combo'] == combo);
-    _saved.insert(0, {'server': server, 'combo': combo, 'type': _type});
+    final entry = <String, String>{
+      'server': server,
+      'combo': combo,
+      'type': _type,
+      'savedAt': DateTime.now().toIso8601String(),
+    };
+    // Enrichir avec le résultat de vérification si disponible
+    if (_result != null && _result!['valid'] == true) {
+      if (_result!['exp'] != null) entry['exp'] = _result!['exp'].toString();
+      if (_result!['days'] != null) entry['days'] = _result!['days'].toString();
+      if (_result!['live'] != null) entry['live'] = _result!['live'].toString();
+      if (_result!['vod'] != null) entry['vod'] = _result!['vod'].toString();
+      final detType = (_result!['type'] ?? _type).toString().toLowerCase();
+      entry['type'] = detType;
+    }
+    _saved.insert(0, entry);
     if (_saved.length > 30) _saved = _saved.sublist(0, 30);
     setState(() {});
     await _persistSaved();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(t('ts_saved')), duration: const Duration(seconds: 1)),
+        SnackBar(content: Text(t('ts_saved')), duration: const Duration(seconds: 1),
+            backgroundColor: Colors.green[800]),
       );
     }
   }
@@ -267,22 +282,17 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     return GestureDetector(
       onTap: () => FocusScope.of(context).requestFocus(FocusNode()),
       child: Scaffold(
-        backgroundColor: const Color(0xFF080D12),
+        backgroundColor: const Color(0xFF0A0A1A),
         resizeToAvoidBottomInset: false,
         appBar: AppBar(
-          backgroundColor: const Color(0xFF0D1A2A),
+          backgroundColor: const Color(0xFF0d0d1f),
+          iconTheme: const IconThemeData(color: Colors.white70),
           title: Row(children: [
-            const Icon(Icons.manage_search, color: Colors.cyanAccent, size: 18),
+            const Icon(Icons.manage_search, color: Colors.cyanAccent, size: 20),
             const SizedBox(width: 8),
-            Text(
-              t('test_server'),
-              style: const TextStyle(
-                color: Colors.cyanAccent,
-                fontWeight: FontWeight.bold,
-                fontSize: 15,
-                fontFamily: 'monospace',
-              ),
-            ),
+            Text(t('test_server'),
+                style: const TextStyle(color: Colors.cyanAccent,
+                    fontWeight: FontWeight.bold, fontSize: 16)),
           ]),
         ),
         body: SafeArea(
@@ -295,7 +305,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                 // ── Carte principale ──────────────────────────────────────
                 Container(
                   decoration: BoxDecoration(
-                    color: const Color(0xFF0d1a2a),
+                    color: const Color(0xFF13133A),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: Colors.white.withValues(alpha: 0.06), width: 1),
                   ),
@@ -444,34 +454,18 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                 if (_saved.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Row(children: [
-                    Container(width: 2, height: 12, color: Colors.white38),
-                    const SizedBox(width: 6),
+                    Container(width: 3, height: 14, color: Colors.amberAccent,
+                        margin: const EdgeInsets.only(right: 8)),
                     Text(t('ts_saved_portals'),
-                        style: const TextStyle(color: Colors.white60, fontSize: 11,
-                          fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+                        style: const TextStyle(color: Colors.amberAccent, fontSize: 11,
+                          fontWeight: FontWeight.bold, letterSpacing: 1.0, fontFamily: 'monospace')),
+                    const Spacer(),
+                    Text('${_saved.length}/30',
+                        style: const TextStyle(color: Colors.white38, fontSize: 10)),
                   ]),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (int i = 0; i < _saved.length; i++)
-                        InputChip(
-                          avatar: _channelsLoading
-                              ? const SizedBox(
-                                  width: 16, height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Icon(Icons.play_arrow, size: 18),
-                          label: Text(
-                            '${Uri.tryParse(_saved[i]['server'] ?? '')?.host ?? _saved[i]['server']} · ${_saved[i]['combo']}',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          // Tap = remplit les champs ET lance directement la lecture.
-                          onPressed: _channelsLoading ? null : () => _playSaved(_saved[i]),
-                          onDeleted: () => _deleteSaved(i),
-                        ),
-                    ],
-                  ),
+                  const SizedBox(height: 8),
+                  for (int i = 0; i < _saved.length; i++)
+                    _savedPortalCard(_saved[i], i),
                 ],
                 const SizedBox(height: 20),
                 if (_result != null) _buildResult(_result!),
@@ -482,6 +476,125 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
       ),
     );
   }
+
+  // ── Carte portail enregistré ─────────────────────────────────────────────────
+  Widget _savedPortalCard(Map<String, String> p, int idx) {
+    final host = Uri.tryParse(p['server'] ?? '')?.host ?? p['server'] ?? '';
+    final combo = p['combo'] ?? '';
+    final type = (p['type'] ?? 'auto').toUpperCase();
+    final exp = p['exp'];
+    final daysStr = p['days'];
+    final live = p['live'];
+    final vod = p['vod'];
+    final days = int.tryParse(daysStr ?? '');
+
+    // Couleur d'expiry
+    Color expiryColor = Colors.greenAccent;
+    if (days != null) {
+      if (days <= 7) expiryColor = Colors.redAccent;
+      else if (days <= 30) expiryColor = Colors.orangeAccent;
+      else if (days <= 90) expiryColor = Colors.amberAccent;
+    }
+
+    // Badge type
+    Color typeColor;
+    switch (type.toLowerCase()) {
+      case 'mag': typeColor = Colors.amberAccent; break;
+      case 'xtream': typeColor = Colors.cyanAccent; break;
+      case 'm3u': typeColor = Colors.tealAccent; break;
+      default: typeColor = Colors.white38;
+    }
+
+    return GestureDetector(
+      onTap: _channelsLoading ? null : () => _playSaved(p),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF13133A),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.8),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // Ligne 1 : play + host + badge type + suppr
+          Row(children: [
+            _channelsLoading
+                ? const SizedBox(width: 16, height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent))
+                : const Icon(Icons.play_circle_outline, color: Colors.cyanAccent, size: 18),
+            const SizedBox(width: 8),
+            Expanded(child: Text(host,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
+                    fontSize: 13, fontFamily: 'monospace'),
+                overflow: TextOverflow.ellipsis)),
+            // Badge type
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: typeColor.withValues(alpha: 0.12),
+                border: Border.all(color: typeColor.withValues(alpha: 0.5), width: 0.6),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(type, style: TextStyle(color: typeColor, fontSize: 9, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () => _deleteSaved(idx),
+              child: const Icon(Icons.close, color: Colors.white38, size: 16),
+            ),
+          ]),
+          // Ligne 2 : combo
+          Padding(
+            padding: const EdgeInsets.only(left: 26, top: 3),
+            child: Text(combo,
+                style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
+                overflow: TextOverflow.ellipsis),
+          ),
+          // Ligne 3 : expiry + live/vod (si disponibles)
+          if (exp != null || live != null) ...[
+            const SizedBox(height: 6),
+            // Barre expiry
+            if (days != null) ...[
+              LinearProgressIndicator(
+                value: (days / 365).clamp(0.0, 1.0),
+                backgroundColor: Colors.white.withValues(alpha: 0.08),
+                valueColor: AlwaysStoppedAnimation<Color>(expiryColor.withValues(alpha: 0.7)),
+                minHeight: 2,
+                borderRadius: BorderRadius.circular(2),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Row(children: [
+              const SizedBox(width: 26),
+              if (exp != null)
+                _miniTag(Icons.event_outlined, exp, expiryColor),
+              if (days != null) ...[
+                const SizedBox(width: 8),
+                _miniTag(Icons.hourglass_bottom_outlined, '$days j', expiryColor),
+              ],
+              if (live != null) ...[
+                const SizedBox(width: 8),
+                _miniTag(Icons.live_tv_outlined, '$live live', Colors.blueAccent),
+              ],
+              if (vod != null) ...[
+                const SizedBox(width: 8),
+                _miniTag(Icons.movie_outlined, '$vod vod', Colors.purpleAccent),
+              ],
+            ]),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _miniTag(IconData icon, String label, Color color) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 10, color: color),
+      const SizedBox(width: 3),
+      Text(label, style: TextStyle(color: color, fontSize: 10, fontFamily: 'monospace')),
+    ],
+  );
 
   Widget _typeChip(String value, String label) {
     final sel = _type == value;
@@ -523,11 +636,21 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
   Widget _buildResult(Map<String, dynamic> r) {
     final valid = r['valid'] == true;
     final code = (r['responseCode'] ?? r['reason'] ?? '').toString();
-    final type = (r['type'] ?? _type).toString().toUpperCase();
+    final detectedType = (r['type'] ?? _type).toString().toLowerCase();
+    final type = detectedType.toUpperCase();
 
-    final color = valid ? Colors.green : Colors.red;
-    final icon = valid ? Icons.check_circle : Icons.cancel;
+    final color = valid ? Colors.greenAccent : Colors.redAccent;
+    final icon = valid ? Icons.check_circle_outline : Icons.cancel_outlined;
     final title = valid ? t('ts_valid') : t('ts_invalid');
+
+    // Expiry
+    final days = int.tryParse(r['days']?.toString() ?? '');
+    Color expiryColor = Colors.greenAccent;
+    if (days != null) {
+      if (days <= 7) expiryColor = Colors.redAccent;
+      else if (days <= 30) expiryColor = Colors.orangeAccent;
+      else if (days <= 90) expiryColor = Colors.amberAccent;
+    }
 
     final rows = <Widget>[];
     void add(String label, dynamic value) {
@@ -536,35 +659,24 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
       if (s.isEmpty || s == 'null') return;
       rows.add(Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 120,
-              child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
-            ),
-            Expanded(child: SelectableText(s)),
-          ],
-        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 120,
+              child: Text(label, style: const TextStyle(color: Colors.white54,
+                  fontWeight: FontWeight.bold, fontSize: 12))),
+          Expanded(child: SelectableText(s,
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontFamily: 'monospace'))),
+        ]),
       ));
     }
 
-    final detectedType = (r['type'] ?? _type).toString().toLowerCase();
-    add(t('ts_type'), type);
     if (valid) {
       if (r['mac'] != null) add('MAC', r['mac']);
       if (detectedType != 'mag' && r['user'] != null) add('Username', r['user']);
       if (detectedType != 'mag' && r['pass'] != null) add('Password', r['pass']);
       add(t('ts_server'), r['host']);
-      add(t('ts_expire'), r['exp']);
-      if (r['days'] != null) add(t('ts_days'), r['days']);
       if (r['max_conn'] != null) add(t('ts_maxconn'), r['max_conn']);
-      add('Live', '${r['live'] ?? 0} catégories');
-      add('VOD', '${r['vod'] ?? 0} catégories');
-      add(t('ts_series'), '${r['series'] ?? 0} catégories');
       if (r['m3u'] != null) add('M3U', r['m3u']);
     } else {
-      // Traduire les codes MAG en messages compréhensibles pour Xtream
       String reason = r['reason']?.toString() ?? '';
       final comboUsed = _effectiveCombo;
       final comboIsXtream = !RegExp(r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')
@@ -576,60 +688,126 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
         }
       }
       add(t('ts_reason'), reason.isNotEmpty ? reason : code);
+      add(t('ts_code'), code);
     }
-    add(t('ts_code'), code);
 
     return Container(
       decoration: BoxDecoration(
-        border: Border.all(color: color, width: 2),
+        border: Border.all(color: color.withValues(alpha: 0.6), width: 1),
         borderRadius: BorderRadius.circular(12),
-        color: color.withValues(alpha: 0.06),
+        color: const Color(0xFF13133A),
       ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: color, size: 28),
-              const SizedBox(width: 8),
-              Text(title, style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.bold)),
-              const Spacer(),
-              if (valid)
-                IconButton(
-                  tooltip: t('ts_copy'),
-                  icon: const Icon(Icons.copy, size: 20),
-                  onPressed: () {
-                    final buf = StringBuffer();
-                    r.forEach((k, v) {
-                      if (v != null && v.toString().isNotEmpty && k != 'valid') {
-                        buf.writeln('$k: $v');
-                      }
-                    });
-                    Clipboard.setData(ClipboardData(text: buf.toString()));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(t('ts_copied')), duration: const Duration(seconds: 1)),
-                    );
-                  },
-                ),
-            ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // ── Header ──────────────────────────────────────────────────────────
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.1),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
           ),
-          const Divider(),
-          ...rows,
-          if (valid && r['mac'] != null) ...[
-            const SizedBox(height: 12),
-            const Divider(),
-            _buildStreamSection(r['mac'].toString()),
-          ],
-          if (valid && detectedType == 'xtream') ...[
-            const SizedBox(height: 12),
-            const Divider(),
-            _buildXtreamPlaySection(r),
-          ],
+          child: Row(children: [
+            Icon(icon, color: color, size: 22),
+            const SizedBox(width: 8),
+            Text(title, style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(width: 8),
+            // Badge type
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.1),
+                border: Border.all(color: color.withValues(alpha: 0.5), width: 0.6),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(type, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold)),
+            ),
+            const Spacer(),
+            if (valid)
+              IconButton(
+                tooltip: t('ts_copy'),
+                icon: Icon(Icons.copy, size: 18, color: color),
+                onPressed: () {
+                  final buf = StringBuffer();
+                  r.forEach((k, v) {
+                    if (v != null && v.toString().isNotEmpty && k != 'valid') buf.writeln('$k: $v');
+                  });
+                  Clipboard.setData(ClipboardData(text: buf.toString()));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(t('ts_copied')), duration: const Duration(seconds: 1),
+                        backgroundColor: Colors.green[800]),
+                  );
+                },
+              ),
+          ]),
+        ),
+        // ── Barre expiry ─────────────────────────────────────────────────────
+        if (valid && days != null) ...[
+          LinearProgressIndicator(
+            value: (days / 365).clamp(0.0, 1.0),
+            backgroundColor: Colors.white.withValues(alpha: 0.06),
+            valueColor: AlwaysStoppedAnimation<Color>(expiryColor.withValues(alpha: 0.8)),
+            minHeight: 3,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: Row(children: [
+              _miniTag(Icons.event_outlined, r['exp']?.toString() ?? '', expiryColor),
+              const SizedBox(width: 10),
+              _miniTag(Icons.hourglass_bottom_outlined, '$days jours restants', expiryColor),
+              if (r['max_conn'] != null) ...[
+                const SizedBox(width: 10),
+                _miniTag(Icons.people_outline, '${r['max_conn']} conn.', Colors.white54),
+              ],
+            ]),
+          ),
         ],
-      ),
+        // ── Badges live / vod / series ───────────────────────────────────────
+        if (valid && (r['live'] != null || r['vod'] != null)) ...[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(children: [
+              if (r['live'] != null) _statBadge('${r['live']}', 'LIVE', Colors.blueAccent),
+              if (r['live'] != null) const SizedBox(width: 6),
+              if (r['vod'] != null) _statBadge('${r['vod']}', 'VOD', Colors.purpleAccent),
+              if (r['vod'] != null) const SizedBox(width: 6),
+              if (r['series'] != null && r['series'].toString() != '0')
+                _statBadge('${r['series']}', 'SÉRIES', Colors.orangeAccent),
+            ]),
+          ),
+        ],
+        // ── Rows détails ─────────────────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ...rows,
+            if (valid && r['mac'] != null) ...[
+              const SizedBox(height: 12),
+              const Divider(color: Colors.white12),
+              _buildStreamSection(r['mac'].toString()),
+            ],
+            if (valid && detectedType == 'xtream') ...[
+              const SizedBox(height: 12),
+              const Divider(color: Colors.white12),
+              _buildXtreamPlaySection(r),
+            ],
+          ]),
+        ),
+      ]),
     );
   }
+
+  Widget _statBadge(String value, String label, Color color) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.1),
+      border: Border.all(color: color.withValues(alpha: 0.4), width: 0.7),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Text(value, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 13)),
+      Text(label, style: TextStyle(color: color.withValues(alpha: 0.7), fontSize: 8, letterSpacing: 0.5)),
+    ]),
+  );
 
   Widget _buildXtreamPlaySection(Map<String, dynamic> r) {
     final m3u = r['m3u']?.toString();
@@ -661,7 +839,10 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
               child: ElevatedButton.icon(
                 icon: const Icon(Icons.copy, size: 16),
                 label: const Text('Copier M3U'),
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF13133A),
+                    side: const BorderSide(color: Colors.tealAccent, width: 0.8),
+                    foregroundColor: Colors.tealAccent),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: m3u));
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -675,7 +856,10 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
               child: ElevatedButton.icon(
                 icon: const Icon(Icons.share, size: 16),
                 label: const Text('Partager'),
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF13133A),
+                    side: const BorderSide(color: Colors.purpleAccent, width: 0.8),
+                    foregroundColor: Colors.purpleAccent),
                 onPressed: () {
                   final cred = '${r['user'] ?? ''}:${r['pass'] ?? ''}';
                   Share.share('🎯 Xtream VALIDE\n$cred\n🌐 ${r['host'] ?? ''}\n📺 M3U: $m3u');
@@ -699,7 +883,10 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.play_circle_outline),
           label: Text(_streamLoading ? t('sf_testing') : t('sf_test')),
-          style: ElevatedButton.styleFrom(backgroundColor: Colors.deepPurple),
+          style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF13133A),
+              side: const BorderSide(color: Colors.deepPurpleAccent, width: 0.8),
+              foregroundColor: Colors.deepPurpleAccent),
         ),
         Text(t('sf_note'), style: const TextStyle(fontSize: 11, color: Colors.grey)),
         if (sr != null) ...[
