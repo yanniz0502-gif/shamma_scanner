@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/urlscan_service.dart';
 import '../services/translations.dart';
 import '../services/ai_manager.dart';
@@ -42,16 +43,55 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
   // Combos
   List<String> _combos = [];
   String? _comboFile;
+  String _comboType = ''; // 'MAC', 'Xtream', 'Mixte', ''
 
   // Config
   int _threads = 50;
   bool _useProxies = false;
   bool _extremeMode = false;
 
+  static const _kComboPath    = 'multi_scan_combo_path';
+  static const _kComboContent = 'multi_scan_combo_content';
+
   @override
   void initState() {
     super.initState();
     _loadFromUrlScan();
+    _restoreCombo();
+  }
+
+  Future<void> _restoreCombo() async {
+    final p = await SharedPreferences.getInstance();
+    final path    = p.getString(_kComboPath) ?? '';
+    final content = p.getString(_kComboContent) ?? '';
+    if (content.isEmpty) return;
+    final lines = content.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    if (!mounted) return;
+    setState(() {
+      _combos    = lines;
+      _comboFile = path.isNotEmpty ? path.split(Platform.pathSeparator).last : 'combos (mémoire)';
+      _comboType = _detectType(lines);
+    });
+  }
+
+  Future<void> _saveCombo(List<String> lines, String name) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kComboPath, name);
+    await p.setString(_kComboContent, lines.join('\n'));
+  }
+
+  String _detectType(List<String> lines) {
+    if (lines.isEmpty) return '';
+    final macRe = RegExp(r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$');
+    int macs = 0, xtr = 0;
+    for (final l in lines.take(50)) {
+      if (macRe.hasMatch(l.trim())) macs++;
+      else if (l.contains(':')) xtr++;
+    }
+    if (macs > 0 && xtr == 0) return 'MAC';
+    if (xtr > 0 && macs == 0) return 'Xtream';
+    if (macs > 0 && xtr > 0)  return 'Mixte';
+    return 'Xtream';
   }
 
   @override
@@ -83,10 +123,14 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
       final lines = await File(result.files.single.path!).readAsLines();
       final raw = lines.map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
       final unique = LinkedHashSet<String>.from(raw).toList();
+      final name = result.files.single.name;
+      final type = _detectType(unique);
       setState(() {
-        _combos = unique;
-        _comboFile = result.files.single.name;
+        _combos    = unique;
+        _comboFile = name;
+        _comboType = type;
       });
+      await _saveCombo(unique, result.files.single.path!);
     }
   }
 
@@ -169,8 +213,11 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
           ]),
         ),
 
-        Expanded(child: SingleChildScrollView(
-          padding: const EdgeInsets.all(14),
+        Expanded(child: LayoutBuilder(builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 600;
+          final pad = narrow ? 10.0 : 14.0;
+          return SingleChildScrollView(
+          padding: EdgeInsets.all(pad),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
 
             // ── 1. Combo file ──────────────────────────────────────────────
@@ -214,11 +261,22 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          _comboFile != null ? '${_combos.length} entrées chargées' : 'user:pass — un par ligne',
+                          _comboFile != null ? '${_combos.length} entrées chargées' : 'user:pass ou MAC — un par ligne',
                           style: const TextStyle(fontSize: 10, color: Color(0xFF3A5A70)),
                         ),
                       ])),
-                      if (_comboFile != null)
+                      if (_comboFile != null) ...[
+                        if (_comboType.isNotEmpty)
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: (_comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Colors.cyanAccent : Colors.purpleAccent).withValues(alpha: 0.15),
+                              border: Border.all(color: (_comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Colors.cyanAccent : Colors.purpleAccent).withValues(alpha: 0.6), width: 0.5),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(_comboType, style: TextStyle(color: _comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Colors.cyanAccent : Colors.purpleAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
@@ -227,8 +285,8 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text('${_combos.length}', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
-                        )
-                      else
+                        ),
+                      ] else
                         const Icon(Icons.chevron_right, color: Color(0xFF3A5A70), size: 18),
                     ]),
                   ),
@@ -344,7 +402,8 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
               onChanged: (v) => setState(() => _extremeMode = v),
             ),
           ]),
-        )),
+        );
+        })),
       ]),
     );
   }
@@ -353,6 +412,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
     final statusColor = s.status == '200' ? Colors.greenAccent
         : s.status == '?' ? Colors.grey
         : Colors.orange;
+    final narrow = MediaQuery.of(context).size.width < 600;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
@@ -364,40 +424,46 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
         ),
       ),
       child: Row(children: [
-        Checkbox(
-          value: s.selected,
-          activeColor: Colors.cyanAccent,
-          onChanged: (v) => setState(() => s.selected = v ?? false),
+        SizedBox(
+          width: narrow ? 32 : 40,
+          child: Checkbox(
+            value: s.selected,
+            activeColor: Colors.cyanAccent,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: (v) => setState(() => s.selected = v ?? false),
+          ),
         ),
         Expanded(
           child: GestureDetector(
             onTap: () => setState(() => s.selected = !s.selected),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(s.domain, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
-              Text(s.url, style: const TextStyle(color: Color(0xFF4A6080), fontSize: 10, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis),
-            ]),
+            child: narrow
+              ? Text(s.domain, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis)
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(s.domain, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                  Text(s.url, style: const TextStyle(color: Color(0xFF4A6080), fontSize: 10, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis),
+                ]),
           ),
         ),
         if (s.hasSlashC)
           Container(
-            margin: const EdgeInsets.only(right: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            margin: const EdgeInsets.only(right: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
             decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.1), border: Border.all(color: Colors.green.withValues(alpha: 0.5), width: 0.5), borderRadius: BorderRadius.circular(3)),
             child: const Text('/c/', style: TextStyle(color: Colors.greenAccent, fontSize: 8)),
           ),
         Container(
-          margin: const EdgeInsets.only(right: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          margin: const EdgeInsets.only(right: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
           decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.1), border: Border.all(color: statusColor.withValues(alpha: 0.5), width: 0.5), borderRadius: BorderRadius.circular(3)),
           child: Text(s.status, style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.bold)),
         ),
-        IconButton(
-          icon: const Icon(Icons.close, size: 14, color: Colors.white38),
-          onPressed: () => setState(() => _servers.removeAt(i)),
-          padding: const EdgeInsets.all(4),
-          constraints: const BoxConstraints(),
+        GestureDetector(
+          onTap: () => setState(() => _servers.removeAt(i)),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            child: Icon(Icons.close, size: 13, color: Colors.white38),
+          ),
         ),
-        const SizedBox(width: 4),
       ]),
     );
   }

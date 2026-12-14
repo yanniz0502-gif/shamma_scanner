@@ -2,6 +2,7 @@
 
 Name "Shamma Scanner"
 OutFile "C:\Users\yanni\Desktop\Shamma_Scanner.exe"
+Icon "C:\Users\yanni\Desktop\shamma_scanner\windows\runner\resources\app_icon.ico"
 InstallDir "$TEMP\ShammaScanner"
 RequestExecutionLevel user
 SilentInstall silent
