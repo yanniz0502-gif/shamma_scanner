@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/scanner_service.dart';
 import '../services/translations.dart';
@@ -77,6 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int    _stealthMax = 1500;
   bool   _antiBan    = true;
   String _proxyProto = 'auto';
+  String _appVersion = '';
 
   final _nameCtrl = TextEditingController();
 
@@ -84,6 +86,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _loadSettings();
+    PackageInfo.fromPlatform().then((info) {
+      if (mounted) setState(() => _appVersion = info.version);
+    });
   }
 
   @override
@@ -393,8 +398,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text('v6.6.40',
-                  style: TextStyle(color: Colors.white54, fontSize: 13)),
+                Text('v$_appVersion',
+                  style: const TextStyle(color: Colors.white54, fontSize: 13)),
                 const SizedBox(height: 2),
                 Text('by PRL • MAG / Xtream / M3U',
                   style: TextStyle(color: Colors.white38, fontSize: 10)),
