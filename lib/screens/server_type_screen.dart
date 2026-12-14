@@ -87,7 +87,17 @@ class _ServerTypeScreenState extends State<ServerTypeScreen> {
   Widget build(BuildContext context) {
     String t(String key) => Translations.t(widget.language, key);
     return Scaffold(
-      appBar: AppBar(title: Text(t('server_type'))),
+      backgroundColor: const Color(0xFF0A0A1A),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0d0d1f),
+        iconTheme: const IconThemeData(color: Colors.white70),
+        title: Row(children: [
+          const Icon(Icons.dns_outlined, color: Colors.cyanAccent, size: 20),
+          const SizedBox(width: 8),
+          Text(t('server_type'),
+              style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+        ]),
+      ),
       body: Column(
         children: [
           Expanded(

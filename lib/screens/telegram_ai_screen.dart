@@ -72,7 +72,17 @@ class _TelegramAiScreenState extends State<TelegramAiScreen> {
   Widget build(BuildContext context) {
     String t(String key) => Translations.t(widget.language, key);
     return Scaffold(
-      appBar: AppBar(title: Text(t('telegram_ai_title'))),
+      backgroundColor: const Color(0xFF0A0A1A),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0d0d1f),
+        iconTheme: const IconThemeData(color: Colors.white70),
+        title: Row(children: [
+          const Icon(Icons.send_outlined, color: Colors.blueAccent, size: 20),
+          const SizedBox(width: 8),
+          Text(t('telegram_ai_title'),
+              style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+        ]),
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(

@@ -167,7 +167,17 @@ class _ThreadScreenState extends State<ThreadScreen> {
             : '~${estSec ~/ 3600}h ${(estSec % 3600) ~/ 60}m';
 
     return Scaffold(
-      appBar: AppBar(title: Text(t('thread_title'))),
+      backgroundColor: const Color(0xFF0A0A1A),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0d0d1f),
+        iconTheme: const IconThemeData(color: Colors.white70),
+        title: Row(children: [
+          const Icon(Icons.tune, color: Colors.greenAccent, size: 20),
+          const SizedBox(width: 8),
+          Text(t('thread_title'),
+              style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+        ]),
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(

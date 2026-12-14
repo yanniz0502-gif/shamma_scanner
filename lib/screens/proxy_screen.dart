@@ -188,7 +188,17 @@ class _ProxyScreenState extends State<ProxyScreen> {
     return GestureDetector(
       onTap: _unfocus,
       child: Scaffold(
-        appBar: AppBar(title: Text(t('proxy_title'))),
+        backgroundColor: const Color(0xFF0A0A1A),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF0d0d1f),
+          iconTheme: const IconThemeData(color: Colors.white70),
+          title: Row(children: [
+            const Icon(Icons.shield_outlined, color: Colors.purpleAccent, size: 20),
+            const SizedBox(width: 8),
+            Text(t('proxy_title'),
+                style: const TextStyle(color: Colors.purpleAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+          ]),
+        ),
         body: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),

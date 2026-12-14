@@ -1180,8 +1180,16 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         if (shouldLeave && mounted) SystemNavigator.pop();
       },
       child: Scaffold(
+      backgroundColor: const Color(0xFF0A0A1A),
       appBar: AppBar(
-        title: const Text('Shamma Scanner V5'),
+        backgroundColor: const Color(0xFF0d0d1f),
+        iconTheme: const IconThemeData(color: Colors.white70),
+        title: Row(children: [
+          const Icon(Icons.radar, color: Colors.cyanAccent, size: 20),
+          const SizedBox(width: 8),
+          const Text('Shamma Scanner',
+              style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+        ]),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(24),
           child: Container(
