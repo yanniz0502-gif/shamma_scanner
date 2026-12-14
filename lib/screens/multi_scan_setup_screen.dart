@@ -133,13 +133,14 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
     final canLaunch = _selectedCount > 0 && _combos.isNotEmpty;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF080D12),
+      backgroundColor: const Color(0xFF0A0A1A),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0D1A2A),
+        backgroundColor: const Color(0xFF0d0d1f),
+        iconTheme: const IconThemeData(color: Colors.white70),
         title: const Row(children: [
-          Icon(Icons.blur_on, color: Colors.cyanAccent, size: 18),
+          Icon(Icons.blur_on, color: Colors.cyanAccent, size: 20),
           SizedBox(width: 8),
-          Text('Multi-Scan', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+          Text('Multi-Scan', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
       ),
       body: Column(children: [

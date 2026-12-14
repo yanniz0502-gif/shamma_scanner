@@ -147,13 +147,14 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
     return GestureDetector(
       onTap: _inputFocus.unfocus,
       child: Scaffold(
-        backgroundColor: const Color(0xFF080D12),
+        backgroundColor: const Color(0xFF0A0A1A),
         appBar: AppBar(
-          backgroundColor: const Color(0xFF0D1A2A),
+          backgroundColor: const Color(0xFF0d0d1f),
+          iconTheme: const IconThemeData(color: Colors.white70),
           title: const Row(children: [
-            Icon(Icons.link, color: Colors.tealAccent, size: 18),
+            Icon(Icons.link, color: Colors.tealAccent, size: 20),
             SizedBox(width: 8),
-            Text('URL Checker', style: TextStyle(fontSize: 15, color: Colors.tealAccent, fontWeight: FontWeight.bold)),
+            Text('URL Checker', style: TextStyle(fontSize: 16, color: Colors.tealAccent, fontWeight: FontWeight.bold)),
           ]),
           actions: [
             if (hasResults)

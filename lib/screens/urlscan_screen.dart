@@ -370,13 +370,14 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
     final notFoundCount = _results.where((r) => r.status == '404').length;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF080D12),
+      backgroundColor: const Color(0xFF0A0A1A),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0D1A2A),
+        backgroundColor: const Color(0xFF0d0d1f),
+        iconTheme: const IconThemeData(color: Colors.white70),
         title: const Row(children: [
-          Icon(Icons.radar, color: Colors.cyanAccent, size: 18),
+          Icon(Icons.radar, color: Colors.cyanAccent, size: 20),
           SizedBox(width: 8),
-          Text('URLScan — Chercheur IPTV', style: TextStyle(fontSize: 15, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+          Text('URLScan — Chercheur IPTV', style: TextStyle(fontSize: 16, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
         ]),
         actions: [
           if (_results.isNotEmpty) ...[
