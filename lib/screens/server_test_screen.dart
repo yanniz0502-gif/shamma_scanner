@@ -111,16 +111,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     _comboCtrl.text = p['combo'] ?? '';
     _type = p['type'] ?? 'auto';
     await _check();
-    if (_result != null && _result!['valid'] == true && mounted) {
-      final updated = Map<String, String>.from(p);
-      if (_result!['exp'] != null) updated['exp'] = _result!['exp'].toString();
-      if (_result!['days'] != null) updated['days'] = _result!['days'].toString();
-      if (_result!['live'] != null) updated['live'] = _result!['live'].toString();
-      if (_result!['vod'] != null) updated['vod'] = _result!['vod'].toString();
-      updated['type'] = (_result!['type'] ?? p['type'] ?? 'auto').toString().toLowerCase();
-      setState(() { if (idx < _saved.length) _saved[idx] = updated; });
-      await _persistSaved();
-    }
+    if (_result != null) await _updateSavedFromResult(p, _result!);
     _serverCtrl.text = prevServer;
     _comboCtrl.text = prevCombo;
     _type = prevType;
@@ -138,8 +129,25 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     });
   }
 
+  /// Met à jour silencieusement l'expiry d'une entrée sauvegardée après vérification.
+  Future<void> _updateSavedFromResult(Map<String, String> p, Map<String, dynamic> result) async {
+    if (result['valid'] != true || !mounted) return;
+    final idx = _saved.indexWhere(
+        (e) => e['server'] == p['server'] && e['combo'] == p['combo']);
+    if (idx < 0) return;
+    final updated = Map<String, String>.from(_saved[idx]);
+    final exp = result['exp']?.toString() ?? '';
+    if (exp.isNotEmpty && exp != 'Inconnu') updated['exp'] = exp;
+    if (result['days'] != null) updated['days'] = result['days'].toString();
+    if (result['live'] != null) updated['live'] = result['live'].toString();
+    if (result['vod'] != null) updated['vod'] = result['vod'].toString();
+    updated['type'] = (result['type'] ?? p['type'] ?? 'auto').toString().toLowerCase();
+    setState(() => _saved[idx] = updated);
+    await _persistSaved();
+  }
+
   /// Tap sur une puce = remplit les champs.
-  /// MAG → lance la lecture directement ; Xtream → vérification + maj expiry.
+  /// MAG → lecture directe + check expiry en arrière-plan ; Xtream → vérification + maj expiry.
   Future<void> _playSaved(Map<String, String> p) async {
     _applySaved(p);
     final combo = (p['combo'] ?? '').trim();
@@ -147,24 +155,18 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     final isMac = RegExp(r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$')
         .hasMatch(combo.replaceAll('-', ':'));
     if (isMac) {
+      // Lance la lecture ET vérifie l'expiry en parallèle (si pas encore connue)
+      final needsExpiry = p['exp'] == null || p['exp']!.isEmpty || p['exp'] == 'Inconnu';
+      if (needsExpiry) {
+        // Vérification en arrière-plan sans bloquer la lecture
+        _scanner.checkAccount(p['server'] ?? '', combo, 'mag', null).then((result) {
+          _updateSavedFromResult(p, result);
+        }).catchError((_) {});
+      }
       await _openChannels(combo, '', null);
     } else {
       await _check();
-      // Mettre à jour automatiquement l'expiry de l'entrée sauvegardée
-      if (_result != null && _result!['valid'] == true && mounted) {
-        final idx = _saved.indexWhere(
-            (e) => e['server'] == p['server'] && e['combo'] == p['combo']);
-        if (idx >= 0) {
-          final updated = Map<String, String>.from(_saved[idx]);
-          if (_result!['exp'] != null) updated['exp'] = _result!['exp'].toString();
-          if (_result!['days'] != null) updated['days'] = _result!['days'].toString();
-          if (_result!['live'] != null) updated['live'] = _result!['live'].toString();
-          if (_result!['vod'] != null) updated['vod'] = _result!['vod'].toString();
-          updated['type'] = (_result!['type'] ?? p['type'] ?? 'auto').toString().toLowerCase();
-          setState(() => _saved[idx] = updated);
-          await _persistSaved();
-        }
-      }
+      if (_result != null) await _updateSavedFromResult(p, _result!);
     }
   }
 
