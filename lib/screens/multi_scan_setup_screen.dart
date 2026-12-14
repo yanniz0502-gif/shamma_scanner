@@ -33,6 +33,8 @@ class MultiScanSetupScreen extends StatefulWidget {
 }
 
 class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   // Serveurs
   final List<_SrvEntry> _servers = [];
   final _manualCtrl = TextEditingController();
@@ -149,16 +151,16 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
           color: const Color(0xFF0A1520),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: Row(children: [
-            _chip('${_selectedCount} serveurs', Colors.cyanAccent),
+            _chip(t('ms_servers_chip').replaceAll('%n', '$_selectedCount'), Colors.cyanAccent),
             const SizedBox(width: 8),
-            _chip('${_combos.length} combos', Colors.greenAccent),
+            _chip(t('ms_combos_chip').replaceAll('%n', '${_combos.length}'), Colors.greenAccent),
             const SizedBox(width: 8),
-            if (_extremeMode) _chip('⚡ EXTRÊME', Colors.redAccent),
+            if (_extremeMode) _chip(t('ms_extreme_chip'), Colors.redAccent),
             const Spacer(),
             ElevatedButton.icon(
               onPressed: canLaunch ? _launch : null,
               icon: const Icon(Icons.play_arrow, size: 18),
-              label: Text('Lancer $_selectedCount serveurs'),
+              label: Text(t('ms_launch').replaceAll('%n', '$_selectedCount')),
               style: ElevatedButton.styleFrom(
                 backgroundColor: canLaunch ? Colors.green[700] : Colors.grey[800],
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -266,19 +268,19 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
-                child: const Text('Ajouter', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                child: Text(t('ms_add'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               ),
             ]),
             const SizedBox(height: 8),
             // Boutons sélection globale
             Row(children: [
-              TextButton(onPressed: () => setState(() { for (var s in _servers) s.selected = true; }), child: const Text('Tout cocher')),
-              TextButton(onPressed: () => setState(() { for (var s in _servers) s.selected = false; }), child: const Text('Tout décocher', style: TextStyle(color: Colors.red))),
+              TextButton(onPressed: () => setState(() { for (var s in _servers) s.selected = true; }), child: Text(t('ms_select_all'))),
+              TextButton(onPressed: () => setState(() { for (var s in _servers) s.selected = false; }), child: Text(t('ms_deselect_all'), style: const TextStyle(color: Colors.red))),
               const Spacer(),
               if (_servers.isNotEmpty)
                 TextButton.icon(
                   icon: const Icon(Icons.delete_sweep, size: 14, color: Colors.red),
-                  label: const Text('Vider', style: TextStyle(color: Colors.red)),
+                  label: Text(t('ms_clear'), style: const TextStyle(color: Colors.red)),
                   onPressed: () => setState(() => _servers.clear()),
                 ),
             ]),
@@ -290,9 +292,9 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
                 height: 80,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(color: const Color(0xFF0A1520), borderRadius: BorderRadius.circular(8)),
-                child: const Text('Aucun serveur. Ajouter manuellement\nou revenir depuis URLScan.',
+                child: Text(t('ms_no_servers'),
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white38, fontSize: 11)),
+                    style: const TextStyle(color: Colors.white38, fontSize: 11)),
               )
             else
               ListView.builder(
@@ -313,7 +315,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
             Row(children: [
               const Icon(Icons.tune, size: 14, color: Colors.white54),
               const SizedBox(width: 6),
-              const Text('Threads / serveur :', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(t('ms_threads_per'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const Spacer(),
               Text('$_threads', style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
             ]),
@@ -325,7 +327,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Utiliser proxies', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              title: Text(t('ms_use_proxies'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
               value: _useProxies && !_extremeMode,
               activeColor: Colors.cyanAccent,
               onChanged: _extremeMode ? null : (v) => setState(() => _useProxies = v),
@@ -335,7 +337,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
               title: Row(children: [
                 const Icon(Icons.bolt, size: 14, color: Colors.yellowAccent),
                 const SizedBox(width: 6),
-                const Text('Mode EXTRÊME (500 threads, 3s timeout)', style: TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+                Text(t('ms_extreme_mode'), style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
               ]),
               value: _extremeMode,
               activeColor: Colors.redAccent,

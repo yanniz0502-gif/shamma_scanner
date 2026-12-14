@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/scanner_service.dart';
+import '../services/translations.dart';
 
 /// Guide EPG simplifié : liste des chaînes avec programme en cours + suivant.
 /// Le fetch EPG est paresseux (par rangée visible).
@@ -8,6 +9,7 @@ class EpgGuideScreen extends StatefulWidget {
   final List<Map<String, String>> channels;
   final String host, serv, mac, token;
   final ScannerService scanner;
+  final String language;
 
   const EpgGuideScreen({
     super.key,
@@ -17,6 +19,7 @@ class EpgGuideScreen extends StatefulWidget {
     required this.mac,
     required this.token,
     required this.scanner,
+    this.language = 'fr',
   });
 
   @override
@@ -24,6 +27,8 @@ class EpgGuideScreen extends StatefulWidget {
 }
 
 class _EpgGuideScreenState extends State<EpgGuideScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   final Map<String, Future<Map<String, dynamic>>> _epgFutures = {};
 
   Future<Map<String, dynamic>> _epg(String chId) =>
@@ -42,11 +47,11 @@ class _EpgGuideScreenState extends State<EpgGuideScreen> {
       backgroundColor: const Color(0xFF0A0A0A),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0A0A0A),
-        title: const Text('Guide TV', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+        title: Text(t('pl_guide'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
         iconTheme: const IconThemeData(color: Colors.white70),
       ),
       body: channels.isEmpty
-          ? const Center(child: Text('Aucune chaîne avec ID EPG', style: TextStyle(color: Colors.grey)))
+          ? Center(child: Text(t('epg_no_channels'), style: const TextStyle(color: Colors.grey)))
           : ListView.builder(
               itemCount: channels.length,
               itemBuilder: (_, i) {
@@ -58,6 +63,7 @@ class _EpgGuideScreenState extends State<EpgGuideScreen> {
                     channel: ch,
                     epg: snap.data ?? {},
                     loading: snap.connectionState == ConnectionState.waiting,
+                    language: widget.language,
                   ),
                 );
               },
@@ -70,8 +76,9 @@ class _EpgRow extends StatelessWidget {
   final Map<String, String> channel;
   final Map<String, dynamic> epg;
   final bool loading;
+  final String language;
 
-  const _EpgRow({required this.channel, required this.epg, required this.loading});
+  const _EpgRow({required this.channel, required this.epg, required this.loading, this.language = 'fr'});
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +124,7 @@ class _EpgRow extends StatelessWidget {
                 child: LinearProgressIndicator(color: Colors.cyanAccent, backgroundColor: Color(0xFF1E2E3E)),
               )
             else if (nowName.isEmpty)
-              const Text('Pas de programme', style: TextStyle(fontSize: 11, color: Colors.white24))
+              Text(Translations.t(language, 'epg_no_prog'), style: const TextStyle(fontSize: 11, color: Colors.white24))
             else ...[
               Row(children: [
                 Expanded(

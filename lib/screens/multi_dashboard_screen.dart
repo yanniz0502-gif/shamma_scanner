@@ -13,6 +13,7 @@ import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import '../services/notification_service.dart';
 import 'player_screen.dart';
+import '../services/translations.dart';
 import '../utils/format_utils.dart';
 import '../utils/hits_dir.dart';
 
@@ -58,6 +59,7 @@ class MultiDashboardScreen extends StatefulWidget {
 
 class _MultiDashboardScreenState extends State<MultiDashboardScreen>
     with SingleTickerProviderStateMixin {
+  String t(String key) => Translations.t(widget.language, key);
 
   final _scanner = ScannerService();
   final _hitPlayer = AudioPlayer();
@@ -332,7 +334,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
       await Share.shareXFiles([XFile(file.path)], subject: 'Multi-Scan M3U Groupé — ${_allHits.length} hits');
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur export M3U : $e'), backgroundColor: Colors.red[800]));
+        SnackBar(content: Text(t('md_export_error').replaceAll('%e', '$e')), backgroundColor: Colors.red[800]));
     }
   }
 
@@ -370,14 +372,14 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
           ]),
           actions: [
             if (_allHits.isNotEmpty) ...[
-              IconButton(icon: const Icon(Icons.playlist_add_check), color: Colors.purpleAccent, onPressed: _exportGroupedM3u, tooltip: 'Export M3U groupé'),
-              IconButton(icon: const Icon(Icons.share), onPressed: _shareHits, tooltip: 'Partager hits'),
+              IconButton(icon: const Icon(Icons.playlist_add_check), color: Colors.purpleAccent, onPressed: _exportGroupedM3u, tooltip: t('md_export_m3u')),
+              IconButton(icon: const Icon(Icons.share), onPressed: _shareHits, tooltip: t('md_share_hits')),
             ],
             if (_isScanning)
               IconButton(
                 icon: const Icon(Icons.stop_circle, color: Colors.redAccent),
                 onPressed: () => setState(() => _isScanning = false),
-                tooltip: 'Arrêter',
+                tooltip: t('md_stop'),
               ),
           ],
           bottom: TabBar(
@@ -414,11 +416,11 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
               if (widget.isExtreme)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: const [
-                    Icon(Icons.bolt, size: 12, color: Colors.yellowAccent),
-                    SizedBox(width: 4),
-                    Text('MODE EXTRÊME — 500 threads • timeout 3s',
-                        style: TextStyle(color: Colors.yellowAccent, fontSize: 10, letterSpacing: 0.8)),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    const Icon(Icons.bolt, size: 12, color: Colors.yellowAccent),
+                    const SizedBox(width: 4),
+                    Text(t('md_extreme_banner'),
+                        style: const TextStyle(color: Colors.yellowAccent, fontSize: 10, letterSpacing: 0.8)),
                   ]),
                 ),
               if (widget.useProxies)
@@ -427,9 +429,9 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
                   child: Builder(builder: (_) {
                     final pm = widget.proxyManager;
                     final parts = <String>[
-                      '✅ ${pm.activeCount} actifs',
-                      if (pm.deadCount > 0) '💀 ${pm.deadCount} morts',
-                      if (pm.blacklistedCount > 0) '🚫 ${pm.blacklistedCount} bannis',
+                      '✅ ${pm.activeCount} ${t('md_proxies_active')}',
+                      if (pm.deadCount > 0) '💀 ${pm.deadCount} ${t('md_proxies_dead')}',
+                      if (pm.blacklistedCount > 0) '🚫 ${pm.blacklistedCount} ${t('md_proxies_banned')}',
                     ];
                     return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                       const Icon(Icons.vpn_lock, size: 11, color: Colors.blueAccent),
@@ -555,10 +557,10 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
                       gradient: const LinearGradient(colors: [Color(0xFF005C2E), Color(0xFF00A854)]),
                       borderRadius: BorderRadius.circular(5),
                     ),
-                    child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.play_arrow_rounded, color: Colors.white, size: 14),
-                      SizedBox(width: 2),
-                      Text('LIRE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 14),
+                      const SizedBox(width: 2),
+                      Text(t('md_play'), style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
                     ]),
                   ),
                 ),
@@ -609,16 +611,16 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
       return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Icon(Icons.search, size: 48, color: Colors.white12),
         const SizedBox(height: 12),
-        const Text('Aucun hit pour l\'instant.', style: TextStyle(color: Colors.white38)),
+        Text(t('md_no_hits'), style: const TextStyle(color: Colors.white38)),
         const SizedBox(height: 4),
-        Text('Scan en cours sur ${widget.servers.length} serveurs...', style: const TextStyle(color: Colors.white24, fontSize: 11)),
+        Text(t('md_scanning').replaceAll('%n', '${widget.servers.length}'), style: const TextStyle(color: Colors.white24, fontSize: 11)),
       ]));
     }
     return Column(children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Row(children: [
-          Text('${hits.length} hits', style: const TextStyle(color: Colors.greenAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+          Text(t('md_hits_count').replaceAll('%n', '${hits.length}'), style: const TextStyle(color: Colors.greenAccent, fontSize: 11, fontWeight: FontWeight.bold)),
           const Spacer(),
           GestureDetector(
             onTap: () => setState(() => _dedupHits = !_dedupHits),
@@ -629,7 +631,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: _dedupHits ? Colors.greenAccent : Colors.white24, width: 0.6),
               ),
-              child: Text('1/compte', style: TextStyle(fontSize: 10, color: _dedupHits ? Colors.greenAccent : Colors.white38)),
+              child: Text(t('md_dedup'), style: TextStyle(fontSize: 10, color: _dedupHits ? Colors.greenAccent : Colors.white38)),
             ),
           ),
         ]),
@@ -671,7 +673,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
                 onTap: () {
                   Clipboard.setData(ClipboardData(text: isMag ? '${hit['mac']}' : '${hit['user']}:${hit['pass']}'));
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('✓ Copié'), duration: Duration(seconds: 1), backgroundColor: Colors.green),
+                    SnackBar(content: Text(t('ts_copied')), duration: const Duration(seconds: 1), backgroundColor: Colors.green),
                   );
                 },
                 child: const Icon(Icons.copy, size: 14, color: Colors.white38),
@@ -685,10 +687,10 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
                     gradient: const LinearGradient(colors: [Color(0xFF005C2E), Color(0xFF00A854)]),
                     borderRadius: BorderRadius.circular(5),
                   ),
-                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.play_arrow_rounded, color: Colors.white, size: 14),
-                    SizedBox(width: 2),
-                    Text('LIRE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 14),
+                    const SizedBox(width: 2),
+                    Text(t('md_play'), style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
                   ]),
                 ),
               ),
@@ -723,14 +725,14 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
       context: context,
       builder: (_) => AlertDialog(
         backgroundColor: Colors.grey[900],
-        title: const Text('Arrêter le multi-scan ?', style: TextStyle(color: Colors.redAccent)),
-        content: Text('${_totalHits} hits trouvés sur ${_totalTested} combos testés.', style: const TextStyle(color: Colors.white)),
+        title: Text(t('md_stop_scan_q'), style: const TextStyle(color: Colors.redAccent)),
+        content: Text(t('md_hits_summary').replaceAll('%1', '$_totalHits').replaceAll('%2', '$_totalTested'), style: const TextStyle(color: Colors.white)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Continuer', style: TextStyle(color: Colors.cyan))),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('continue_scan'), style: const TextStyle(color: Colors.cyan))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () { _isScanning = false; Navigator.pop(context, true); },
-            child: const Text('Arrêter', style: TextStyle(color: Colors.white)),
+            child: Text(t('md_stop'), style: const TextStyle(color: Colors.white)),
           ),
         ],
       ),

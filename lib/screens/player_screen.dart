@@ -1083,6 +1083,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   mac: widget.hit['mac'] ?? '',
                   token: _magToken ?? '',
                   scanner: _scanner,
+                  language: widget.language,
                 ),
               )),
             ),

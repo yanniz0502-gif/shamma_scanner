@@ -64,6 +64,8 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   bool _loaded = false;
 
   int    _threads    = 10;
@@ -125,8 +127,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ShammaSettings.apply(s);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('✅ Paramètres sauvegardés'),
+      SnackBar(
+        content: Text(t('st_saved')),
         backgroundColor: Color(0xFF1a2a1a),
         duration: Duration(seconds: 2),
       ),
@@ -225,7 +227,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             iconColor: Colors.purpleAccent,
             title: 'Mac Retries',
             subtitle: 'Retry on timeout',
-            trailing: _cycleBadge(_retries == 1 ? '1× (défaut)' : _retries == 2 ? '2× (lent)' : '3× (très lent)',
+            trailing: _cycleBadge(_retries == 1 ? t('st_retry_1') : _retries == 2 ? t('st_retry_2') : t('st_retry_3'),
               onTap: () => setState(() => _retries = _retries >= 3 ? 1 : _retries + 1)),
           ),
           const SizedBox(height: 8),
@@ -301,7 +303,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 6),
             _card(child: Column(children: [
               _sliderRow(
-                label: 'Délai min',
+                label: t('st_delay_min'),
                 value: _stealthMin.toDouble(),
                 min: 100, max: 2000, divisions: 19,
                 display: '${_stealthMin}ms',
@@ -313,7 +315,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const Divider(color: Color(0xFF1a2a1a), height: 1),
               _sliderRow(
-                label: 'Délai max (jitter)',
+                label: t('st_delay_max'),
                 value: _stealthMax.toDouble(),
                 min: 500, max: 5000, divisions: 18,
                 display: '${_stealthMax}ms',
@@ -416,12 +418,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   blurRadius: 12, offset: const Offset(0, 4),
                 )],
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.save_outlined, color: Colors.white, size: 18),
-                  SizedBox(width: 10),
-                  Text('Sauvegarder', style: TextStyle(
+                  const Icon(Icons.save_outlined, color: Colors.white, size: 18),
+                  const SizedBox(width: 10),
+                  Text(t('st_save_btn'), style: const TextStyle(
                     color: Colors.white, fontWeight: FontWeight.bold,
                     fontSize: 15, letterSpacing: 0.8,
                   )),

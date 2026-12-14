@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/translations.dart';
 import '../services/server_info_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
@@ -32,6 +33,8 @@ class UrlCheckerScreen extends StatefulWidget {
 }
 
 class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   final _inputCtrl = TextEditingController();
   final _inputFocus = FocusNode();
 
@@ -160,7 +163,7 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
             if (hasResults)
               IconButton(
                 icon: const Icon(Icons.delete_sweep_outlined, size: 20),
-                tooltip: 'Effacer',
+                tooltip: t('uc_clear'),
                 onPressed: _clearResults,
               ),
           ],
@@ -201,9 +204,9 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
                   icon: const Icon(Icons.search, size: 16),
                   label: Text(() {
                     final n = _parseUrls(_inputCtrl.text).length;
-                    if (n == 0) return 'Analyser';
-                    if (n == 1) return 'Analyser 1 serveur';
-                    return 'Analyser $n serveurs';
+                    if (n == 0) return t('uc_analyze_0');
+                    if (n == 1) return t('uc_analyze_1');
+                    return t('uc_analyze_n').replaceAll('%n', '$n');
                   }()),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.teal[700],
@@ -237,7 +240,7 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
                   Row(children: [
                     const Icon(Icons.history, size: 13, color: Colors.white38),
                     const SizedBox(width: 6),
-                    const Text('HISTORIQUE', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.8)),
+                    Text(t('uc_history'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.8)),
                     const Spacer(),
                     GestureDetector(
                       onTap: () async {
@@ -245,7 +248,7 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
                         final p = await SharedPreferences.getInstance();
                         await p.remove('url_checker_history');
                       },
-                      child: const Text('Effacer', style: TextStyle(color: Colors.red, fontSize: 10)),
+                      child: Text(t('uc_clear'), style: const TextStyle(color: Colors.red, fontSize: 10)),
                     ),
                   ]),
                   const SizedBox(height: 6),
@@ -308,6 +311,8 @@ class _ResultCard extends StatefulWidget {
 }
 
 class _ResultCardState extends State<_ResultCard> {
+  String t(String key) => Translations.t(widget.language, key);
+
   bool _uaExpanded = false;
   Timer? _elapsedTimer;
   int _elapsedSec = 0;
@@ -367,12 +372,13 @@ class _ResultCardState extends State<_ResultCard> {
     // Connexions actives
     if (i.activeCons != null && i.maxCons != null && i.maxCons! > 0) {
       final ratio = i.activeCons! / i.maxCons!;
+      final consLabel = t('uc_active_conn').replaceAll('%1', '${i.activeCons}').replaceAll('%2', '${i.maxCons}');
       if (ratio < 0.5) {
-        list.add(_SecEntry('${i.activeCons}/${i.maxCons} connexions (${(ratio * 100).toStringAsFixed(0)}%)', 'Faible charge — facile d\'accès', false));
+        list.add(_SecEntry('$consLabel (${(ratio * 100).toStringAsFixed(0)}%)', 'Faible charge — facile d\'accès', false));
       } else if (ratio > 0.9) {
-        list.add(_SecEntry('${i.activeCons}/${i.maxCons} connexions', 'Saturé — scan difficile', true));
+        list.add(_SecEntry(consLabel, 'Saturé — scan difficile', true));
       } else {
-        list.add(_SecEntry('${i.activeCons}/${i.maxCons} connexions', 'Charge modérée', null));
+        list.add(_SecEntry(consLabel, 'Charge modérée', null));
       }
     }
     return list;
@@ -397,7 +403,7 @@ class _ResultCardState extends State<_ResultCard> {
     if (i.openPorts.isNotEmpty) buf.writeln('Ports     : ${i.openPorts.join(', ')}');
     Clipboard.setData(ClipboardData(text: buf.toString()));
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Rapport copié !'), duration: Duration(seconds: 1)),
+      SnackBar(content: Text(t('uc_report_copied')), duration: const Duration(seconds: 1)),
     );
   }
 
@@ -420,7 +426,7 @@ class _ResultCardState extends State<_ResultCard> {
             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.tealAccent)),
           const SizedBox(width: 10),
           Expanded(child: Text(_host, style: const TextStyle(color: Colors.white54, fontFamily: 'monospace', fontSize: 12))),
-          Text('Analyse… ${_elapsedSec}s', style: const TextStyle(color: Colors.white38, fontSize: 10)),
+          Text(t('uc_analyzing').replaceAll('%n', '${_elapsedSec}'), style: const TextStyle(color: Colors.white38, fontSize: 10)),
         ]),
       );
     }
@@ -548,7 +554,7 @@ class _ResultCardState extends State<_ResultCard> {
             Row(children: [
               const Icon(Icons.security, size: 12, color: Colors.white38),
               const SizedBox(width: 6),
-              const Text('SÉCURITÉ', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.8)),
+              Text(t('uc_security'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.8)),
               const SizedBox(width: 8),
               if (secOk > 0) _badge('$secOk ✓', Colors.green),
               const SizedBox(width: 4),
@@ -565,7 +571,7 @@ class _ResultCardState extends State<_ResultCard> {
                 child: Row(children: [
                   const Icon(Icons.devices, size: 12, color: Colors.white38),
                   const SizedBox(width: 6),
-                  const Text('COMPATIBILITÉ UA', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.8)),
+                  Text(t('uc_ua_compat'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.8)),
                   const SizedBox(width: 6),
                   Text(
                     '${info.uaCompatibility.values.where((c) => c == 200).length}/${info.uaCompatibility.length} modèles OK',
@@ -587,7 +593,7 @@ class _ResultCardState extends State<_ResultCard> {
               Expanded(
                 child: ElevatedButton.icon(
                   icon: const Icon(Icons.search, size: 14),
-                  label: const Text('SCANNER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  label: Text(t('uc_scan'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.cyanAccent,
                     foregroundColor: Colors.black87,
@@ -669,7 +675,7 @@ class _ResultCardState extends State<_ResultCard> {
     final barColor = ratio < 0.5 ? Colors.greenAccent : ratio < 0.85 ? Colors.orangeAccent : Colors.redAccent;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Text('Connexions actives : $active / $max',
+        Text(t('uc_active_conn').replaceAll('%1', '$active').replaceAll('%2', '$max'),
             style: TextStyle(color: barColor, fontSize: 10, fontFamily: 'monospace')),
         const SizedBox(width: 6),
         Text('(${(ratio * 100).toStringAsFixed(0)}%)',

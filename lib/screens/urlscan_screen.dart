@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/translations.dart';
 import '../services/urlscan_service.dart';
 import '../services/server_info_service.dart';
 import '../services/ai_manager.dart';
@@ -27,6 +28,8 @@ class UrlScanScreen extends StatefulWidget {
 }
 
 class _UrlScanScreenState extends State<UrlScanScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   List<UrlScanResult> _results = [];
   bool _loading = false;
   String _status = '';
@@ -129,15 +132,15 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
 
   String _daysAgo(DateTime dt) {
     final diff = DateTime.now().difference(dt).inDays;
-    if (diff == 0) return 'aujourd\'hui';
-    if (diff == 1) return 'hier';
-    return 'il y a $diff j';
+    if (diff == 0) return t('us_today');
+    if (diff == 1) return t('us_yesterday');
+    return t('us_days_ago').replaceAll('%n', '$diff');
   }
 
   void _copyUrl(String url) {
     Clipboard.setData(ClipboardData(text: url));
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('URL copiée !'), duration: Duration(seconds: 1)),
+      SnackBar(content: Text(t('us_url_copied')), duration: const Duration(seconds: 1)),
     );
   }
 
@@ -201,7 +204,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                   )),
                   TextButton(
                     onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Fermer', style: TextStyle(color: Colors.white38, fontSize: 12)),
+                    child: Text(t('us_close'), style: const TextStyle(color: Colors.white38, fontSize: 12)),
                   ),
                 ]),
                 Text(r.baseServer,
@@ -211,20 +214,20 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
 
                 // ── Contenu analyse ──────────────────────────────────
                 if (loading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      CircularProgressIndicator(color: Colors.tealAccent, strokeWidth: 2),
-                      SizedBox(height: 10),
-                      Text('Analyse du serveur en cours...', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                      const CircularProgressIndicator(color: Colors.tealAccent, strokeWidth: 2),
+                      const SizedBox(height: 10),
+                      Text(t('us_analyzing'), style: const TextStyle(color: Colors.white54, fontSize: 12)),
                     ]),
                   )
                 else if (info != null)
                   _buildPreflightInfo(info!)
                 else
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text('Impossible d\'analyser le serveur.', style: TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(t('us_analyze_failed'), style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
                   ),
 
                 const SizedBox(height: 14),
@@ -234,7 +237,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     icon: const Icon(Icons.search, size: 16),
-                    label: const Text('LANCER LE SCAN', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+                    label: Text(t('us_launch_scan'), style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.8)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.cyanAccent,
                       foregroundColor: Colors.black87,
@@ -295,8 +298,8 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
           child: Row(children: [
             const Icon(Icons.analytics_outlined, color: Colors.tealAccent, size: 14),
             const SizedBox(width: 6),
-            const Text('ANALYSE DU SERVEUR',
-              style: TextStyle(color: Colors.tealAccent, fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.8)),
+            Text(t('us_server_analysis'),
+              style: const TextStyle(color: Colors.tealAccent, fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 0.8)),
             const Spacer(),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -305,7 +308,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                 border: Border.all(color: isActive ? Colors.greenAccent : Colors.redAccent),
                 borderRadius: BorderRadius.circular(3),
               ),
-              child: Text(isActive ? '● ACTIF' : '○ INACTIF',
+              child: Text(isActive ? t('us_active') : t('us_inactive'),
                 style: TextStyle(color: isActive ? Colors.greenAccent : Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold)),
             ),
             const SizedBox(width: 6),
@@ -377,7 +380,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
         title: const Row(children: [
           Icon(Icons.radar, color: Colors.cyanAccent, size: 20),
           SizedBox(width: 8),
-          Text('URLScan — Chercheur IPTV', style: TextStyle(fontSize: 16, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+          Text('URLScan', style: TextStyle(fontSize: 16, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
         ]),
         actions: [
           if (_results.isNotEmpty) ...[
@@ -431,9 +434,9 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                 children: [
                   const Icon(Icons.radar, size: 56, color: Colors.cyan),
                   const SizedBox(height: 14),
-                  const Text('Rechercher des serveurs IPTV\nsur URLScan.io',
+                  Text(t('us_search_hint'),
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white70, fontSize: 14)),
+                      style: const TextStyle(color: Colors.white70, fontSize: 14)),
                   const SizedBox(height: 20),
                   // ── Sélecteur de sources ─────────────────────────
                   _buildSourceSelector(),
@@ -459,11 +462,11 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
 
         // ── Spinner de chargement ────────────────────────────────────────────
         if (_loading && _results.isEmpty)
-          const Expanded(child: Center(
+          Expanded(child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              CircularProgressIndicator(color: Colors.cyanAccent),
-              SizedBox(height: 16),
-              Text('Interrogation de URLScan.io en cours...', style: TextStyle(color: Colors.white54)),
+              const CircularProgressIndicator(color: Colors.cyanAccent),
+              const SizedBox(height: 16),
+              Text(t('sf_channels_loading'), style: const TextStyle(color: Colors.white54)),
             ]),
           )),
 
@@ -595,7 +598,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
               if (filtered.length != _results.length)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text('${filtered.length} résultats affichés sur ${_results.length}',
+                  child: Text('${filtered.length} / ${_results.length}',
                       style: const TextStyle(color: Colors.white38, fontSize: 10)),
                 ),
             ]),
@@ -603,7 +606,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
           // Liste
           Expanded(
             child: filtered.isEmpty
-              ? const Center(child: Text('Aucun résultat pour ce filtre.', style: TextStyle(color: Colors.white38)))
+              ? Center(child: Text(t('us_no_results'), style: const TextStyle(color: Colors.white38)))
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
                   itemCount: filtered.length,
@@ -617,7 +620,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                 context: context,
                 builder: (_) => AlertDialog(
                   backgroundColor: Colors.grey[900],
-                  title: const Text('Erreurs de sources', style: TextStyle(color: Colors.orange)),
+                  title: Text(t('us_source_errors_title'), style: const TextStyle(color: Colors.orange)),
                   content: SingleChildScrollView(child: Text(_errors.join('\n'), style: const TextStyle(color: Colors.white70, fontSize: 11))),
                   actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
                 ),
@@ -657,11 +660,11 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                 Row(children: [
                   const Icon(Icons.tune, size: 14, color: Colors.cyanAccent),
                   const SizedBox(width: 8),
-                  const Text('CHOISIR LES SOURCES', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+                  Text(t('us_choose_sources'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13)),
                   const Spacer(),
                   TextButton(
                     onPressed: () { setState(() => _selectedSources.clear()); setModal(() {}); },
-                    child: Text('Tout', style: TextStyle(color: allSelected ? Colors.cyanAccent : Colors.white38, fontSize: 11)),
+                    child: Text(t('us_all'), style: TextStyle(color: allSelected ? Colors.cyanAccent : Colors.white38, fontSize: 11)),
                   ),
                 ]),
                 const SizedBox(height: 8),
