@@ -12,6 +12,8 @@ import '../services/xtream_service.dart';
 import '../utils/format_utils.dart';
 import '../services/tmdb_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import '../widgets/iptv_controls_overlay.dart';
 import 'epg_guide_screen.dart';
 
@@ -93,6 +95,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   // ── Favoris persistants par serveur ───────────────────────────────────────
   final Set<String> _favorites = {};
+  bool _favFirst = true; // Favoris remontés en tête de liste LIVE
   String get _favKey {
     final host = widget.hit['host']?.toString() ?? widget.hit['server']?.toString() ?? '';
     final clean = Uri.tryParse(host)?.host ?? host;
@@ -120,6 +123,44 @@ class _PlayerScreenState extends State<PlayerScreen>
       else _favorites.add(name);
     });
     _saveFavorites();
+  }
+
+  void _zapFavorite(int dir) {
+    final allLive = _isMag ? _filteredLiveMag : _liveItems;
+    final favs = allLive.where((c) => _favorites.contains(c['name']?.toString() ?? '')).toList();
+    if (favs.isEmpty) return;
+    final curIdx = favs.indexWhere((c) => c['name']?.toString() == _currentTitle);
+    final nextIdx = (curIdx + dir).clamp(0, favs.length - 1);
+    if (nextIdx == curIdx && curIdx >= 0) return;
+    final item = curIdx < 0 ? favs[0] : favs[nextIdx];
+    final realIdx = allLive.indexWhere((c) => c['name'] == item['name']);
+    _currentChannelIndex = realIdx;
+    _isMag ? _playMagChannel(item) : _playXtreamLive(item);
+  }
+
+  Future<void> _captureScreenshot() async {
+    try {
+      final Uint8List? data = await _player.screenshot();
+      if (data == null || !mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Capture non disponible sur ce flux')));
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/shamma_${DateTime.now().millisecondsSinceEpoch}.png');
+      await file.writeAsBytes(data);
+      await Share.shareXFiles([XFile(file.path)],
+          text: 'Capture — ${_currentTitle ?? ''}');
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Capture échouée')));
+    }
+  }
+
+  Future<void> _shareStream() async {
+    final url = _currentUrl ?? '';
+    if (url.isEmpty) return;
+    await Share.share('$url\n\n${_currentTitle ?? ''}', subject: _currentTitle ?? '');
   }
 
   // ── PiP ───────────────────────────────────────────────────────────────────
@@ -1413,6 +1454,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           onBack: _exitFullscreen,
           onZap: _zapToIndexFullscreen,
           onFavoriteToggle: () => _toggleFavorite(_currentTitle ?? ''),
+          onZapFavorite: _favorites.isNotEmpty ? _zapFavorite : null,
+          onCapture: _captureScreenshot,
+          onShareStream: _shareStream,
           onSleepTimer: (_) {},
           onFitChange: (f) => setState(() => _videoFit = f),
           onLockToggle: () => setState(() => _locked = !_locked),
@@ -1433,13 +1477,31 @@ class _PlayerScreenState extends State<PlayerScreen>
   // ── LIVE TAB ───────────────────────────────────────────────────────────────
   Widget _buildLiveTab() {
     final cats = _liveCats;
-    final items = _isMag ? _filteredLiveMag : _liveItems;
+    final rawItems = _isMag ? _filteredLiveMag : _liveItems;
+    // Favoris en tête si option activée
+    final items = _favFirst && _favorites.isNotEmpty
+        ? [...rawItems.where((c) => _favorites.contains(c['name']?.toString() ?? '')),
+           ...rawItems.where((c) => !_favorites.contains(c['name']?.toString() ?? ''))]
+        : rawItems;
     return Column(children: [
-      if (cats.isNotEmpty)
-        _catBar(cats, _isMag ? _liveCatSel : _liveCatSel, (id, name) {
-          if (_isMag) setState(() => _liveCatSel = name);
-          else { setState(() => _liveCatSel = id); _loadXtreamItems(0, id); }
-        }),
+      // Barre catégories + bouton "favoris en tête"
+      Row(children: [
+        Expanded(child: cats.isNotEmpty
+          ? _catBar(cats, _isMag ? _liveCatSel : _liveCatSel, (id, name) {
+              if (_isMag) setState(() => _liveCatSel = name);
+              else { setState(() => _liveCatSel = id); _loadXtreamItems(0, id); }
+            })
+          : const SizedBox.shrink()),
+        if (_favorites.isNotEmpty)
+          Tooltip(
+            message: _favFirst ? 'Ordre normal' : 'Favoris en tête',
+            child: IconButton(
+              icon: Icon(Icons.star_half_rounded,
+                  color: _favFirst ? Colors.amber : Colors.white38, size: 20),
+              onPressed: () => setState(() => _favFirst = !_favFirst),
+            ),
+          ),
+      ]),
       Expanded(
         child: _loadingItems
             ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))

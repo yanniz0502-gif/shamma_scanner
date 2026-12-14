@@ -25,6 +25,9 @@ class IptvControlsOverlay extends StatefulWidget {
   final VoidCallback onBack;
   final void Function(int) onZap;
   final VoidCallback onFavoriteToggle;
+  final void Function(int)? onZapFavorite;
+  final VoidCallback? onCapture;
+  final VoidCallback? onShareStream;
   final void Function(int) onSleepTimer;
   final void Function(BoxFit) onFitChange;
   final VoidCallback? onLockToggle;
@@ -51,6 +54,9 @@ class IptvControlsOverlay extends StatefulWidget {
     required this.onBack,
     required this.onZap,
     required this.onFavoriteToggle,
+    this.onZapFavorite,
+    this.onCapture,
+    this.onShareStream,
     required this.onSleepTimer,
     required this.onFitChange,
     this.onLockToggle,
@@ -830,11 +836,25 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                   _btn(Icons.aspect_ratio, _pickRatio),
                   _btn(Icons.layers_outlined, _pickOpacity,
                       color: _bgOpacity < 0.3 ? Colors.cyanAccent : Colors.white),
+                  // ── Favoris ★< ★ ★> ─────────────────────────────────
+                  if (widget.onZapFavorite != null)
+                    _btn(Icons.star_border_outlined,
+                        () => widget.onZapFavorite!(-1),
+                        size: 18, color: Colors.amber.withValues(alpha: 0.6)),
                   _btn(
                     widget.isFavorite ? Icons.star : Icons.star_border,
                     widget.onFavoriteToggle,
                     color: widget.isFavorite ? Colors.amber : null,
                   ),
+                  if (widget.onZapFavorite != null)
+                    _btn(Icons.star_outlined,
+                        () => widget.onZapFavorite!(1),
+                        size: 18, color: Colors.amber.withValues(alpha: 0.6)),
+                  // ── Capture + Partage ────────────────────────────────
+                  if (widget.onCapture != null)
+                    _btn(Icons.camera_alt_outlined, widget.onCapture),
+                  if (widget.onShareStream != null)
+                    _btn(Icons.ios_share_outlined, widget.onShareStream),
                   _btn(Icons.bedtime_outlined, _pickSleep,
                       color: widget.sleepSecs > 0 ? Colors.orangeAccent : null),
                   _btn(Icons.format_list_bulleted, () {
@@ -886,13 +906,36 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                         Expanded(
                           child: Text(widget.epgNow!,
                               maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                              style: const TextStyle(color: Colors.white70, fontSize: 11,
+                                  fontWeight: FontWeight.w500)),
                         ),
-                        if (widget.epgNowFull?['timeFrom']?.toString().isNotEmpty == true)
+                        if (widget.epgNowFull?['timeFrom']?.toString().isNotEmpty == true) ...[
                           Text(
                             '${widget.epgNowFull!['timeFrom']}–${widget.epgNowFull!['timeTo']}',
                             style: const TextStyle(color: Colors.white38, fontSize: 10),
                           ),
+                          // Temps restant
+                          Builder(builder: (_) {
+                            final toStr = widget.epgNowFull?['timeTo']?.toString() ?? '';
+                            if (toStr.length >= 5) {
+                              final parts = toStr.split(':');
+                              if (parts.length >= 2) {
+                                final now = DateTime.now();
+                                final end = DateTime(now.year, now.month, now.day,
+                                    int.tryParse(parts[0]) ?? 0, int.tryParse(parts[1]) ?? 0);
+                                final diff = end.difference(now);
+                                if (diff.inMinutes > 0 && diff.inMinutes < 240) {
+                                  return Padding(
+                                    padding: const EdgeInsets.only(left: 6),
+                                    child: Text('-${diff.inMinutes}min',
+                                        style: const TextStyle(color: Colors.cyanAccent, fontSize: 10)),
+                                  );
+                                }
+                              }
+                            }
+                            return const SizedBox.shrink();
+                          }),
+                        ],
                       ]),
                       if (widget.epgProgress > 0)
                         Padding(
@@ -907,12 +950,26 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                             ),
                           ),
                         ),
+                      // Description du programme
+                      if (widget.epgNowFull?['desc']?.toString().isNotEmpty == true)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            widget.epgNowFull!['desc'].toString(),
+                            maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white38, fontSize: 10,
+                                fontStyle: FontStyle.italic),
+                          ),
+                        ),
                     ],
                     if (widget.epgNext?.isNotEmpty == true)
-                      Text('▶ ${widget.epgNext!}',
-                          maxLines: 1, overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white38, fontSize: 10)),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text('▶ ${widget.epgNext!}',
+                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white38, fontSize: 10)),
+                      ),
                   ],
                 ),
               ),
