@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import '../services/scanner_service.dart';
+import '../services/translations.dart';
 import '../services/xtream_service.dart';
 import '../utils/format_utils.dart';
 import '../services/tmdb_service.dart';
@@ -19,7 +20,8 @@ import 'epg_guide_screen.dart';
 
 class PlayerScreen extends StatefulWidget {
   final Map<String, dynamic> hit;
-  const PlayerScreen({super.key, required this.hit});
+  final String language;
+  const PlayerScreen({super.key, required this.hit, this.language = 'fr'});
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -27,6 +29,7 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen>
     with SingleTickerProviderStateMixin {
+  String t(String key) => Translations.t(widget.language, key);
   late final Player _player;
   late final VideoController _ctrl;
   late final TabController _tab;
@@ -143,7 +146,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       final Uint8List? data = await _player.screenshot();
       if (data == null || !mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Capture non disponible sur ce flux')));
+          SnackBar(content: Text(t('pl_capture_unavail'))));
         return;
       }
       final dir = await getTemporaryDirectory();
@@ -153,7 +156,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           text: 'Capture — ${_currentTitle ?? ''}');
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Capture échouée')));
+        SnackBar(content: Text(t('pl_capture_fail'))));
     }
   }
 
@@ -302,7 +305,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       setState(() => _loading = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Connexion MAG échouée')));
+            SnackBar(content: Text(t('pl_mag_conn_fail'))));
       }
     }
   }
@@ -350,7 +353,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       episode: item['episode']?.toString() ?? '',
     );
     if (url != null) {
-      await _playUrl(url, item['name']?.toString() ?? 'Live', live: true);
+      await _playUrl(url, item['name']?.toString() ?? t('pl_tab_live'), live: true);
       // Fetch EPG MAG en arrière-plan
       final chId = item['id']?.toString() ?? '';
       if (chId.isNotEmpty) {
@@ -389,7 +392,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     setState(() => _loading = false);
     if (!mounted) return;
     final episodes = (r['episodes'] as List? ?? []).cast<Map>();
-    _showMagEpisodesSheet(item['name']?.toString() ?? 'Série', episodes);
+    _showMagEpisodesSheet(item['name']?.toString() ?? t('pl_serie'), episodes);
   }
 
   void _showMagEpisodesSheet(String title, List<Map> episodes) {
@@ -420,7 +423,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 final ep = episodes[i];
                 return ListTile(
                   dense: true,
-                  title: Text(ep['name']?.toString() ?? 'Épisode',
+                  title: Text(ep['name']?.toString() ?? t('pl_episode'),
                       style: const TextStyle(color: Colors.white70, fontSize: 13)),
                   trailing: const Icon(Icons.play_arrow, color: Colors.cyanAccent),
                   onTap: () { Navigator.pop(context); _playMagChannel(ep); },
@@ -480,7 +483,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _playXtreamLive(Map item) async {
     _currentLogo = item['stream_icon']?.toString() ?? item['logo']?.toString() ?? '';
     final id = item['stream_id'];
-    final name = item['name']?.toString() ?? 'Live';
+    final name = item['name']?.toString() ?? t('pl_tab_live');
     await _playUrl(_xtream!.liveUrl(id), name, live: true);
     final epg = await _xtream!.getShortEpg(id);
     if (mounted) setState(() => _epg = epg);
@@ -493,7 +496,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final info = await _xtream!.getVodInfo(id);
     if (!mounted) return;
     setState(() => _loadingItems = false);
-    _showVodSheet(item, info, () => _playUrl(_xtream!.vodUrl(id, ext), item['name']?.toString() ?? 'Film', live: false));
+    _showVodSheet(item, info, () => _playUrl(_xtream!.vodUrl(id, ext), item['name']?.toString() ?? t('pl_film'), live: false));
   }
 
   Future<void> _showXtreamSeries(Map item) async {
@@ -741,7 +744,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('✅ Credentials copiés'), duration: Duration(seconds: 2)));
+      SnackBar(content: Text(t('pl_creds_copied')), duration: const Duration(seconds: 2)));
   }
 
   // ── STREAM INFO ────────────────────────────────────────────────────────────
@@ -776,7 +779,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       final parts = <String>[];
       if (codec.isNotEmpty) parts.add(codec.toUpperCase());
       if (lang.isNotEmpty && lang != 'auto' && lang != 'und') parts.add(lang);
-      if (audio.length > 1) parts.add('(${audio.length} pistes)');
+      if (audio.length > 1) parts.add('(${audio.length} ${t('pl_pistes')})');
       if (parts.isNotEmpty) audioLine = parts.join('  ·  ');
     }
 
@@ -787,14 +790,14 @@ class _PlayerScreenState extends State<PlayerScreen>
       builder: (_) => Padding(
         padding: const EdgeInsets.all(20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('📡 Infos stream', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+          Text(t('pl_stream_info_title'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
           const SizedBox(height: 14),
-          _infoRow('Vidéo', videoLine),
-          _infoRow('Audio', audioLine),
-          _infoRow('Titre', _currentTitle ?? '—'),
-          _infoRow('Type', _isLive ? 'LIVE' : 'VOD'),
+          _infoRow(t('pl_lbl_video'), videoLine),
+          _infoRow(t('pl_lbl_audio'), audioLine),
+          _infoRow(t('pl_lbl_title'), _currentTitle ?? '—'),
+          _infoRow(t('lbl_type'), _isLive ? 'LIVE' : 'VOD'),
           if (!_isLive && _duration > Duration.zero)
-            _infoRow('Durée', fmtDuration(_duration)),
+            _infoRow(t('pl_lbl_duration'), fmtDuration(_duration)),
           const SizedBox(height: 8),
         ]),
       ),
@@ -815,7 +818,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final tracks = _player.state.tracks.audio;
     if (tracks.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Aucune piste audio disponible')));
+        SnackBar(content: Text(t('pl_no_audio'))));
       return;
     }
     showModalBottomSheet(
@@ -823,13 +826,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       backgroundColor: const Color(0xFF0D1A2A),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
-        const Padding(
-          padding: EdgeInsets.all(14),
-          child: Text('🎵 Piste audio', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Text(t('pl_audio_title'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
         ),
         ...tracks.map((t) => ListTile(
           dense: true,
-          title: Text(t.title ?? t.language ?? 'Piste ${t.id}',
+          title: Text(t.title ?? t.language ?? '${this.t('pl_track')} ${t.id}',
               style: const TextStyle(color: Colors.white, fontSize: 13)),
           subtitle: t.codec != null ? Text(t.codec!, style: const TextStyle(color: Colors.white38, fontSize: 11)) : null,
           trailing: _player.state.track.audio.id == t.id
@@ -849,20 +852,20 @@ class _PlayerScreenState extends State<PlayerScreen>
       backgroundColor: const Color(0xFF0D1A2A),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
-        const Padding(
-          padding: EdgeInsets.all(14),
-          child: Text('💬 Sous-titres', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Text(t('pl_subtitle_title'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
         ),
         ListTile(
           dense: true,
-          title: const Text('Désactivés', style: TextStyle(color: Colors.white, fontSize: 13)),
+          title: Text(t('pl_subtitles_off'), style: const TextStyle(color: Colors.white, fontSize: 13)),
           trailing: _player.state.track.subtitle.id == 'no'
               ? const Icon(Icons.check, color: Colors.cyanAccent, size: 18) : null,
           onTap: () { _player.setSubtitleTrack(SubtitleTrack.no()); Navigator.pop(context); },
         ),
         ...tracks.map((t) => ListTile(
           dense: true,
-          title: Text(t.title ?? t.language ?? 'Sous-titre ${t.id}',
+          title: Text(t.title ?? t.language ?? '${this.t('pl_subtitle_num')} ${t.id}',
               style: const TextStyle(color: Colors.white, fontSize: 13)),
           trailing: _player.state.track.subtitle.id == t.id
               ? const Icon(Icons.check, color: Colors.cyanAccent, size: 18) : null,
@@ -880,9 +883,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       backgroundColor: const Color(0xFF0D1A2A),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
-        const Padding(
-          padding: EdgeInsets.all(14),
-          child: Text('⚡ Vitesse de lecture', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Text(t('pl_speed_title'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
         ),
         ..._speeds.map((s) => ListTile(
           dense: true,
@@ -1071,7 +1074,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (_isMag && _liveItems.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.calendar_today, color: Colors.cyanAccent, size: 20),
-              tooltip: 'Guide TV',
+              tooltip: t('pl_guide'),
               onPressed: () => Navigator.push(context, MaterialPageRoute(
                 builder: (_) => EpgGuideScreen(
                   channels: _liveItems.cast<Map<String, String>>(),
@@ -1086,12 +1089,12 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (Platform.isAndroid)
           IconButton(
             icon: const Icon(Icons.picture_in_picture_alt, color: Colors.cyanAccent, size: 20),
-            tooltip: 'Image dans l\'image',
+            tooltip: t('pl_pip'),
             onPressed: _enterPip,
           ),
           IconButton(
             icon: const Icon(Icons.share, color: Colors.white54, size: 20),
-            tooltip: 'Copier credentials',
+            tooltip: t('pl_copy_creds'),
             onPressed: _shareCredentials,
           ),
         ],
@@ -1101,9 +1104,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           labelColor: Colors.cyanAccent,
           unselectedLabelColor: Colors.grey,
           tabs: [
-            const Tab(icon: Icon(Icons.live_tv, size: 18), text: 'Live'),
-            const Tab(icon: Icon(Icons.movie, size: 18), text: 'Films'),
-            const Tab(icon: Icon(Icons.video_library, size: 18), text: 'Séries'),
+            Tab(icon: const Icon(Icons.live_tv, size: 18), text: t('pl_tab_live')),
+            Tab(icon: const Icon(Icons.movie, size: 18), text: t('pl_tab_films')),
+            Tab(icon: const Icon(Icons.video_library, size: 18), text: t('pl_tab_series')),
             Tab(
               icon: Badge(
                 isLabelVisible: _favorites.isNotEmpty,
@@ -1111,7 +1114,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 backgroundColor: Colors.amber,
                 child: const Icon(Icons.star, size: 18),
               ),
-              text: 'Favoris',
+              text: t('pl_tab_favs'),
             ),
           ],
         ),
@@ -1257,13 +1260,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                     constraints: const BoxConstraints(), onPressed: () => _seekRelative(10)),
               ],
               const Spacer(),
-              _ToolButton(icon: Icons.audiotrack, tooltip: 'Audio', onTap: _showAudioTracksSheet),
-              _ToolButton(icon: Icons.subtitles_outlined, tooltip: 'Sous-titres', onTap: _showSubtitleTracksSheet),
+              _ToolButton(icon: Icons.audiotrack, tooltip: t('pl_tooltip_audio'), onTap: _showAudioTracksSheet),
+              _ToolButton(icon: Icons.subtitles_outlined, tooltip: t('pl_tooltip_subtitles'), onTap: _showSubtitleTracksSheet),
               if (!_isLive)
-                _ToolButton(icon: Icons.speed, tooltip: 'Vitesse', onTap: _showSpeedSheet),
-              _ToolButton(icon: Icons.info_outline, tooltip: 'Infos stream', onTap: _showStreamInfoSheet),
-              _ToolButton(icon: Icons.picture_in_picture_alt, tooltip: 'Image dans l\'image', onTap: _enterPip),
-              _ToolButton(icon: Icons.fullscreen, tooltip: 'Plein écran', onTap: _enterFullscreen),
+                _ToolButton(icon: Icons.speed, tooltip: t('pl_tooltip_speed'), onTap: _showSpeedSheet),
+              _ToolButton(icon: Icons.info_outline, tooltip: t('pl_tooltip_stream_info'), onTap: _showStreamInfoSheet),
+              _ToolButton(icon: Icons.picture_in_picture_alt, tooltip: t('pl_tooltip_pip'), onTap: _enterPip),
+              _ToolButton(icon: Icons.fullscreen, tooltip: t('pl_tooltip_fullscreen'), onTap: _enterFullscreen),
             ]),
             if (_epg.isNotEmpty || (_isMag && _magEpgNow != null)) _buildEpgBar(),
           ]),
@@ -1380,7 +1383,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              nextTime.isNotEmpty ? 'Suivant $nextTime : $nextName' : 'Suivant : $nextName',
+              nextTime.isNotEmpty ? '${t('pl_next')} $nextTime : $nextName' : '${t('pl_next')} : $nextName',
               style: const TextStyle(color: Colors.white30, fontSize: 10),
               overflow: TextOverflow.ellipsis,
             ),
@@ -1494,7 +1497,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           : const SizedBox.shrink()),
         if (_favorites.isNotEmpty)
           Tooltip(
-            message: _favFirst ? 'Ordre normal' : 'Favoris en tête',
+            message: _favFirst ? t('pl_order_normal') : t('pl_favs_first'),
             child: IconButton(
               icon: Icon(Icons.star_half_rounded,
                   color: _favFirst ? Colors.amber : Colors.white38, size: 20),

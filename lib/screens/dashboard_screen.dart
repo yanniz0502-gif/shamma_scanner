@@ -1857,7 +1857,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                               // ── Bouton ▶ LECTURE ───────────────────────────────
                               GestureDetector(
                                 onTap: () => Navigator.push(context, MaterialPageRoute(
-                                  builder: (_) => PlayerScreen(hit: hit),
+                                  builder: (_) => PlayerScreen(hit: hit, language: widget.language),
                                 )),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -2072,7 +2072,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             title: const Text('Tester la lecture', style: TextStyle(color: Colors.white, fontSize: 13)),
             onTap: () {
               Navigator.pop(ctx);
-              Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit)));
+              Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit, language: widget.language)));
             },
           ),
           ListTile(
@@ -2602,7 +2602,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   onPressed: () {
                     Navigator.pop(context);
                     Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => PlayerScreen(hit: hit),
+                      builder: (_) => PlayerScreen(hit: hit, language: widget.language),
                     ));
                   },
                 ),

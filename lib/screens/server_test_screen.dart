@@ -894,7 +894,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
           ),
           onPressed: () {
             Navigator.push(context, MaterialPageRoute(
-              builder: (_) => PlayerScreen(hit: Map<String, dynamic>.from(r)),
+              builder: (_) => PlayerScreen(hit: Map<String, dynamic>.from(r), language: widget.language),
             ));
           },
         ),

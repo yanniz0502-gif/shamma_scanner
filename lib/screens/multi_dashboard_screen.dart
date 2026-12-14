@@ -546,7 +546,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
                   onTap: () {
                     final firstHit = _allHits.firstWhere((h) => h['_server'] == srv, orElse: () => {});
                     if (firstHit.isNotEmpty) {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: firstHit)));
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: firstHit, language: widget.language)));
                     }
                   },
                   child: Container(
@@ -678,7 +678,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
               ),
               const SizedBox(width: 8),
               GestureDetector(
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit))),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit, language: widget.language))),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
