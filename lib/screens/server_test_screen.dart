@@ -327,7 +327,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
       onTap: () => FocusScope.of(context).requestFocus(FocusNode()),
       child: Scaffold(
         backgroundColor: const Color(0xFF0A0A1A),
-        resizeToAvoidBottomInset: false,
+        resizeToAvoidBottomInset: true,
         appBar: AppBar(
           backgroundColor: const Color(0xFF0d0d1f),
           iconTheme: const IconThemeData(color: Colors.white70),

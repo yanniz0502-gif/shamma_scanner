@@ -687,7 +687,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     return GestureDetector(
       onTap: _unfocus,
       child: Scaffold(
-        resizeToAvoidBottomInset: false,
+        resizeToAvoidBottomInset: true,
         appBar: AppBar(
           title: Text(t('server_source')),
           actions: [
