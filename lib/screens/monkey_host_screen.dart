@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/server_info_service.dart';
 import '../services/scanner_service.dart';
-import '../services/translations.dart';
 
 class MonkeyHostScreen extends StatefulWidget {
   final String serverUrl;
@@ -24,7 +23,6 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
     with TickerProviderStateMixin {
   // ── État de l'analyse ────────────────────────────────────────────────────
   int _step = 0;           // 0 = pas commencé, 1/2/3 = étape en cours, 4 = done
-  String _stepMsg = '';
   bool _failed = false;
   ServerInfo? _info;
   List<String> _redirects = [];
@@ -53,7 +51,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
 
   // ── Pipeline 3 étapes ────────────────────────────────────────────────────
   Future<void> _runProbe() async {
-    setState(() { _step = 1; _stepMsg = 'Extraction IP via API (ports directs)...'; });
+    setState(() { _step = 1; });
 
     // Lancer l'analyse complète (inclut déjà redirects + VPN en parallèle)
     ServerInfo? info;
@@ -62,12 +60,12 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
       final redirectFuture = ServerInfoService.followRedirects(
           _normalizeUrl(widget.serverUrl));
 
-      setState(() { _step = 2; _stepMsg = 'Suivi des redirects HTTP (CDN)...'; });
+      setState(() { _step = 2; });
       final redirects = await redirectFuture.timeout(
           const Duration(seconds: 10), onTimeout: () => []);
       setState(() { _redirects = redirects; });
 
-      setState(() { _step = 3; _stepMsg = 'Détection type + panel...'; });
+      setState(() { _step = 3; });
       info = await ServerInfoService.analyze(widget.serverUrl)
           .timeout(const Duration(seconds: 20));
 
@@ -207,15 +205,11 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
   Widget _stepRow(int n, String label) {
     final done   = _step > n;
     final active = _step == n;
-    final pending = _step < n;
 
-    Color iconColor;
     Widget icon;
     if (done) {
-      iconColor = Colors.greenAccent;
       icon = const Icon(Icons.check_circle, color: Colors.greenAccent, size: 20);
     } else if (active) {
-      iconColor = Colors.cyanAccent;
       icon = AnimatedBuilder(
         animation: _pulse,
         builder: (_, __) => Opacity(
@@ -224,7 +218,6 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
         ),
       );
     } else {
-      iconColor = Colors.white24;
       icon = const Icon(Icons.radio_button_unchecked, color: Colors.white24, size: 20);
     }
 
