@@ -36,6 +36,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
 
   // Portails enregistres (serveur + combo + type), persistes.
   List<Map<String, String>> _saved = [];
+  final Set<int> _refreshingIdx = {}; // indices en cours de rafraîchissement
 
   @override
   void initState() {
@@ -100,6 +101,33 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     await _persistSaved();
   }
 
+  Future<void> _refreshPortalExpiry(Map<String, String> p, int idx) async {
+    if (_refreshingIdx.contains(idx)) return;
+    setState(() => _refreshingIdx.add(idx));
+    final prevServer = _serverCtrl.text;
+    final prevCombo = _comboCtrl.text;
+    final prevType = _type;
+    _serverCtrl.text = p['server'] ?? '';
+    _comboCtrl.text = p['combo'] ?? '';
+    _type = p['type'] ?? 'auto';
+    await _check();
+    if (_result != null && _result!['valid'] == true && mounted) {
+      final updated = Map<String, String>.from(p);
+      if (_result!['exp'] != null) updated['exp'] = _result!['exp'].toString();
+      if (_result!['days'] != null) updated['days'] = _result!['days'].toString();
+      if (_result!['live'] != null) updated['live'] = _result!['live'].toString();
+      if (_result!['vod'] != null) updated['vod'] = _result!['vod'].toString();
+      updated['type'] = (_result!['type'] ?? p['type'] ?? 'auto').toString().toLowerCase();
+      setState(() { if (idx < _saved.length) _saved[idx] = updated; });
+      await _persistSaved();
+    }
+    _serverCtrl.text = prevServer;
+    _comboCtrl.text = prevCombo;
+    _type = prevType;
+    _result = null;
+    if (mounted) setState(() => _refreshingIdx.remove(idx));
+  }
+
   void _applySaved(Map<String, String> p) {
     setState(() {
       _serverCtrl.text = p['server'] ?? '';
@@ -111,7 +139,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
   }
 
   /// Tap sur une puce = remplit les champs.
-  /// MAG → lance la lecture directement ; Xtream → lance juste la vérification.
+  /// MAG → lance la lecture directement ; Xtream → vérification + maj expiry.
   Future<void> _playSaved(Map<String, String> p) async {
     _applySaved(p);
     final combo = (p['combo'] ?? '').trim();
@@ -121,8 +149,22 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     if (isMac) {
       await _openChannels(combo, '', null);
     } else {
-      // Xtream ou M3U → vérifier les identifiants
       await _check();
+      // Mettre à jour automatiquement l'expiry de l'entrée sauvegardée
+      if (_result != null && _result!['valid'] == true && mounted) {
+        final idx = _saved.indexWhere(
+            (e) => e['server'] == p['server'] && e['combo'] == p['combo']);
+        if (idx >= 0) {
+          final updated = Map<String, String>.from(_saved[idx]);
+          if (_result!['exp'] != null) updated['exp'] = _result!['exp'].toString();
+          if (_result!['days'] != null) updated['days'] = _result!['days'].toString();
+          if (_result!['live'] != null) updated['live'] = _result!['live'].toString();
+          if (_result!['vod'] != null) updated['vod'] = _result!['vod'].toString();
+          updated['type'] = (_result!['type'] ?? p['type'] ?? 'auto').toString().toLowerCase();
+          setState(() => _saved[idx] = updated);
+          await _persistSaved();
+        }
+      }
     }
   }
 
@@ -538,6 +580,17 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
               child: Text(type, style: TextStyle(color: typeColor, fontSize: 9, fontWeight: FontWeight.bold)),
             ),
             const SizedBox(width: 6),
+            // Bouton rafraîchir expiry
+            GestureDetector(
+              onTap: _refreshingIdx.contains(idx) ? null : () => _refreshPortalExpiry(p, idx),
+              child: _refreshingIdx.contains(idx)
+                  ? const SizedBox(width: 14, height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent))
+                  : Icon(Icons.refresh,
+                      color: exp == null ? Colors.cyanAccent.withValues(alpha: 0.7) : Colors.white24,
+                      size: 16),
+            ),
+            const SizedBox(width: 6),
             GestureDetector(
               onTap: () => _deleteSaved(idx),
               child: const Icon(Icons.close, color: Colors.white38, size: 16),
@@ -553,7 +606,6 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
           // Ligne 3 : expiry + live/vod (si disponibles)
           if (exp != null || live != null) ...[
             const SizedBox(height: 6),
-            // Barre expiry
             if (days != null) ...[
               LinearProgressIndicator(
                 value: (days / 365).clamp(0.0, 1.0),
@@ -581,6 +633,18 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                 _miniTag(Icons.movie_outlined, '$vod vod', Colors.purpleAccent),
               ],
             ]),
+          ] else ...[
+            // Placeholder "Non vérifié" avec bouton rafraîchir
+            Padding(
+              padding: const EdgeInsets.only(left: 26, top: 5),
+              child: Row(children: [
+                Icon(Icons.info_outline, size: 10, color: Colors.white.withValues(alpha: 0.25)),
+                const SizedBox(width: 4),
+                Text('Non vérifié — appuyez sur ⟳ pour récupérer l\'expiry',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.25), fontSize: 9,
+                        fontStyle: FontStyle.italic)),
+              ]),
+            ),
           ],
         ]),
       ),
