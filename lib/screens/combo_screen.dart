@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'proxy_screen.dart';
+import 'mac_generator_screen.dart';
 import '../services/translations.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
-import '../services/mac_generator.dart';
 
 // ── Extracteur M3U : extrait MACs ou user:pass@server depuis un fichier M3U ──
 class M3uExtractor {
@@ -264,181 +264,6 @@ class _ComboScreenState extends State<ComboScreen> {
     await _showPreviewDialog(extracted, result.files.single.name);
   }
 
-  void _showMacGeneratorDialog() {
-    String selectedPrefix = MacGenerator.prefixes[0];
-    int amount = 1000;
-    bool manualMode = false;
-    final customCtrl = TextEditingController();
-    String? customError;
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            // Préfixe effectif selon le mode
-            String effectivePrefix() {
-              if (manualMode) {
-                return MacGenerator.normalizePrefix(customCtrl.text) ?? selectedPrefix;
-              }
-              return selectedPrefix;
-            }
-
-            return AlertDialog(
-              title: const Text('🎲 Générateur de MAC'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // ── Toggle Marque / Manuel ──────────────────────────────
-                    Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white10,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(children: [
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => setDialogState(() { manualMode = false; customError = null; }),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              decoration: BoxDecoration(
-                                color: !manualMode ? Colors.purple[700] : Colors.transparent,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Text('🏷 Marque', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => setDialogState(() { manualMode = true; }),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              decoration: BoxDecoration(
-                                color: manualMode ? Colors.orange[800] : Colors.transparent,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Text('✏️ Manuel', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ),
-                      ]),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // ── Mode Marque : dropdown ─────────────────────────────
-                    if (!manualMode)
-                      DropdownButtonFormField<String>(
-                        value: selectedPrefix,
-                        decoration: const InputDecoration(labelText: 'Marque MAG'),
-                        items: MacGenerator.prefixes.map((p) {
-                          return DropdownMenuItem(value: p, child: Text(MacGenerator.preview(p), style: const TextStyle(fontFamily: 'monospace', fontSize: 12)));
-                        }).toList(),
-                        onChanged: (v) {
-                          if (v != null) setDialogState(() => selectedPrefix = v);
-                        },
-                      ),
-
-                    // ── Mode Manuel : champ libre ──────────────────────────
-                    if (manualMode) ...[
-                      TextField(
-                        controller: customCtrl,
-                        decoration: InputDecoration(
-                          labelText: 'Préfixe MAC (1–5 octets)',
-                          hintText: 'ex: 00:1A:79:A1',
-                          hintStyle: const TextStyle(color: Colors.white24, fontSize: 11),
-                          errorText: customError,
-                          suffixIcon: customCtrl.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear, size: 16),
-                                onPressed: () { customCtrl.clear(); setDialogState(() => customError = null); })
-                            : null,
-                        ),
-                        style: const TextStyle(fontFamily: 'monospace', letterSpacing: 1.2),
-                        onChanged: (v) {
-                          final norm = MacGenerator.normalizePrefix(v);
-                          setDialogState(() => customError = norm == null && v.isNotEmpty
-                              ? 'Format invalide — ex: 00:1A:79:A1'
-                              : null);
-                        },
-                      ),
-                      const SizedBox(height: 6),
-                      // Prévisualisation en temps réel
-                      Builder(builder: (_) {
-                        final norm = MacGenerator.normalizePrefix(customCtrl.text);
-                        if (norm == null) return const SizedBox.shrink();
-                        final parts = norm.split(':').where((s) => s.isNotEmpty).length;
-                        final wild = 6 - parts;
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.orange.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
-                          ),
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(
-                              MacGenerator.preview(norm),
-                              style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: Colors.orangeAccent, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '$parts octet${parts > 1 ? 's' : ''} fixé${parts > 1 ? 's' : ''} · $wild généré${wild > 1 ? 's' : ''} → ${wild * 8} bits de variation',
-                              style: const TextStyle(color: Colors.white38, fontSize: 10),
-                            ),
-                          ]),
-                        );
-                      }),
-                    ],
-
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      initialValue: amount.toString(),
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Nombre de MACs'),
-                      onChanged: (v) {
-                        final val = int.tryParse(v);
-                        if (val != null) amount = val;
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () { customCtrl.dispose(); Navigator.pop(context); },
-                  child: const Text('Annuler'),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    String prefix = selectedPrefix;
-                    if (manualMode) {
-                      final norm = MacGenerator.normalizePrefix(customCtrl.text);
-                      if (norm == null) {
-                        setDialogState(() => customError = 'Format invalide — ex: 00:1A:79:A1');
-                        return;
-                      }
-                      prefix = norm;
-                    }
-                    final generated = MacGenerator.generate(prefix, amount);
-                    setState(() {
-                      _combos = generated;
-                      _fileName = 'Généré ($amount MACs — $prefix)';
-                    });
-                    customCtrl.dispose();
-                    Navigator.pop(context);
-                  },
-                  child: const Text('Générer'),
-                ),
-              ],
-            );
-          }
-        );
-      }
-    );
-  }
 
   Widget _comboBadge(String value, String label, Color color) {
     return Expanded(
@@ -457,36 +282,105 @@ class _ComboScreenState extends State<ComboScreen> {
     );
   }
 
+  Widget _comboActionButton({
+    required Widget icon,
+    required String label,
+    String? sublabel,
+    required Color borderColor,
+    required Color textColor,
+    VoidCallback? onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF13133A),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: onTap == null ? Colors.white12 : borderColor.withValues(alpha: 0.6),
+            width: 0.8,
+          ),
+        ),
+        child: Row(children: [
+          icon,
+          const SizedBox(width: 12),
+          Expanded(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: TextStyle(
+                color: onTap == null ? Colors.white38 : textColor,
+                fontWeight: FontWeight.bold, fontSize: 14,
+              )),
+              if (sublabel != null)
+                Text(sublabel, style: const TextStyle(color: Colors.white38, fontSize: 11)),
+            ],
+          )),
+          Icon(Icons.chevron_right, color: onTap == null ? Colors.white12 : borderColor.withValues(alpha: 0.6), size: 20),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     String t(String key) => Translations.t(widget.language, key);
     return Scaffold(
-      appBar: AppBar(title: Text(t('combo_title'))),
+      backgroundColor: const Color(0xFF0A0A1A),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0d0d1f),
+        title: Row(children: [
+          const Icon(Icons.tune, color: Colors.cyanAccent, size: 20),
+          const SizedBox(width: 8),
+          Text(t('combo_title'),
+              style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+        ]),
+        iconTheme: const IconThemeData(color: Colors.white70),
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ElevatedButton.icon(
+            // ── Bouton Charger fichier ─────────────────────────────────────
+            _comboActionButton(
               icon: _fileLoading
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.folder_open),
-              label: Text(_fileLoading ? 'Chargement…' : t('load_combo')),
-              onPressed: _fileLoading ? null : _loadCombo,
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent))
+                  : const Icon(Icons.folder_open, color: Colors.cyanAccent, size: 20),
+              label: _fileLoading ? 'Chargement…' : t('load_combo'),
+              borderColor: Colors.cyanAccent,
+              textColor: Colors.cyanAccent,
+              onTap: _fileLoading ? null : _loadCombo,
             ),
             const SizedBox(height: 10),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.casino),
-              label: const Text('🎲 Générer des MACs aléatoires'),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.purple[800]),
-              onPressed: _showMacGeneratorDialog
+            // ── Bouton MAC Generator ───────────────────────────────────────
+            _comboActionButton(
+              icon: const Icon(Icons.memory, color: Colors.amberAccent, size: 20),
+              label: 'MAC Generator',
+              sublabel: 'Générer des adresses MAC',
+              borderColor: Colors.amberAccent,
+              textColor: Colors.amberAccent,
+              onTap: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => MacGeneratorScreen(
+                  onMacsLoaded: (macs) {
+                    setState(() {
+                      _combos = macs;
+                      _fileName = 'MAC Generator (${macs.length} adresses)';
+                      _removedDuplicates = 0;
+                    });
+                  },
+                ),
+              )),
             ),
             const SizedBox(height: 10),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.playlist_add),
-              label: const Text('📋 Extraire depuis M3U'),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[800]),
-              onPressed: _extractFromM3u,
+            // ── Bouton M3U ────────────────────────────────────────────────
+            _comboActionButton(
+              icon: const Icon(Icons.playlist_add, color: Colors.tealAccent, size: 20),
+              label: 'Extraire depuis M3U',
+              sublabel: 'MACs & combos Xtream',
+              borderColor: Colors.tealAccent,
+              textColor: Colors.tealAccent,
+              onTap: _extractFromM3u,
             ),
             const SizedBox(height: 10),
             // ── Chargement depuis URL ──────────────────────────────────────
@@ -494,13 +388,26 @@ class _ComboScreenState extends State<ComboScreen> {
               Expanded(
                 child: TextField(
                   controller: _urlCtrl,
-                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                  style: const TextStyle(fontSize: 12, color: Colors.white, fontFamily: 'monospace'),
                   decoration: InputDecoration(
                     hintText: 'https://... (M3U ou liste de combos)',
                     hintStyle: const TextStyle(color: Colors.white38, fontSize: 11),
                     prefixIcon: const Icon(Icons.link, color: Colors.blueAccent, size: 18),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    filled: true,
+                    fillColor: const Color(0xFF13133A),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: Colors.blueAccent.withValues(alpha: 0.3)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: Colors.blueAccent.withValues(alpha: 0.3)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: Colors.blueAccent),
+                    ),
                     isDense: true,
                   ),
                 ),
@@ -509,11 +416,16 @@ class _ComboScreenState extends State<ComboScreen> {
               SizedBox(
                 height: 44,
                 child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.blueAccent[700], padding: const EdgeInsets.symmetric(horizontal: 12)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF13133A),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    side: BorderSide(color: Colors.blueAccent.withValues(alpha: 0.6)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
                   onPressed: _urlLoading ? null : _loadFromUrl,
                   child: _urlLoading
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.download, size: 18),
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.blueAccent))
+                      : const Icon(Icons.download, size: 18, color: Colors.blueAccent),
                 ),
               ),
             ]),
@@ -555,26 +467,37 @@ class _ComboScreenState extends State<ComboScreen> {
               ),
             ],
             const Spacer(),
-            ElevatedButton(
-              onPressed: _combos.isEmpty ? null : () {
-                Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => ProxyScreen(
-                    server: widget.server,
-                    serverType: widget.serverType,
-                    combos: _combos,
-                    language: widget.language,
-                    aiManager: widget.aiManager,
-                    telegram: widget.telegram,
-                    proxyManager: widget.proxyManager,
-                    scannerName: widget.scannerName,
-                    comboFileName: _fileName,
-                    portalEndpoint: widget.portalEndpoint,
-                    forcedUaName: widget.forcedUaName,
-                  )
-                ));
-              },
-              style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),
-              child: Text(t('next')),
+            SizedBox(
+              height: 50,
+              child: ElevatedButton.icon(
+                onPressed: _combos.isEmpty ? null : () {
+                  Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => ProxyScreen(
+                      server: widget.server,
+                      serverType: widget.serverType,
+                      combos: _combos,
+                      language: widget.language,
+                      aiManager: widget.aiManager,
+                      telegram: widget.telegram,
+                      proxyManager: widget.proxyManager,
+                      scannerName: widget.scannerName,
+                      comboFileName: _fileName,
+                      portalEndpoint: widget.portalEndpoint,
+                      forcedUaName: widget.forcedUaName,
+                    )
+                  ));
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _combos.isEmpty ? const Color(0xFF1A1A2E) : Colors.cyanAccent,
+                  foregroundColor: _combos.isEmpty ? Colors.white38 : Colors.black,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  side: BorderSide(
+                    color: _combos.isEmpty ? Colors.white12 : Colors.cyanAccent,
+                  ),
+                ),
+                icon: const Icon(Icons.arrow_forward_ios, size: 16),
+                label: Text(t('next'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              ),
             ),
           ],
         ),

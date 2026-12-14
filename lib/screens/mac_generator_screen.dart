@@ -6,7 +6,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 class MacGeneratorScreen extends StatefulWidget {
-  const MacGeneratorScreen({super.key});
+  final void Function(List<String> macs)? onMacsLoaded;
+  const MacGeneratorScreen({super.key, this.onMacsLoaded});
 
   @override
   State<MacGeneratorScreen> createState() => _MacGeneratorScreenState();
@@ -45,6 +46,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
   bool _generating = false;
   String _status = '';
   String? _lastFilePath;
+  List<String> _lastMacs = [];
 
   String get _filename {
     final n = DateTime.now();
@@ -136,6 +138,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
     setState(() {
       _generating = false;
       _lastFilePath = file.path;
+      _lastMacs = macs;
       _status = '✓ ${macs.length} MACs générés → ${file.path.split('/').last}';
     });
   }
@@ -377,6 +380,27 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
               label: const Text('Chemin'),
             )),
           ]),
+          if (widget.onMacsLoaded != null) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.greenAccent[700],
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () {
+                  widget.onMacsLoaded!(_lastMacs);
+                  Navigator.pop(context);
+                },
+                icon: const Icon(Icons.check_circle_outline, size: 18),
+                label: Text('CHARGER ${_lastMacs.length} MACs COMME COMBO',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              ),
+            ),
+          ],
         ],
         const SizedBox(height: 30),
       ]),
