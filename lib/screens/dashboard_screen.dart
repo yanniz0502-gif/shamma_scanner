@@ -1415,29 +1415,16 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 const SizedBox(width: 14),
                 // ── Infos droite ───────────────────────────────────────────────
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Text(
-                      '${hitRate.toStringAsFixed(1)}%',
-                      style: const TextStyle(color: Colors.greenAccent, fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(width: 6),
-                    const Text('taux', style: TextStyle(color: Colors.white38, fontSize: 11)),
-                  ]),
-                  const SizedBox(height: 4),
-                  Text(
-                    _hits == 0 ? 'Aucun hit pour l\'instant' : '$_hits hit${_hits > 1 ? 's' : ''} trouvé${_hits > 1 ? 's' : ''}',
-                    style: const TextStyle(color: Colors.white54, fontSize: 11),
-                  ),
-                  if (_fullHits + _liveHits + _vodHits + _seriesHits + _trialHits > 0) ...[
-                    const SizedBox(height: 6),
+                  if (_fullHits + _liveHits + _vodHits + _seriesHits + _trialHits > 0)
                     Wrap(spacing: 5, runSpacing: 3, children: [
                       if (_fullHits > 0) _buildHitTypeBadge('FULL', _fullHits, Colors.greenAccent),
                       if (_liveHits > 0) _buildHitTypeBadge('LIVE', _liveHits, Colors.cyanAccent),
                       if (_vodHits > 0) _buildHitTypeBadge('VOD', _vodHits, Colors.purpleAccent),
                       if (_seriesHits > 0) _buildHitTypeBadge('SERIES', _seriesHits, Colors.orangeAccent),
                       if (_trialHits > 0) _buildHitTypeBadge('TRIAL', _trialHits, Colors.amber),
-                    ]),
-                  ],
+                    ])
+                  else
+                    const Text('En attente de hits…', style: TextStyle(color: Colors.white24, fontSize: 11)),
                 ])),
               ]),
             ),
