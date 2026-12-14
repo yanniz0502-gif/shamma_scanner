@@ -20,6 +20,7 @@ import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import '../services/scanner_service.dart';
 import 'settings_screen.dart';
+import 'mac_generator_screen.dart';
 import 'monkey_host_screen.dart';
 
 // ── Modèle favori ─────────────────────────────────────────────────────────────
@@ -701,6 +702,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         appBar: AppBar(
           title: Text(t('server_source')),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.memory, color: Colors.amberAccent),
+              tooltip: 'MAC Generator',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => const MacGeneratorScreen(),
+              )),
+            ),
             IconButton(
               icon: const Icon(Icons.radar, color: Colors.cyanAccent),
               tooltip: 'Panel Probe',
