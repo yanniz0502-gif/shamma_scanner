@@ -6,15 +6,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'server_type_screen.dart';
+import 'urlscan_screen.dart';
 import 'server_test_screen.dart';
 import 'url_checker_screen.dart';
 import 'proxy_screen.dart';
-import 'urlscan_screen.dart';
 import 'multi_scan_setup_screen.dart';
 import '../widgets/info_row.dart';
 import '../services/translations.dart';
 import '../services/server_info_service.dart';
-import '../services/urlscan_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
@@ -104,8 +103,6 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
   final _passFocus   = FocusNode();
 
   bool _passObscure = true;
-  List<UrlScanResult> _foundUrls = [];
-  bool _isLoading = false;
   bool _isAnalyzing = false;
   int _analysisGeneration = 0; // incrémenté pour annuler l'analyse en cours
   ServerInfo? _serverInfo;
@@ -613,14 +610,6 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         },
       ),
     );
-  }
-
-  Future<void> _fetchUrlscan() async {
-    _unfocus();
-    setState(() { _isLoading = true; _foundUrls = []; });
-    final results = await UrlScanService.fetchAll();
-    if (!mounted) return;
-    setState(() { _foundUrls = results; _isLoading = false; });
   }
 
   // ── UI helpers ───────────────────────────────────────────────
@@ -1160,110 +1149,6 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   ]),
                 ),
 
-                const SizedBox(height: 20),
-
-                // ── Section 2 : urlscan.io ────────────────────
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [const Color(0xFF0d1a2a), const Color(0xFF0a1535)],
-                      begin: Alignment.topLeft, end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.25)),
-                  ),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    // Header
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: Colors.blueAccent.withValues(alpha: 0.05),
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-                        border: Border(bottom: BorderSide(color: Colors.blueAccent.withValues(alpha: 0.1))),
-                      ),
-                      child: Row(children: [
-                        Container(
-                          width: 32, height: 32,
-                          decoration: BoxDecoration(
-                            color: Colors.blueAccent.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Icon(Icons.travel_explore, color: Colors.blueAccent, size: 17),
-                        ),
-                        const SizedBox(width: 10),
-                        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('URLSCAN // IO',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
-                                  fontSize: 12, letterSpacing: 0.5, fontFamily: 'monospace')),
-                          SizedBox(height: 1),
-                          Text('Recherche automatique · Stalker / MAG / Xtream',
-                              style: TextStyle(color: Colors.white30, fontSize: 10)),
-                        ]),
-                      ]),
-                    ),
-                    // Corps
-                    Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        ElevatedButton.icon(
-                          onPressed: _isLoading ? null : _fetchUrlscan,
-                          icon: _isLoading
-                              ? const SizedBox(width: 17, height: 17,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : const Icon(Icons.radar, size: 19),
-                          label: Text(
-                            _isLoading ? 'Recherche en cours...' : 'Lancer la recherche urlscan.io',
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF1565c0),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            side: BorderSide(color: Colors.blueAccent.withValues(alpha: 0.4)),
-                          ),
-                        ),
-                        if (!_isLoading && _foundUrls.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 10),
-                            child: Text('Appuyez pour rechercher des portails IPTV.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.white24, fontSize: 10)),
-                          ),
-                      ]),
-                    ),
-                  ]),
-                ),
-                const SizedBox(height: 12),
-
-                if (_foundUrls.isNotEmpty) ...[
-                  // ── Bandeau résultat ──────────────────────────────────────
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.green.withValues(alpha: 0.1),
-                      border: Border.all(color: Colors.green.withValues(alpha: 0.4)),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(children: [
-                      const Icon(Icons.check_circle_outline, color: Colors.green, size: 16),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${_foundUrls.length} portails  •  '
-                        '${_foundUrls.where((r) => r.hasSlashC).length} /c/  •  '
-                        '${_foundUrls.where((r) => r.status == "200").length} OK',
-                        style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                    ]),
-                  ),
-                  const SizedBox(height: 8),
-                  ListView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: _foundUrls.length,
-                    itemBuilder: (context, index) => _buildUrlCard(_foundUrls[index]),
-                  ),
-                ],
               ],
             ),
           ),
@@ -1439,103 +1324,6 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
   }
 
   // ── Carte URLScan enrichie ─────────────────────────────────────
-
-  Widget _buildUrlCard(UrlScanResult r) {
-    final statusColor = () {
-      final c = int.tryParse(r.status) ?? 0;
-      if (c == 200) return Colors.greenAccent;
-      if (c >= 400 && c < 500) return Colors.orange;
-      if (c >= 500) return Colors.redAccent;
-      if (c > 200 && c < 400) return Colors.cyanAccent;
-      return Colors.grey;
-    }();
-    final dateStr = r.scannedAt != null ? () {
-      final diff = DateTime.now().difference(r.scannedAt!).inDays;
-      if (diff == 0) return 'aujourd\'hui';
-      if (diff == 1) return 'hier';
-      return 'il y a $diff j';
-    }() : '';
-
-    return GestureDetector(
-      onTap: () => _analyzeAndGoScan(r.baseServer),
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: const Color(0xFF0D1A26),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: r.hasSlashC ? Colors.greenAccent.withValues(alpha: 0.35) : Colors.white12,
-            width: r.hasSlashC ? 0.8 : 0.5,
-          ),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          // Ligne 1 : domaine + badges
-          Row(children: [
-            Expanded(child: Text(
-              r.domain,
-              style: TextStyle(
-                color: r.hasSlashC ? Colors.greenAccent : Colors.white,
-                fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace',
-              ),
-              overflow: TextOverflow.ellipsis,
-            )),
-            // Status badge
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-              decoration: BoxDecoration(
-                color: statusColor.withValues(alpha: 0.15),
-                border: Border.all(color: statusColor.withValues(alpha: 0.5), width: 0.6),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(r.status, style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.bold)),
-            ),
-            if (r.hasSlashC) ...[
-              const SizedBox(width: 4),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.greenAccent.withValues(alpha: 0.1),
-                  border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.4), width: 0.6),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: const Text('/c/', style: TextStyle(color: Colors.greenAccent, fontSize: 9, fontWeight: FontWeight.bold)),
-              ),
-            ],
-            if (r.url.startsWith('https')) ...[
-              const SizedBox(width: 4),
-              const Icon(Icons.lock_outline, size: 11, color: Colors.tealAccent),
-            ],
-            const SizedBox(width: 6),
-            const Icon(Icons.arrow_forward_ios, size: 11, color: Colors.blueAccent),
-          ]),
-          const SizedBox(height: 3),
-          // Ligne 2 : URL base
-          Text(r.baseServer,
-              style: const TextStyle(color: Color(0xFF607080), fontSize: 10, fontFamily: 'monospace'),
-              overflow: TextOverflow.ellipsis),
-          const SizedBox(height: 4),
-          // Ligne 3 : infos compactes
-          Wrap(spacing: 10, runSpacing: 3, children: [
-            if (r.ip != null)
-              _miniInfo(Icons.router, r.ip!, const Color(0xFF4488AA)),
-            if (r.country != null)
-              _miniInfo(Icons.flag_outlined, r.country!, const Color(0xFF8899AA)),
-            if (r.asnName != null && r.asnName!.isNotEmpty)
-              _miniInfo(Icons.cloud_outlined,
-                r.asnName!.length > 20 ? '${r.asnName!.substring(0, 20)}…' : r.asnName!,
-                Colors.blueAccent),
-            if (r.serverSoftware != null && r.serverSoftware!.isNotEmpty)
-              _miniInfo(Icons.dns_outlined, r.serverSoftware!, Colors.amberAccent),
-            if (r.port != null && r.port != 80 && r.port != 443)
-              _miniInfo(Icons.settings_ethernet, ':${r.port}', Colors.purpleAccent),
-            if (dateStr.isNotEmpty)
-              _miniInfo(Icons.schedule, dateStr, const Color(0xFF556677)),
-          ]),
-        ]),
-      ),
-    );
-  }
 
   Widget _miniInfo(IconData icon, String label, Color color) => Row(
     mainAxisSize: MainAxisSize.min,
