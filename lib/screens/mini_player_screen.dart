@@ -527,7 +527,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                   return ListTile(
                     dense: true,
                     leading: const Icon(Icons.play_circle_outline, size: 20),
-                    title: Text(ep['name'] ?? 'Episode', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text(ep['name'] ?? t('mp_episode_name'), maxLines: 1, overflow: TextOverflow.ellipsis),
                     onTap: () {
                       Navigator.of(context).pop(); // ferme la feuille episodes
                       _zapTo({...ep, 'type': 'series'});
@@ -588,7 +588,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     // Groupe les chaines par categorie (dans l'ordre fourni par le portail).
     final byCat = <String, List<Map<String, String>>>{};
     for (final ch in chans) {
-      final cat = ch['category'] ?? 'Autres';
+      final cat = ch['category'] ?? t('mp_other_cat');
       byCat.putIfAbsent(cat, () => []).add(ch);
     }
     final cats = tabCategories.isNotEmpty
@@ -614,7 +614,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     final shown = _selectedCat == favKey
         ? chans.where((c) => _favorites.contains(c['cmd'] ?? c['name'])).toList()
         : (_selectedCat == null)
-            ? chans.where((c) => !hidden.contains(c['category'] ?? 'Autres')).toList()
+            ? chans.where((c) => !hidden.contains(c['category'] ?? t('mp_other_cat'))).toList()
             : (byCat[_selectedCat] ?? const []);
 
     // Colonne gauche : groupes (style TiviMate).
@@ -723,7 +723,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(ch['name'] ?? 'Chaine',
+                    Text(ch['name'] ?? t('mp_channel_name'),
                         maxLines: showPosters ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13,
@@ -844,7 +844,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _TmdbDetailSheet(ch: ch, isSeries: isSeries, onPlay: () {
+      builder: (_) => _TmdbDetailSheet(ch: ch, isSeries: isSeries, language: widget.language, onPlay: () {
         Navigator.of(context).pop();
         _zapTo(ch);
       }),
@@ -888,7 +888,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
           const Icon(Icons.tv, size: 12, color: Colors.grey),
           const SizedBox(width: 4),
           Expanded(child: Text(
-            name.isNotEmpty ? name : 'Programme inconnu',
+            name.isNotEmpty ? name : t('mp_prog_unknown'),
             maxLines: 1, overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           )),
@@ -946,14 +946,14 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     _sleepTimer?.cancel();
     if (minutes == 0) { setState(() => _sleepRemaining = 0); return; }
     setState(() => _sleepRemaining = minutes * 60);
-    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) { t.cancel(); return; }
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) { timer.cancel(); return; }
       setState(() => _sleepRemaining--);
       if (_sleepRemaining <= 0) {
-        t.cancel();
+        timer.cancel();
         _player.pause();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('⏾ Arrêt automatique'), duration: Duration(seconds: 3)),
+          SnackBar(content: Text(t('mp_sleep_stop')), duration: const Duration(seconds: 3)),
         );
       }
     });
@@ -977,7 +977,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
               ),
             ),
           IconButton(
-            tooltip: 'Lecteur externe',
+            tooltip: t('mp_external_player'),
             icon: const Icon(Icons.open_in_new),
             onPressed: _openExternal,
           ),
@@ -1014,7 +1014,7 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
                           const SizedBox(height: 20),
                           FilledButton.icon(
                             icon: const Icon(Icons.open_in_new),
-                            label: const Text('Ouvrir dans VLC / lecteur externe'),
+                            label: Text(t('mp_open_vlc')),
                             onPressed: _openExternal,
                           ),
                           const SizedBox(height: 10),
@@ -1081,13 +1081,15 @@ class _TmdbDetailSheet extends StatefulWidget {
   final Map<String, String> ch;
   final bool isSeries;
   final VoidCallback onPlay;
-  const _TmdbDetailSheet({required this.ch, required this.isSeries, required this.onPlay});
+  final String language;
+  const _TmdbDetailSheet({required this.ch, required this.isSeries, required this.onPlay, this.language = 'fr'});
 
   @override
   State<_TmdbDetailSheet> createState() => _TmdbDetailSheetState();
 }
 
 class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
+  String t(String key) => Translations.t(widget.language, key);
   TmdbFullDetails? _details;
   bool _loading = true;
 
@@ -1128,11 +1130,11 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
       const SizedBox(height: 8),
-      const Text('Aucune fiche TMDB trouvée', style: TextStyle(color: Colors.grey)),
+      Text(t('mp_no_tmdb'), style: const TextStyle(color: Colors.grey)),
       const SizedBox(height: 20),
       ElevatedButton.icon(
         icon: const Icon(Icons.play_arrow_rounded, color: Colors.black),
-        label: const Text('REGARDER', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+        label: Text(t('mp_watch'), style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
         style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent,
             minimumSize: const Size(double.infinity, 48),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
@@ -1228,7 +1230,7 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
           // Synopsis
           if (d.overview.isNotEmpty) ...[
             const SizedBox(height: 14),
-            const Text('SYNOPSIS', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+            Text(t('mp_synopsis'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
             const SizedBox(height: 6),
             Text(d.overview, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5)),
           ],
@@ -1238,14 +1240,14 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
             Row(children: [
               const Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 14),
               const SizedBox(width: 6),
-              Expanded(child: Text('Réalisateur : ${d.director}',
+              Expanded(child: Text('${t('mp_director')} : ${d.director}',
                   style: const TextStyle(color: Colors.white54, fontSize: 12))),
             ]),
           ],
           // Casting
           if (d.cast.isNotEmpty) ...[
             const SizedBox(height: 14),
-            const Text('CASTING', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+            Text(t('mp_casting'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
             const SizedBox(height: 8),
             SizedBox(
               height: 108,
@@ -1282,8 +1284,8 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
           const SizedBox(height: 18),
           ElevatedButton.icon(
             icon: const Icon(Icons.play_arrow_rounded, color: Colors.black),
-            label: const Text('REGARDER',
-                style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+            label: Text(t('mp_watch'),
+                style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.cyanAccent,
               minimumSize: const Size(double.infinity, 48),
