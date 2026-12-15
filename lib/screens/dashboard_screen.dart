@@ -81,6 +81,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   double _soundVolume = 1.0;
   String? _customSoundPath;
   String? _presetSoundName; // ex: 'AK-47', 'Gun', etc.
+  String _soundsDirPath = _kExternalSoundsDir; // résolu au démarrage
   bool _isScanning = false;
   bool _airplaneModeEnabled = false;
   int _airplaneCooldownSec = 60;
@@ -268,6 +269,26 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         });
       }
     } catch (_) {}
+    _ensureSoundsDirCreated(); // non-bloquant : crée le dossier sons en arrière-plan
+  }
+
+  /// Résout le chemin du dossier sons selon la plateforme.
+  Future<String> _resolveSoundsDirPath() async {
+    if (Platform.isAndroid) return _kExternalSoundsDir;
+    if (Platform.isWindows) {
+      final hitsBase = await getHitsBaseDir();
+      return '${Directory(hitsBase).parent.path}\\Sounds';
+    }
+    return _kExternalSoundsDir;
+  }
+
+  /// Crée le dossier sons s'il n'existe pas encore et met à jour _soundsDirPath.
+  Future<void> _ensureSoundsDirCreated() async {
+    try {
+      final path = await _resolveSoundsDirPath();
+      await Directory(path).create(recursive: true);
+      if (mounted) setState(() => _soundsDirPath = path);
+    } catch (_) {}
   }
 
   Future<void> _saveSoundPrefs() async {
@@ -368,16 +389,14 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       if (_presetSoundName != null) {
         final preset = _kSoundPresets.firstWhere((p) => p['name'] == _presetSoundName, orElse: () => {});
         if (preset.isNotEmpty) {
-          // Android : essaie d'abord le dossier externe
-          if (Platform.isAndroid) {
-            final extPath = '$_kExternalSoundsDir/${preset['file']}';
-            if (File(extPath).existsSync()) {
-              await _hitPlayer.play(DeviceFileSource(extPath));
-              HapticFeedback.heavyImpact();
-              return;
-            }
+          // Dossier sons externe (Android + Windows) : priorité sur l'asset
+          final extPath = '$_soundsDirPath/${preset['file']}';
+          if (File(extPath).existsSync()) {
+            await _hitPlayer.play(DeviceFileSource(extPath));
+            if (Platform.isAndroid) HapticFeedback.heavyImpact();
+            return;
           }
-          // Toutes plateformes : asset embarqué
+          // Fallback : asset embarqué
           await _hitPlayer.play(AssetSource('sounds/${preset['file']}'));
           if (Platform.isAndroid) HapticFeedback.heavyImpact();
           return;
@@ -550,7 +569,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                           setDialogState,
                         ),
                         ..._kSoundPresets.map((p) {
-                          final extPath = '$_kExternalSoundsDir/${p['file']}';
+                          final extPath = '$_soundsDirPath/${p['file']}';
                           final exists = File(extPath).existsSync();
                           final isActive = _presetSoundName == p['name'] && _customSoundPath == null;
                           return _buildSoundPresetBtn(
@@ -562,7 +581,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Placez vos fichiers .mp3 dans :\n$_kExternalSoundsDir',
+                      'Placez vos fichiers .mp3 dans :\n$_soundsDirPath',
                       style: const TextStyle(color: Colors.white38, fontSize: 10),
                     ),
                     const SizedBox(height: 10),
