@@ -1243,9 +1243,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final vodLbl    = vodTotal  > 0 ? '${hit['vod']} bouquets / $vodTotal films'  : '${hit['vod']}';
       final seriesLbl = seriesTotal > 0 ? '${hit['series']} bouquets / $seriesTotal séries' : '${hit['series']}';
 
-      // ── Serveur + latence ──────────────────────────────────────────────────
+      // ── Serveur ───────────────────────────────────────────────────────────
+      final servHostVal = hit['serv']?.toString() ?? '';
       String serverLine = countryVal.isNotEmpty ? countryVal : '—';
-      if (latencyVal is int && latencyVal >= 0) serverLine += ' — ${latencyVal}ms';
+      if (servHostVal.isNotEmpty) serverLine += ' — $servHostVal';
 
       // ── Mise en forme ──────────────────────────────────────────────────────
       const sep = '══════════════════════════════════════════════════════';
@@ -1315,10 +1316,11 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       } else {
         text += '  📺 Flux      : ⏭️ Aucun\n';
       }
-      if (portalVer.isNotEmpty || (latencyVal is int && latencyVal >= 0)) {
-        final verStr = portalVer.isNotEmpty ? 'v$portalVer' : '';
-        final latStr = (latencyVal is int && latencyVal >= 0) ? '${latencyVal}ms' : '';
-        text += '  🔧 Portail   : ${[verStr, latStr].where((s) => s.isNotEmpty).join(' — ')}\n';
+      if (portalVer.isNotEmpty) {
+        text += '  🔧 Portail   : v$portalVer\n';
+      }
+      if (latencyVal is int && latencyVal >= 0) {
+        text += '  ⚡ Latence   : ${latencyVal}ms\n';
       }
 
       // ── 📺 MEDIA INFO ─────────────────────────────────────────────────────
