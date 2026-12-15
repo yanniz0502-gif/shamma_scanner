@@ -7,8 +7,30 @@ class NotificationService {
   static bool _initialized = false;
   static int _hitId = 100;
 
-  // Notifications uniquement supportées sur Android/iOS
+  // Toast Windows activé/désactivé (persisté dans DashboardScreen)
+  static bool windowsToastEnabled = true;
+
+  // Notifications mobiles
   static bool get _supported => Platform.isAndroid || Platform.isIOS;
+
+  // ── Toast Windows via PowerShell ─────────────────────────────────────────
+  static Future<void> _winToast(String title, String body) async {
+    if (!Platform.isWindows || !windowsToastEnabled) return;
+    final t = title.replaceAll(r'\', r'\\').replaceAll("'", "`'");
+    final b = body.replaceAll(r'\', r'\\').replaceAll("'", "`'").replaceAll('\n', ' ');
+    final script = '''
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]
+\$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+\$n = \$xml.GetElementsByTagName('text')
+\$n.Item(0).AppendChild(\$xml.CreateTextNode('$t')) | Out-Null
+\$n.Item(1).AppendChild(\$xml.CreateTextNode('$b')) | Out-Null
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Shamma Scanner').Show([Windows.UI.Notifications.ToastNotification]::new(\$xml))
+''';
+    try {
+      await Process.run('powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script]);
+    } catch (_) {}
+  }
 
   static Future<void> init() async {
     if (!_supported || _initialized) return;
@@ -58,6 +80,8 @@ class NotificationService {
     required String type,
     required String expire,
   }) async {
+    // Windows : toast natif
+    _winToast('✅ HIT ${type.toUpperCase()} trouvé !', '$credential  •  $server');
     if (!_supported) return;
     final id = _hitId++;
     await _plugin.show(
@@ -87,6 +111,10 @@ class NotificationService {
     required int tested,
     required String server,
   }) async {
+    _winToast(
+      hits > 0 ? '🎯 Scan terminé — $hits hit${hits > 1 ? "s" : ""} !' : '⏹ Scan terminé',
+      '$tested comptes testés  •  $server',
+    );
     if (!_supported) return;
     await _plugin.cancel(1); // supprime la notif de progression
     await _plugin.show(

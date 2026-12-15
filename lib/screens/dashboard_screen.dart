@@ -188,6 +188,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     try {
       final prefs = await SharedPreferences.getInstance();
       final enabled = prefs.getBool('hit_sound_enabled') ?? true;
+      NotificationService.windowsToastEnabled = prefs.getBool('windows_toast_enabled') ?? true;
       var path = prefs.getString('hit_sound_path');
       final preset = prefs.getString('hit_sound_preset');
       final airplane = prefs.getBool('airplane_mode_enabled') ?? false;
@@ -219,6 +220,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('hit_sound_enabled', _soundEnabled);
+      await prefs.setBool('windows_toast_enabled', NotificationService.windowsToastEnabled);
       await prefs.setDouble('hit_sound_volume', _soundVolume);
       await prefs.setInt('airplane_cooldown_sec', _airplaneCooldownSec);
       await prefs.setInt('ban_threshold_toggle', _banThresholdBeforeToggle);
@@ -308,16 +310,23 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         if (Platform.isAndroid) HapticFeedback.heavyImpact();
         return;
       }
-      // 2. Preset externe (dossier téléphone, Android uniquement)
-      if (Platform.isAndroid && _presetSoundName != null) {
+      // 2. Preset son
+      if (_presetSoundName != null) {
         final preset = _kSoundPresets.firstWhere((p) => p['name'] == _presetSoundName, orElse: () => {});
         if (preset.isNotEmpty) {
-          final extPath = '$_kExternalSoundsDir/${preset['file']}';
-          if (File(extPath).existsSync()) {
-            await _hitPlayer.play(DeviceFileSource(extPath));
-            HapticFeedback.heavyImpact();
-            return;
+          // Android : essaie d'abord le dossier externe
+          if (Platform.isAndroid) {
+            final extPath = '$_kExternalSoundsDir/${preset['file']}';
+            if (File(extPath).existsSync()) {
+              await _hitPlayer.play(DeviceFileSource(extPath));
+              HapticFeedback.heavyImpact();
+              return;
+            }
           }
+          // Toutes plateformes : asset embarqué
+          await _hitPlayer.play(AssetSource('sounds/${preset['file']}'));
+          if (Platform.isAndroid) HapticFeedback.heavyImpact();
+          return;
         }
       }
       // 3. Son par défaut
@@ -400,6 +409,18 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                         _saveSoundPrefs();
                       },
                     ),
+                    if (Platform.isWindows)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Toast Windows', style: TextStyle(color: Colors.white)),
+                        subtitle: const Text('Notification système à chaque hit', style: TextStyle(color: Colors.white38, fontSize: 11)),
+                        value: NotificationService.windowsToastEnabled,
+                        activeThumbColor: Colors.orangeAccent,
+                        onChanged: (v) {
+                          setDialogState(() => NotificationService.windowsToastEnabled = v);
+                          _saveSoundPrefs();
+                        },
+                      ),
                     // Volume slider
                     if (_soundEnabled) ...[
                       Row(children: [
@@ -993,6 +1014,16 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
   String _fmtDuration(Duration d) => fmtDuration(d);
 
+  // ── Computed getters (évitent de passer des vars locales aux sous-widgets) ──
+  int    get _total    => widget.combos.length;
+  double get _progress => _total == 0 ? 0 : _tested / _total;
+  int    get _percent  => (_progress * 100).round();
+  int    get _remaining => (_total - _tested).clamp(0, _total);
+  int    get _avgCpm   => _cpmHistory.isEmpty ? _cpm : (_cpmHistory.reduce((a, b) => a + b) / _cpmHistory.length).round();
+  String get _etaStr   => _avgCpm > 0 ? _fmtDuration(Duration(minutes: (_remaining / _avgCpm).ceil())) : '--:--:--';
+  double get _hitRate  => _tested == 0 ? 0 : (_hits / _tested) * 100;
+  Duration get _elapsed => DateTime.now().difference(_startTime);
+
   String _formatBytes(int bytes) {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
@@ -1161,17 +1192,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
   @override
   Widget build(BuildContext context) {
-    final int total = widget.combos.length;
-    double progress = total == 0 ? 0 : _tested / total;
-    final int remaining = (total - _tested).clamp(0, total);
-    final int percent = (progress * 100).round();
-    final elapsed = DateTime.now().difference(_startTime);
-    final int avgCpm = _cpmHistory.isEmpty ? _cpm
-        : (_cpmHistory.reduce((a, b) => a + b) / _cpmHistory.length).round();
-    final String eta = avgCpm > 0 ? _fmtDuration(Duration(minutes: (remaining / avgCpm).ceil())) : '--:--:--';
-    final double hitRate = _tested == 0 ? 0 : (_hits / _tested) * 100;
-    final startTimeStr = '${_startTime.day}/${_startTime.month}/${_startTime.year} ${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}:${_startTime.second.toString().padLeft(2, '0')}';
-
     return PopScope(
       canPop: !_isScanning,
       onPopInvokedWithResult: (didPop, result) async {
@@ -1309,13 +1329,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         ),
         child: LayoutBuilder(builder: (context, constraints) {
           final isNarrow = constraints.maxWidth < 400;
+          final isWide = Platform.isWindows || constraints.maxWidth >= 600;
           final hPad = isNarrow ? 8.0 : 16.0;
-          return SingleChildScrollView(
-        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+          final banners = <Widget>[
             if (widget.isExtreme)
               Container(
                 margin: const EdgeInsets.only(bottom: 6),
@@ -1359,674 +1375,587 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 color: Colors.red,
                 child: Text(t('honeypot_banner'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
               ),
-            const SizedBox(height: 10),
-            
-            _buildServerInfoPanel(),
-            
-            const SizedBox(height: 10),
+          ];
 
-
-            // ── Stat strip : SCANNED / CPM / VITESSE ─────────────────────────
-            Container(
-              decoration: BoxDecoration(
-                color: const Color(0xFF0C0C1A),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 8, offset: const Offset(0, 2))],
-              ),
-              child: Column(children: [
-                IntrinsicHeight(
-                  child: Row(children: [
-                    Expanded(child: _buildStatCell('$percent%', '$_tested / $total', Colors.cyanAccent)),
-                    VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
-                    Expanded(child: _buildStatCell('$_cpm', 'CPM', Colors.purpleAccent)),
-                    VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
-                    Expanded(child: _buildStatCell('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', Colors.orangeAccent)),
-                  ]),
-                ),
-                // ── Barre de progression dégradée ───────────────────────────
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                  child: LayoutBuilder(builder: (_, bc) {
-                    final w = bc.maxWidth * progress.clamp(0.0, 1.0);
-                    return Stack(children: [
-                      Container(
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.07),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      AnimatedBuilder(
-                        animation: _pulseAnim,
-                        builder: (_, __) => AnimatedContainer(
-                          duration: const Duration(milliseconds: 400),
-                          curve: Curves.easeOut,
-                          height: 4,
-                          width: w,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(2),
-                            gradient: LinearGradient(colors: [
-                              Colors.cyanAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
-                              Colors.purpleAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
-                            ]),
-                            boxShadow: _isScanning ? [
-                              BoxShadow(
-                                color: Colors.cyanAccent.withValues(alpha: 0.35 * _pulseAnim.value),
-                                blurRadius: 6,
-                              ),
-                            ] : null,
-                          ),
-                        ),
-                      ),
-                    ]);
-                  }),
-                ),
-                // ── Sparkline hits + stats live ──────────────────────────────
-                if (_cpmHistory.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
-                    child: Row(children: [
-                      SizedBox(
-                        width: 80, height: 28,
-                        child: _CpmSparkline(history: _cpmHistory.length > 10
-                            ? _cpmHistory.sublist(_cpmHistory.length - 10)
-                            : List.from(_cpmHistory)),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          _liveStatMini('$_hits', 'HITS', Colors.greenAccent),
-                          _liveStatMini('${hitRate.toStringAsFixed(1)}%', 'TAUX', Colors.amberAccent),
-                          _liveStatMini(_fmtDuration(elapsed), 'DURÉE', Colors.cyanAccent),
-                        ],
-                      )),
-                    ]),
-                  ),
-              ]),
-            ),
-
-            const SizedBox(height: 8),
-
-            // ── ⚡ Bots actifs — vue compacte ────────────────────────────────
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF080814), Color(0xFF0D0D1E)],
-                ),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.2)),
-              ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  const Icon(Icons.bolt, color: Colors.yellowAccent, size: 12),
-                  const SizedBox(width: 4),
-                  const Text('BOTS', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
-                  const Spacer(),
-                  Text('${widget.threads} threads', style: const TextStyle(color: Colors.white24, fontSize: 9)),
-                ]),
-                const SizedBox(height: 6),
-                // ── Mini stats header ──────────────────────────────────────────
-                Row(children: [
-                  Text('$_tested/$total', style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
-                  const SizedBox(width: 6),
-                  Text('$percent%', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-                  const SizedBox(width: 6),
-                  Text('ETA $eta', style: const TextStyle(color: Colors.white38, fontSize: 10)),
-                ]),
-                const SizedBox(height: 4),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(value: progress, minHeight: 5, backgroundColor: Colors.grey[900], color: Colors.cyan),
-                ),
-                const SizedBox(height: 4),
-                Row(children: [
-                  Text('✓$_hits', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-                  const SizedBox(width: 8),
-                  Text('✗$_invalid', style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-                  const SizedBox(width: 8),
-                  Text('⚡$_errors', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-                  const SizedBox(width: 8),
-                  Text('⌛$_expired', style: const TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold)),
-                  const SizedBox(width: 8),
-                ]),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: _botSlots.asMap().entries.map((e) {
-                    final i = e.key;
-                    final bot = e.value;
-                    final status = bot['status'] as String;
-                    final code = (bot['code'] ?? '') as String;
-                    final started = bot['started'] as DateTime;
-                    final ms = DateTime.now().difference(started).inMilliseconds;
-                    final elapsed = ms < 1000 ? '${ms}ms' : '${(ms / 1000).toStringAsFixed(1)}s';
-
-                    // Couleur principale du bot
-                    Color col;
-                    String label;
-                    if (status == 'HIT') { col = Colors.greenAccent; label = '✓'; }
-                    else if (status == 'SCAN') {
-                      // Coloration progressive : cyan → jaune → orange à l'approche du timeout
-                      final secs = ms / 1000.0;
-                      final limit = _macTimeout.inSeconds.toDouble();
-                      if (secs >= limit * 0.75) col = Colors.orangeAccent;
-                      else if (secs >= limit * 0.5) col = Colors.yellowAccent;
-                      else col = Colors.cyanAccent;
-                      label = elapsed;
-                    }
-                    else if (code == 'T/O') { col = Colors.orangeAccent; label = 'T/O'; }
-                    else if (code == 'FAIL' || code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') {
-                      col = Colors.redAccent; label = '✗';
-                    } else if (code == 'EXPIRED') { col = Colors.orange; label = '⌛'; }
-                    else if (status == 'DONE') { col = Colors.white30; label = elapsed; }
-                    else { col = Colors.white12; label = '—'; }
-
-                    // Gradient de fond par état
-                    final List<Color> gradColors;
-                    if (status == 'HIT') {
-                      gradColors = [const Color(0xFF002810), const Color(0xFF004A1A)];
-                    } else if (status == 'SCAN') {
-                      final secs = ms / 1000.0;
-                      final limit = _macTimeout.inSeconds.toDouble();
-                      if (secs >= limit * 0.75) gradColors = [const Color(0xFF1A0800), const Color(0xFF2A1000)];
-                      else if (secs >= limit * 0.5) gradColors = [const Color(0xFF1A1200), const Color(0xFF2A1E00)];
-                      else gradColors = [const Color(0xFF001820), const Color(0xFF002A30)];
-                    } else if (code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') {
-                      gradColors = [const Color(0xFF1A0000), const Color(0xFF2A0808)];
-                    } else {
-                      gradColors = [const Color(0xFF0A0A0A), const Color(0xFF121212)];
-                    }
-
-                    return Tooltip(
-                      message: '${bot['combo'] ?? ''} ${code.isNotEmpty ? "[$code]" : ""}',
-                      preferBelow: true,
-                      child: Container(
-                        width: 56,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: gradColors,
-                          ),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: col.withValues(alpha: 0.5), width: 0.8),
-                          boxShadow: status == 'HIT' || (code == 'BAN_IP' || code == 'BAN_MAC')
-                            ? [BoxShadow(color: col.withValues(alpha: 0.2), blurRadius: 4)]
-                            : null,
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text('#${i + 1}', style: TextStyle(color: col.withValues(alpha: 0.5), fontSize: 7, height: 1.1)),
-                            Text(label, style: TextStyle(color: col, fontSize: 9, fontWeight: FontWeight.bold, height: 1.1), overflow: TextOverflow.ellipsis),
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 10),
-
-            // ── Boutons Pause / Stop / Reset ──────────────────────────────────
-            Row(children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: Icon(_isPaused ? Icons.play_arrow : Icons.pause, size: 16),
-                  label: Text(_isPaused ? 'Reprendre' : 'Pause', style: const TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.orangeAccent,
-                    side: const BorderSide(color: Colors.orangeAccent),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                  ),
-                  onPressed: _isScanning
-                      ? () => setState(() => _isPaused = !_isPaused)
-                      : null,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.stop_circle_outlined, size: 16),
-                  label: const Text('Arrêter', style: TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.redAccent,
-                    side: const BorderSide(color: Colors.redAccent),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                  ),
-                  onPressed: _isScanning ? _stopScan : null,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('Reset', style: TextStyle(fontSize: 12)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.cyanAccent,
-                    side: const BorderSide(color: Colors.cyanAccent),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                  ),
-                  onPressed: _resetScan,
-                ),
-              ),
-            ]),
-
-            const SizedBox(height: 10),
-
-            // ── Bouton Check Expiry (MAG inconnus, scan terminé) ───────────
-            if (!_isScanning && _foundHits.any((h) => h['type'] == 'mag' && (h['exp'] == 'Inconnu' || h['exp'] == null || h['exp'] == '')))
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: GestureDetector(
-                  onTap: _checkExpiryRunning ? null : _recheckAllExpiry,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: Colors.amber.withValues(alpha: 0.08),
-                      border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(children: [
-                      _checkExpiryRunning
-                          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.amber))
-                          : const Icon(Icons.search, color: Colors.amber, size: 14),
-                      const SizedBox(width: 8),
-                      Text(
-                        _checkExpiryRunning ? 'Récupération des dates en cours…' : '🔍 Relancer Check Expiry (dates inconnues)',
-                        style: const TextStyle(color: Colors.amber, fontSize: 11),
-                      ),
-                    ]),
-                  ),
-                ),
-              ),
-
-            if (_foundHits.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              // ── Barre filtre hits ───────────────────────────────────────
-              Row(children: [
-                const Icon(Icons.verified, color: Colors.green, size: 16),
-                const SizedBox(width: 6),
-                Text("${t('hits_found')} (${_filteredHits.length}/${_foundHits.length})", style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12)),
-                const Spacer(),
-                // Smart bouquet toggle
-                GestureDetector(
-                  onTap: () => setState(() => _smartBouquetOnly = !_smartBouquetOnly),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: _smartBouquetOnly ? Colors.purple.withValues(alpha: 0.2) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: _smartBouquetOnly ? Colors.purpleAccent : Colors.white24, width: 0.6),
-                    ),
-                    child: Text('★ Smart', style: TextStyle(fontSize: 10, color: _smartBouquetOnly ? Colors.purpleAccent : Colors.white38)),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 4),
-              // ── Filtre langue multi-sélection ─────────────────────────────
-              SizedBox(
-                height: 28,
-                child: ListView(scrollDirection: Axis.horizontal, children: _kLangFilters.map((f) {
-                  final active = _hitLangFilters.contains(f);
-                  return GestureDetector(
-                    onTap: () => setState(() {
-                      if (f == 'ALL') {
-                        _hitLangFilters = {'ALL'};
-                      } else {
-                        _hitLangFilters.remove('ALL');
-                        if (active) {
-                          _hitLangFilters.remove(f);
-                          if (_hitLangFilters.isEmpty) _hitLangFilters.add('ALL');
-                        } else {
-                          _hitLangFilters.add(f);
-                        }
-                      }
-                    }),
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 5),
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: active ? Colors.cyan.withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.04),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: active ? Colors.cyanAccent : Colors.white24, width: 0.6),
-                      ),
-                      child: Text(f, style: TextStyle(fontSize: 10, color: active ? Colors.cyanAccent : Colors.white38, fontWeight: active ? FontWeight.bold : FontWeight.normal)),
-                    ),
-                  );
-                }).toList()),
-              ),
-              const SizedBox(height: 4),
-              // ── Contrôles tri / dedup / min-live ─────────────────────────
-              Row(children: [
-                // Sort toggle
-                GestureDetector(
-                  onTap: () => setState(() => _hitSortOrder = _hitSortOrder == 'default' ? 'live_desc' : 'default'),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: _hitSortOrder != 'default' ? Colors.amber.withValues(alpha: 0.15) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: _hitSortOrder != 'default' ? Colors.amber : Colors.white24, width: 0.6),
-                    ),
-                    child: Text('↓Live', style: TextStyle(fontSize: 10, color: _hitSortOrder != 'default' ? Colors.amber : Colors.white38)),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                // Dedup toggle
-                GestureDetector(
-                  onTap: () => setState(() => _dedupByHost = !_dedupByHost),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: _dedupByHost ? Colors.green.withValues(alpha: 0.15) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: _dedupByHost ? Colors.greenAccent : Colors.white24, width: 0.6),
-                    ),
-                    child: Text('1/host', style: TextStyle(fontSize: 10, color: _dedupByHost ? Colors.greenAccent : Colors.white38)),
-                  ),
-                ),
-                const Spacer(),
-                // Ban counter display
-                if (_banCount > 0)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.redAccent, width: 0.6),
-                    ),
-                    child: Text('🚫 $_banCount', style: const TextStyle(fontSize: 10, color: Colors.redAccent, fontWeight: FontWeight.bold)),
-                  ),
-              ]),
-              // Min live slider
-              if (_foundHits.isNotEmpty) Row(children: [
-                Text('Min Live:', style: const TextStyle(color: Colors.white38, fontSize: 10)),
+          if (isWide) {
+            return SizedBox.expand(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                // ── Panneau gauche : monitoring du scan ──────────────────────
                 Expanded(
-                  child: Slider(
-                    value: _minLiveFilter.toDouble(),
-                    min: 0,
-                    max: 500,
-                    divisions: 50,
-                    activeColor: Colors.cyanAccent,
-                    inactiveColor: Colors.white12,
-                    label: _minLiveFilter == 0 ? 'Tous' : '$_minLiveFilter+',
-                    onChanged: (v) => setState(() => _minLiveFilter = v.round()),
+                  flex: 55,
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.all(hPad),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      ...banners,
+                      const SizedBox(height: 8),
+                      _buildStatsStrip(),
+                      const SizedBox(height: 8),
+                      _buildBotsPanel(),
+                      const SizedBox(height: 10),
+                      _buildControlButtons(),
+                      const SizedBox(height: 10),
+                      _buildCheckExpiry(),
+                    ]),
                   ),
                 ),
-                Text('$_minLiveFilter', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10)),
-              ]),
-              const SizedBox(height: 4),
-              SizedBox(
-                height: 230,
-                child: ListView.builder(
-                  itemCount: _filteredHits.length,
-                  itemBuilder: (context, index) {
-                    final hit = _filteredHits[_filteredHits.length - 1 - index];
-                    final isMag = hit['type'] == 'mag';
-                    final displayName = isMag ? '${hit['mac']}' : '${hit['user']} : ${hit['pass']}';
-                    final hitType = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
-                    final live = hit['live']?.toString() ?? '0';
-                    final vod = hit['vod']?.toString() ?? '0';
-                    final series = hit['series']?.toString() ?? '0';
-                    final cardLiveCats = hit['live_cats'] as List? ?? [];
-                    final magUser = isMag ? hit['user']?.toString() : null;
-                    final magPass = isMag ? hit['pass']?.toString() : null;
-                    final hitToken = isMag ? (hit['token']?.toString() ?? '') : '';
-                    // Couleur de la barre latérale par type de hit
-                    final Color accentBar;
-                    final String hitT = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
-                    if (isMag) {
-                      accentBar = Colors.blue;
-                    } else if (hitT == 'FULL' || hitT == 'XTREAM') {
-                      accentBar = Colors.greenAccent;
-                    } else if (hitT.contains('LIVE')) {
-                      accentBar = Colors.cyanAccent;
-                    } else if (hitT.contains('VOD')) {
-                      accentBar = Colors.purpleAccent;
-                    } else {
-                      accentBar = Colors.orangeAccent;
-                    }
-                    return GestureDetector(
-                      onLongPress: () => _showHitActions(hit),
-                      child: Card(
-                      color: accentBar.withValues(alpha: 0.06),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        side: BorderSide(color: accentBar.withValues(alpha: 0.25)),
-                      ),
-                      child: IntrinsicHeight(
-                        child: Row(children: [
-                        // Barre d'accent latérale
-                        Container(
-                          width: 4,
-                          decoration: BoxDecoration(
-                            color: accentBar,
-                            borderRadius: const BorderRadius.only(
-                              topLeft: Radius.circular(8),
-                              bottomLeft: Radius.circular(8),
-                            ),
-                          ),
-                        ),
-                        Expanded(child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // ── Ligne 1 : badge type + identifiant + bouton ▶ ──────
-                            Row(children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: isMag ? Colors.blue : Colors.deepPurple,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(hitType, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                              ),
-                              ..._tierBadgeWidgets(hit),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () {
-                                    final creds = isMag
-                                        ? (hit['mac']?.toString() ?? '')
-                                        : '${hit['user'] ?? ''}:${hit['pass'] ?? ''}';
-                                    Clipboard.setData(ClipboardData(text: creds));
-                                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                                      content: Text('✓ Copié'),
-                                      duration: Duration(seconds: 1),
-                                      backgroundColor: Colors.green,
-                                    ));
-                                  },
-                                  child: Text(
-                                    displayName,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              // ── Bouton ▶ LECTURE ───────────────────────────────
-                              GestureDetector(
-                                onTap: () => Navigator.push(context, MaterialPageRoute(
-                                  builder: (_) => PlayerScreen(hit: hit, language: widget.language),
-                                )),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    gradient: const LinearGradient(
-                                      colors: [Color(0xFF005C2E), Color(0xFF00A854)],
-                                    ),
-                                    borderRadius: BorderRadius.circular(6),
-                                    boxShadow: [BoxShadow(color: Colors.greenAccent.withValues(alpha: 0.25), blurRadius: 6)],
-                                  ),
-                                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                                    Icon(Icons.play_arrow_rounded, color: Colors.white, size: 18),
-                                    SizedBox(width: 3),
-                                    Text('LIRE', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                  ]),
-                                ),
-                              ),
-                              // ── Bouton détail ──────────────────────────────────
-                              const SizedBox(width: 6),
-                              GestureDetector(
-                                onTap: () => _showHitDetail(hit),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white10,
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: Colors.white24, width: 0.6),
-                                  ),
-                                  child: const Icon(Icons.info_outline, color: Colors.white54, size: 16),
-                                ),
-                              ),
-                            ]),
-                            const SizedBox(height: 6),
-                            // ── Ligne 2 : identifiants MAG ──────────────────────
-                            if (magUser != null || magPass != null)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 4),
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: Colors.cyan.withValues(alpha: 0.08),
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: Colors.cyan.withValues(alpha: 0.3)),
-                                ),
-                                child: Row(children: [
-                                  const Icon(Icons.vpn_key, size: 11, color: Colors.cyanAccent),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: Text(
-                                      '${magUser ?? '-'}  :  ${magPass ?? '-'}',
-                                      style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.cyanAccent),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ]),
-                              ),
-                            // ── Token MAG ───────────────────────────────────────
-                            if (hitToken.isNotEmpty)
-                              GestureDetector(
-                                onTap: () {
-                                  Clipboard.setData(ClipboardData(text: hitToken));
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                                    content: Text('✓ Token copié'),
-                                    duration: Duration(seconds: 1),
-                                    backgroundColor: Colors.orange,
-                                  ));
-                                },
-                                child: Container(
-                                  margin: const EdgeInsets.only(bottom: 4),
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: Colors.orange.withValues(alpha: 0.08),
-                                    borderRadius: BorderRadius.circular(4),
-                                    border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
-                                  ),
-                                  child: Row(children: [
-                                    const Icon(Icons.token, size: 11, color: Colors.orangeAccent),
-                                    const SizedBox(width: 4),
-                                    const Text('TOKEN : ', style: TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-                                    Expanded(child: Text(hitToken,
-                                      style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Colors.orange),
-                                      overflow: TextOverflow.ellipsis)),
-                                    const SizedBox(width: 4),
-                                    const Icon(Icons.copy, size: 10, color: Colors.orange),
-                                  ]),
-                                ),
-                              ),
-                            // ── Ligne 3 : expiration + pays + compteurs ───────
-                            Row(children: [
-                              Text('⏳ ${t('lbl_expire')}: ${hit['exp'] ?? '?'}', style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
-                              if ((hit['country'] ?? '').toString().isNotEmpty) ...[
-                                const SizedBox(width: 8),
-                                Text('${hit['country']}', style: const TextStyle(fontSize: 11)),
-                              ],
-                            ]),
-                            Builder(builder: (_) {
-                              final prog = _expiryProgress(hit['exp']?.toString());
-                              if (prog == 0) return const SizedBox.shrink();
-                              return Padding(
-                                padding: const EdgeInsets.only(top: 5),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(2),
-                                  child: LinearProgressIndicator(
-                                    value: prog, minHeight: 3,
-                                    backgroundColor: Colors.white.withValues(alpha: 0.07),
-                                    valueColor: AlwaysStoppedAnimation<Color>(_expiryColor(prog)),
-                                  ),
-                                ),
-                              );
-                            }),
-                            Row(children: [
-                              if ((int.tryParse(live) ?? 0) > 0)
-                                _miniStatBadge('📺', live, Colors.cyanAccent),
-                              if ((int.tryParse(vod) ?? 0) > 0) ...[
-                                const SizedBox(width: 4),
-                                _miniStatBadge('🎬', vod, Colors.purpleAccent),
-                              ],
-                              if ((int.tryParse(series) ?? 0) > 0) ...[
-                                const SizedBox(width: 4),
-                                _miniStatBadge('📼', series, Colors.orangeAccent),
-                              ],
-                              const Spacer(),
-                              if ((hit['host'] ?? '').toString().isNotEmpty)
-                                Flexible(
-                                  child: Text(
-                                    (hit['host']!.toString()).replaceFirst(RegExp(r'^https?://'), ''),
-                                    style: const TextStyle(color: Colors.white24, fontSize: 9, fontFamily: 'monospace'),
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.right,
-                                  ),
-                                ),
-                            ]),
-                            Builder(builder: (_) {
-                              final countryMap = _detectCountries(cardLiveCats);
-                              if (countryMap.isEmpty) return const SizedBox.shrink();
-                              return Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Wrap(
-                                  spacing: 4,
-                                  runSpacing: 2,
-                                  children: countryMap.entries.map((e) => Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.blueGrey.withValues(alpha: 0.18),
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(color: Colors.blueGrey.withValues(alpha: 0.4), width: 0.6),
-                                    ),
-                                    child: Text('${e.key} ${e.value}',
-                                        style: const TextStyle(color: Colors.blueGrey, fontSize: 9)),
-                                  )).toList(),
-                                ),
-                              );
-                            }),
-                          ],
-                        ),
-                      )),   // close Padding + Expanded
-                    ]),     // close Row children + Row
-                  ),        // close IntrinsicHeight
-                )); // end GestureDetector + Card
-                  },
+                Container(width: 1, color: Colors.white10),
+                // ── Panneau droit : infos serveur + résultats ────────────────
+                Expanded(
+                  flex: 45,
+                  child: Padding(
+                    padding: EdgeInsets.all(hPad),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      _buildServerInfoPanel(),
+                      const SizedBox(height: 8),
+                      Expanded(child: _buildHitsSection(expand: true)),
+                    ]),
+                  ),
                 ),
-              ),
-            ],
-          ],
-        ),
-      );
+              ]),
+            );
+          }
+
+          // ── Layout mobile (colonne unique) ───────────────────────────────
+          return SingleChildScrollView(
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...banners,
+                const SizedBox(height: 10),
+                _buildServerInfoPanel(),
+                const SizedBox(height: 10),
+                _buildStatsStrip(),
+                const SizedBox(height: 8),
+                _buildBotsPanel(),
+                const SizedBox(height: 10),
+                _buildControlButtons(),
+                const SizedBox(height: 10),
+                _buildCheckExpiry(),
+                _buildHitsSection(),
+              ],
+            ),
+          );
         }),
       ),
       ),
     );
+  }
+
+  // ── Stats strip ────────────────────────────────────────────────────────────
+  Widget _buildStatsStrip() {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0C1A),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 8, offset: const Offset(0, 2))],
+      ),
+      child: Column(children: [
+        IntrinsicHeight(
+          child: Row(children: [
+            Expanded(child: _buildStatCell('$_percent%', '$_tested / $_total', Colors.cyanAccent)),
+            VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
+            Expanded(child: _buildStatCell('$_cpm', 'CPM', Colors.purpleAccent)),
+            VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
+            Expanded(child: _buildStatCell('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', Colors.orangeAccent)),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+          child: LayoutBuilder(builder: (_, bc) {
+            final w = bc.maxWidth * _progress.clamp(0.0, 1.0);
+            return Stack(children: [
+              Container(height: 4, decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(2))),
+              AnimatedBuilder(
+                animation: _pulseAnim,
+                builder: (_, __) => AnimatedContainer(
+                  duration: const Duration(milliseconds: 400),
+                  curve: Curves.easeOut,
+                  height: 4, width: w,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(2),
+                    gradient: LinearGradient(colors: [
+                      Colors.cyanAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
+                      Colors.purpleAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
+                    ]),
+                    boxShadow: _isScanning ? [BoxShadow(color: Colors.cyanAccent.withValues(alpha: 0.35 * _pulseAnim.value), blurRadius: 6)] : null,
+                  ),
+                ),
+              ),
+            ]);
+          }),
+        ),
+        if (_cpmHistory.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+            child: Row(children: [
+              SizedBox(
+                width: 80, height: 28,
+                child: _CpmSparkline(history: _cpmHistory.length > 10
+                    ? _cpmHistory.sublist(_cpmHistory.length - 10)
+                    : List.from(_cpmHistory)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _liveStatMini('$_hits', 'HITS', Colors.greenAccent),
+                  _liveStatMini('${_hitRate.toStringAsFixed(1)}%', 'TAUX', Colors.amberAccent),
+                  _liveStatMini(_fmtDuration(_elapsed), 'DURÉE', Colors.cyanAccent),
+                ],
+              )),
+            ]),
+          ),
+      ]),
+    );
+  }
+
+  // ── Bots panel ─────────────────────────────────────────────────────────────
+  Widget _buildBotsPanel() {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF080814), Color(0xFF0D0D1E)]),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.2)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.bolt, color: Colors.yellowAccent, size: 12),
+          const SizedBox(width: 4),
+          const Text('BOTS', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
+          const Spacer(),
+          Text('${widget.threads} threads', style: const TextStyle(color: Colors.white24, fontSize: 9)),
+        ]),
+        const SizedBox(height: 6),
+        Row(children: [
+          Text('$_tested/$_total', style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 6),
+          Text('$_percent%', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 6),
+          Text('ETA $_etaStr', style: const TextStyle(color: Colors.white38, fontSize: 10)),
+        ]),
+        const SizedBox(height: 4),
+        ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: _progress, minHeight: 5, backgroundColor: Colors.grey[900], color: Colors.cyan)),
+        const SizedBox(height: 4),
+        Row(children: [
+          Text('✓$_hits', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 8),
+          Text('✗$_invalid', style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 8),
+          Text('⚡$_errors', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 8),
+          Text('⌛$_expired', style: const TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold)),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: _botSlots.asMap().entries.map((e) {
+            final i = e.key;
+            final bot = e.value;
+            final status = bot['status'] as String;
+            final code = (bot['code'] ?? '') as String;
+            final started = bot['started'] as DateTime;
+            final ms = DateTime.now().difference(started).inMilliseconds;
+            final botElapsed = ms < 1000 ? '${ms}ms' : '${(ms / 1000).toStringAsFixed(1)}s';
+            Color col;
+            String label;
+            if (status == 'HIT') { col = Colors.greenAccent; label = '✓'; }
+            else if (status == 'SCAN') {
+              final secs = ms / 1000.0;
+              final limit = _macTimeout.inSeconds.toDouble();
+              if (secs >= limit * 0.75) col = Colors.orangeAccent;
+              else if (secs >= limit * 0.5) col = Colors.yellowAccent;
+              else col = Colors.cyanAccent;
+              label = botElapsed;
+            }
+            else if (code == 'T/O') { col = Colors.orangeAccent; label = 'T/O'; }
+            else if (code == 'FAIL' || code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') { col = Colors.redAccent; label = '✗'; }
+            else if (code == 'EXPIRED') { col = Colors.orange; label = '⌛'; }
+            else if (status == 'DONE') { col = Colors.white30; label = botElapsed; }
+            else { col = Colors.white12; label = '—'; }
+            final List<Color> gradColors;
+            if (status == 'HIT') {
+              gradColors = [const Color(0xFF002810), const Color(0xFF004A1A)];
+            } else if (status == 'SCAN') {
+              final secs = ms / 1000.0;
+              final limit = _macTimeout.inSeconds.toDouble();
+              if (secs >= limit * 0.75) gradColors = [const Color(0xFF1A0800), const Color(0xFF2A1000)];
+              else if (secs >= limit * 0.5) gradColors = [const Color(0xFF1A1200), const Color(0xFF2A1E00)];
+              else gradColors = [const Color(0xFF001820), const Color(0xFF002A30)];
+            } else if (code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') {
+              gradColors = [const Color(0xFF1A0000), const Color(0xFF2A0808)];
+            } else {
+              gradColors = [const Color(0xFF0A0A0A), const Color(0xFF121212)];
+            }
+            return Tooltip(
+              message: '${bot['combo'] ?? ''} ${code.isNotEmpty ? "[$code]" : ""}',
+              preferBelow: true,
+              child: Container(
+                width: 56, height: 34,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: gradColors),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: col.withValues(alpha: 0.5), width: 0.8),
+                  boxShadow: status == 'HIT' || (code == 'BAN_IP' || code == 'BAN_MAC')
+                      ? [BoxShadow(color: col.withValues(alpha: 0.2), blurRadius: 4)]
+                      : null,
+                ),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Text('#${i + 1}', style: TextStyle(color: col.withValues(alpha: 0.5), fontSize: 7, height: 1.1)),
+                  Text(label, style: TextStyle(color: col, fontSize: 9, fontWeight: FontWeight.bold, height: 1.1), overflow: TextOverflow.ellipsis),
+                ]),
+              ),
+            );
+          }).toList(),
+        ),
+      ]),
+    );
+  }
+
+  // ── Boutons Pause / Stop / Reset ───────────────────────────────────────────
+  Widget _buildControlButtons() {
+    return Row(children: [
+      Expanded(
+        child: OutlinedButton.icon(
+          icon: Icon(_isPaused ? Icons.play_arrow : Icons.pause, size: 16),
+          label: Text(_isPaused ? 'Reprendre' : 'Pause', style: const TextStyle(fontSize: 12)),
+          style: OutlinedButton.styleFrom(foregroundColor: Colors.orangeAccent, side: const BorderSide(color: Colors.orangeAccent), padding: const EdgeInsets.symmetric(vertical: 8)),
+          onPressed: _isScanning ? () => setState(() => _isPaused = !_isPaused) : null,
+        ),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.stop_circle_outlined, size: 16),
+          label: const Text('Arrêter', style: TextStyle(fontSize: 12)),
+          style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent, side: const BorderSide(color: Colors.redAccent), padding: const EdgeInsets.symmetric(vertical: 8)),
+          onPressed: _isScanning ? _stopScan : null,
+        ),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.refresh, size: 16),
+          label: const Text('Reset', style: TextStyle(fontSize: 12)),
+          style: OutlinedButton.styleFrom(foregroundColor: Colors.cyanAccent, side: const BorderSide(color: Colors.cyanAccent), padding: const EdgeInsets.symmetric(vertical: 8)),
+          onPressed: _resetScan,
+        ),
+      ),
+    ]);
+  }
+
+  // ── Bouton Check Expiry ────────────────────────────────────────────────────
+  Widget _buildCheckExpiry() {
+    if (_isScanning || !_foundHits.any((h) => h['type'] == 'mag' && (h['exp'] == 'Inconnu' || h['exp'] == null || h['exp'] == ''))) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: GestureDetector(
+        onTap: _checkExpiryRunning ? null : _recheckAllExpiry,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.08),
+            border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(children: [
+            _checkExpiryRunning
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.amber))
+                : const Icon(Icons.search, color: Colors.amber, size: 14),
+            const SizedBox(width: 8),
+            Text(
+              _checkExpiryRunning ? 'Récupération des dates en cours…' : '🔍 Relancer Check Expiry (dates inconnues)',
+              style: const TextStyle(color: Colors.amber, fontSize: 11),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  // ── Liste des hits ─────────────────────────────────────────────────────────
+  Widget _buildHitsSection({bool expand = false}) {
+    if (_foundHits.isEmpty) return const SizedBox.shrink();
+    final listView = ListView.builder(
+      itemCount: _filteredHits.length,
+      itemBuilder: (context, index) {
+        final hit = _filteredHits[_filteredHits.length - 1 - index];
+        final isMag = hit['type'] == 'mag';
+        final displayName = isMag ? '${hit['mac']}' : '${hit['user']} : ${hit['pass']}';
+        final hitType = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
+        final live = hit['live']?.toString() ?? '0';
+        final vod = hit['vod']?.toString() ?? '0';
+        final series = hit['series']?.toString() ?? '0';
+        final cardLiveCats = hit['live_cats'] as List? ?? [];
+        final magUser = isMag ? hit['user']?.toString() : null;
+        final magPass = isMag ? hit['pass']?.toString() : null;
+        final hitToken = isMag ? (hit['token']?.toString() ?? '') : '';
+        final Color accentBar;
+        final String hitT = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
+        if (isMag) {
+          accentBar = Colors.blue;
+        } else if (hitT == 'FULL' || hitT == 'XTREAM') {
+          accentBar = Colors.greenAccent;
+        } else if (hitT.contains('LIVE')) {
+          accentBar = Colors.cyanAccent;
+        } else if (hitT.contains('VOD')) {
+          accentBar = Colors.purpleAccent;
+        } else {
+          accentBar = Colors.orangeAccent;
+        }
+        return GestureDetector(
+          onLongPress: () => _showHitActions(hit),
+          child: Card(
+            color: accentBar.withValues(alpha: 0.06),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: BorderSide(color: accentBar.withValues(alpha: 0.25)),
+            ),
+            child: IntrinsicHeight(
+              child: Row(children: [
+                Container(
+                  width: 4,
+                  decoration: BoxDecoration(
+                    color: accentBar,
+                    borderRadius: const BorderRadius.only(topLeft: Radius.circular(8), bottomLeft: Radius.circular(8)),
+                  ),
+                ),
+                Expanded(child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(color: isMag ? Colors.blue : Colors.deepPurple, borderRadius: BorderRadius.circular(4)),
+                        child: Text(hitType, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                      ),
+                      ..._tierBadgeWidgets(hit),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () {
+                            final creds = isMag ? (hit['mac']?.toString() ?? '') : '${hit['user'] ?? ''}:${hit['pass'] ?? ''}';
+                            Clipboard.setData(ClipboardData(text: creds));
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✓ Copié'), duration: Duration(seconds: 1), backgroundColor: Colors.green));
+                          },
+                          child: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white), overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit, language: widget.language))),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(colors: [Color(0xFF005C2E), Color(0xFF00A854)]),
+                            borderRadius: BorderRadius.circular(6),
+                            boxShadow: [BoxShadow(color: Colors.greenAccent.withValues(alpha: 0.25), blurRadius: 6)],
+                          ),
+                          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.play_arrow_rounded, color: Colors.white, size: 18),
+                            SizedBox(width: 3),
+                            Text('LIRE', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: () => _showHitDetail(hit),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.white24, width: 0.6)),
+                          child: const Icon(Icons.info_outline, color: Colors.white54, size: 16),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    if (magUser != null || magPass != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                        decoration: BoxDecoration(color: Colors.cyan.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(4), border: Border.all(color: Colors.cyan.withValues(alpha: 0.3))),
+                        child: Row(children: [
+                          const Icon(Icons.vpn_key, size: 11, color: Colors.cyanAccent),
+                          const SizedBox(width: 4),
+                          Expanded(child: Text('${magUser ?? '-'}  :  ${magPass ?? '-'}', style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.cyanAccent), overflow: TextOverflow.ellipsis)),
+                        ]),
+                      ),
+                    if (hitToken.isNotEmpty)
+                      GestureDetector(
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: hitToken));
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✓ Token copié'), duration: Duration(seconds: 1), backgroundColor: Colors.orange));
+                        },
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(color: Colors.orange.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(4), border: Border.all(color: Colors.orange.withValues(alpha: 0.4))),
+                          child: Row(children: [
+                            const Icon(Icons.token, size: 11, color: Colors.orangeAccent),
+                            const SizedBox(width: 4),
+                            const Text('TOKEN : ', style: TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                            Expanded(child: Text(hitToken, style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Colors.orange), overflow: TextOverflow.ellipsis)),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.copy, size: 10, color: Colors.orange),
+                          ]),
+                        ),
+                      ),
+                    Row(children: [
+                      Text('⏳ ${t('lbl_expire')}: ${hit['exp'] ?? '?'}', style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                      if ((hit['country'] ?? '').toString().isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Text('${hit['country']}', style: const TextStyle(fontSize: 11)),
+                      ],
+                    ]),
+                    Builder(builder: (_) {
+                      final prog = _expiryProgress(hit['exp']?.toString());
+                      if (prog == 0) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: LinearProgressIndicator(value: prog, minHeight: 3, backgroundColor: Colors.white.withValues(alpha: 0.07), valueColor: AlwaysStoppedAnimation<Color>(_expiryColor(prog))),
+                        ),
+                      );
+                    }),
+                    Row(children: [
+                      if ((int.tryParse(live) ?? 0) > 0) _miniStatBadge('📺', live, Colors.cyanAccent),
+                      if ((int.tryParse(vod) ?? 0) > 0) ...[const SizedBox(width: 4), _miniStatBadge('🎬', vod, Colors.purpleAccent)],
+                      if ((int.tryParse(series) ?? 0) > 0) ...[const SizedBox(width: 4), _miniStatBadge('📼', series, Colors.orangeAccent)],
+                      const Spacer(),
+                      if ((hit['host'] ?? '').toString().isNotEmpty)
+                        Flexible(child: Text((hit['host']!.toString()).replaceFirst(RegExp(r'^https?://'), ''), style: const TextStyle(color: Colors.white24, fontSize: 9, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis, textAlign: TextAlign.right)),
+                    ]),
+                    Builder(builder: (_) {
+                      final countryMap = _detectCountries(cardLiveCats);
+                      if (countryMap.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Wrap(spacing: 4, runSpacing: 2, children: countryMap.entries.map((e) => Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          decoration: BoxDecoration(color: Colors.blueGrey.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(4), border: Border.all(color: Colors.blueGrey.withValues(alpha: 0.4), width: 0.6)),
+                          child: Text('${e.key} ${e.value}', style: const TextStyle(color: Colors.blueGrey, fontSize: 9)),
+                        )).toList()),
+                      );
+                    }),
+                  ]),
+                )),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 8),
+      Row(children: [
+        const Icon(Icons.verified, color: Colors.green, size: 16),
+        const SizedBox(width: 6),
+        Text("${t('hits_found')} (${_filteredHits.length}/${_foundHits.length})", style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12)),
+        const Spacer(),
+        GestureDetector(
+          onTap: () => setState(() => _smartBouquetOnly = !_smartBouquetOnly),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: _smartBouquetOnly ? Colors.purple.withValues(alpha: 0.2) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: _smartBouquetOnly ? Colors.purpleAccent : Colors.white24, width: 0.6),
+            ),
+            child: Text('★ Smart', style: TextStyle(fontSize: 10, color: _smartBouquetOnly ? Colors.purpleAccent : Colors.white38)),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 4),
+      SizedBox(
+        height: 28,
+        child: ListView(scrollDirection: Axis.horizontal, children: _kLangFilters.map((f) {
+          final active = _hitLangFilters.contains(f);
+          return GestureDetector(
+            onTap: () => setState(() {
+              if (f == 'ALL') {
+                _hitLangFilters = {'ALL'};
+              } else {
+                _hitLangFilters.remove('ALL');
+                if (active) {
+                  _hitLangFilters.remove(f);
+                  if (_hitLangFilters.isEmpty) _hitLangFilters.add('ALL');
+                } else {
+                  _hitLangFilters.add(f);
+                }
+              }
+            }),
+            child: Container(
+              margin: const EdgeInsets.only(right: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: active ? Colors.cyan.withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: active ? Colors.cyanAccent : Colors.white24, width: 0.6),
+              ),
+              child: Text(f, style: TextStyle(fontSize: 10, color: active ? Colors.cyanAccent : Colors.white38, fontWeight: active ? FontWeight.bold : FontWeight.normal)),
+            ),
+          );
+        }).toList()),
+      ),
+      const SizedBox(height: 4),
+      Row(children: [
+        GestureDetector(
+          onTap: () => setState(() => _hitSortOrder = _hitSortOrder == 'default' ? 'live_desc' : 'default'),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: _hitSortOrder != 'default' ? Colors.amber.withValues(alpha: 0.15) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: _hitSortOrder != 'default' ? Colors.amber : Colors.white24, width: 0.6),
+            ),
+            child: Text('↓Live', style: TextStyle(fontSize: 10, color: _hitSortOrder != 'default' ? Colors.amber : Colors.white38)),
+          ),
+        ),
+        const SizedBox(width: 5),
+        GestureDetector(
+          onTap: () => setState(() => _dedupByHost = !_dedupByHost),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: _dedupByHost ? Colors.green.withValues(alpha: 0.15) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: _dedupByHost ? Colors.greenAccent : Colors.white24, width: 0.6),
+            ),
+            child: Text('1/host', style: TextStyle(fontSize: 10, color: _dedupByHost ? Colors.greenAccent : Colors.white38)),
+          ),
+        ),
+        const Spacer(),
+        if (_banCount > 0)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(color: Colors.red.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.redAccent, width: 0.6)),
+            child: Text('🚫 $_banCount', style: const TextStyle(fontSize: 10, color: Colors.redAccent, fontWeight: FontWeight.bold)),
+          ),
+      ]),
+      if (_foundHits.isNotEmpty) Row(children: [
+        Text('Min Live:', style: const TextStyle(color: Colors.white38, fontSize: 10)),
+        Expanded(child: Slider(
+          value: _minLiveFilter.toDouble(), min: 0, max: 500, divisions: 50,
+          activeColor: Colors.cyanAccent, inactiveColor: Colors.white12,
+          label: _minLiveFilter == 0 ? 'Tous' : '$_minLiveFilter+',
+          onChanged: (v) => setState(() => _minLiveFilter = v.round()),
+        )),
+        Text('$_minLiveFilter', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10)),
+      ]),
+      const SizedBox(height: 4),
+      if (expand)
+        Expanded(child: listView)
+      else
+        SizedBox(height: 230, child: listView),
+    ]);
   }
 
   void _showHitActions(Map<String, dynamic> hit) {

@@ -21,6 +21,7 @@ import '../services/scanner_service.dart';
 import 'settings_screen.dart';
 import 'mac_generator_screen.dart';
 import 'monkey_host_screen.dart';
+import 'extractor_screen.dart';
 
 // ── Modèle favori ─────────────────────────────────────────────────────────────
 class FavoriteServer {
@@ -890,6 +891,22 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                         proxyManager: widget.proxyManager,
                         scannerName: _nameCtrl.text.trim().isNotEmpty ? _nameCtrl.text.trim() : 'Multi-Scan',
                       ),
+                    ));
+                  },
+                ),
+                const SizedBox(height: 8),
+                _toolCard(
+                  accentColor: Colors.orangeAccent,
+                  icon: Icons.manage_search_rounded,
+                  iconBg: const Color(0xFF2a1a00),
+                  title: 'EXTRACTEUR // HITS',
+                  subtitle: 'Extraire user:pass et MACs depuis fichiers hits',
+                  badge: 'PARSER',
+                  badgeColor: Colors.orangeAccent,
+                  onTap: () {
+                    _unfocus();
+                    Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => const ExtractorScreen(),
                     ));
                   },
                 ),
