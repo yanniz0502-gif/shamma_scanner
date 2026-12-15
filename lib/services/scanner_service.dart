@@ -720,6 +720,95 @@ class ScannerService {
     }
   }
 
+  /// Extrait un token depuis un bloc de headers HTTP bruts (Set-Cookie).
+  /// Regex identique à V5.2.6 Red Bleu : PHPSESSID|JSESSIONID|session_id|sid|token.
+  String? _extractTokenFromHeaders(String rawHeaders) {
+    final m = RegExp(
+      r'(?:PHPSESSID|JSESSIONID|session_id|sid|token)=([a-zA-Z0-9]{16,64})',
+      caseSensitive: false,
+    ).firstMatch(rawHeaders);
+    return m?.group(1);
+  }
+
+  /// GET handshake avec capture des headers de réponse pour extraire le token
+  /// depuis Set-Cookie (certains portails ne le mettent que là, pas dans le JSON).
+  /// Retourne (body, statusCode, cookieToken).
+  Future<(String?, int?, String?)> _handshakeGet(
+      String url, Map<String, String> headers,
+      {Map<String, String>? proxy}) async {
+    if (!_curlSupported) {
+      // curl.exe avec -i pour capturer les headers de réponse
+      if (_curlExeAvailable != false) {
+        try {
+          final t = _adaptiveTimeout(10);
+          final args = <String>[
+            '-s', '-k', '-i', '--compressed',
+            '--max-time', '$t',
+            '--connect-timeout', '${(t / 2).ceil()}',
+            '-w', r'\n__HTTP_CODE__:%{http_code}',
+            for (final e in headers.entries) ...['-H', '${e.key}: ${e.value}'],
+            if (proxy?['http'] != null) ...['--proxy', proxy!['http']!],
+            url,
+          ];
+          final result = await Process.run('curl', args, runInShell: false)
+              .timeout(Duration(seconds: t + 4));
+          if (result.exitCode == 127) {
+            _curlExeAvailable = false;
+          } else {
+            _curlExeAvailable = true;
+            final out = result.stdout as String;
+            final sepIdx = out.lastIndexOf('\n__HTTP_CODE__:');
+            if (sepIdx >= 0) {
+              final sc = int.tryParse(out.substring(sepIdx + 15).trim()) ?? 0;
+              final fullContent = out.substring(0, sepIdx);
+              // Séparer headers/body sur la première ligne vide (CRLF ou LF)
+              final hSep = fullContent.indexOf('\r\n\r\n');
+              final hSep2 = fullContent.indexOf('\n\n');
+              String rawH = '';
+              String body = fullContent;
+              if (hSep >= 0) {
+                rawH = fullContent.substring(0, hSep);
+                body = fullContent.substring(hSep + 4);
+              } else if (hSep2 >= 0) {
+                rawH = fullContent.substring(0, hSep2);
+                body = fullContent.substring(hSep2 + 2);
+              }
+              final cookieToken = rawH.isNotEmpty ? _extractTokenFromHeaders(rawH) : null;
+              return (body.isEmpty ? null : body, sc > 0 ? sc : null, cookieToken);
+            }
+            return (null, null, null);
+          }
+        } catch (e) {
+          if (e is ProcessException) _curlExeAvailable = false;
+        }
+      }
+      // Fallback Dio (sans capture headers)
+      final r = await _getWithHttp(url, headers, baseTimeout: 10);
+      return (r.$1, r.$2, null);
+    }
+    // flutter_curl path (Android/iOS)
+    try {
+      final client = await _getCurl();
+      final t = Duration(seconds: _adaptiveTimeout(10));
+      final proxyStr = _proxyUrlForCurl(proxy?['http']);
+      final res = await client.send(Request(
+        method: 'GET', url: url, headers: headers,
+        timeout: t, connectTimeout: t, proxy: proxyStr,
+      )).timeout(t + const Duration(seconds: 2));
+      String? cookieToken;
+      try {
+        final setCookieRaw = res.headers.entries
+            .where((e) => e.key.toLowerCase() == 'set-cookie')
+            .map((e) => e.value)
+            .join('; ');
+        if (setCookieRaw.isNotEmpty) cookieToken = _extractTokenFromHeaders(setCookieRaw);
+      } catch (_) {}
+      return (res.text(), res.statusCode, cookieToken);
+    } catch (_) {
+      return (null, null, null);
+    }
+  }
+
   /// GET pour le Handshake MAG via flutter_curl (empreinte TLS libcurl).
   /// Sur Desktop : utilise curl.exe (même fingerprint libcurl) ; si absent → Dio.
   Future<(String?, int?)> _getWithCurl(String url, Map<String, String> headers,
@@ -1196,7 +1285,7 @@ class ScannerService {
           final url = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
           final hdrs = _getMagHeaders(ep, serv, firstMethod['ua']!, macDecode, ids['adid']!, '');
           try {
-            final (body, statusCode) = await _getWithCurl(url, hdrs, proxy: proxy);
+            final (body, statusCode, cookieToken) = await _handshakeGet(url, hdrs, proxy: proxy);
             print('[SHAMMA] [batch] handshake ${firstMethod['name']} @ $ep -> $statusCode');
             if (statusCode == 200 && body != null) {
               String? t;
@@ -1204,6 +1293,7 @@ class ScannerService {
                 final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
                 if (m != null) t = m.group(1);
               }
+              t ??= cookieToken; // fallback: token depuis Set-Cookie header
               if (t != null && t != 'null' && t.isNotEmpty) {
                 return {'endpoint': ep, 'token': t, 'method': firstMethod['name'], 'model': firstMethod['model']};
               }
@@ -1254,7 +1344,7 @@ class ScannerService {
         final handshakeHeaders = _getMagHeaders(endpoint, serv, method['ua']!, macDecode, ids['adid']!, '');
 
         try {
-          final (body, statusCode) = await _getWithCurl(handshakeUrl, handshakeHeaders, proxy: proxy);
+          final (body, statusCode, cookieToken) = await _handshakeGet(handshakeUrl, handshakeHeaders, proxy: proxy);
           print('[SHAMMA] handshake ${method['name']} @ $endpoint -> status $statusCode');
           if ((statusCode ?? 0) > 0) _lastHandshakeCode = statusCode!;
 
@@ -1272,6 +1362,7 @@ class ScannerService {
               final match = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
               if (match != null) token = match.group(1);
             }
+            token ??= cookieToken; // fallback: token depuis Set-Cookie header
 
             if (token != null && token != 'null' && token.isNotEmpty) {
               hostEndpoint = endpoint;
@@ -1303,7 +1394,7 @@ class ScannerService {
         final hsUrl262 = '$endpoint?type=stb&action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$random262';
         final hdrs262 = _getMagHeaders(endpoint, serv, methods.first['ua']!, macDecode, ids['adid']!, '');
         try {
-          final (body, sc) = await _getWithCurl(hsUrl262, hdrs262, proxy: proxy);
+          final (body, sc, cookieToken) = await _handshakeGet(hsUrl262, hdrs262, proxy: proxy);
           print('[SHAMMA] [ph=262] handshake @ $endpoint -> $sc');
           if (sc != null && sc > 0) _lastHandshakeCode = sc;
           if (sc == 200 && body != null) {
@@ -1312,12 +1403,47 @@ class ScannerService {
               final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
               if (m != null) t = m.group(1);
             }
+            t ??= cookieToken; // fallback: token depuis Set-Cookie header
             if (t != null && t != 'null' && t.isNotEmpty) {
               token = t;
               hostEndpoint = endpoint;
               successMethod = 'MAG[ph=262]';
               successModel = methods.first['model']!;
               print('[SHAMMA] TOKEN OK [ph=262] @ $endpoint');
+              break;
+            }
+          }
+          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase); break; }
+        } catch (_) {}
+      }
+    }
+
+    // ── Phase 4 : fallback handshake &sn= (vieux panels Stalker) ─────────────
+    // Certains panneaux anciens n'acceptent le handshake que via numéro de série.
+    if ((token == null || token == 'null') &&
+        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
+        !_banCodes.contains(_lastHandshakeCode)) {
+      final snFull = ids['sn_cut']!;
+      for (final endpoint in endpoints.take(3)) {
+        final hsSnUrl = '$endpoint?type=stb&action=handshake&sn=$snFull&JsHttpRequest=1-xml';
+        final hdrs = _getMagHeaders(endpoint, serv, methods.first['ua']!, macDecode, ids['adid']!, '');
+        try {
+          final (body, sc, cookieToken) = await _handshakeGet(hsSnUrl, hdrs, proxy: proxy);
+          print('[SHAMMA] [sn=] handshake @ $endpoint -> $sc');
+          if (sc != null && sc > 0) _lastHandshakeCode = sc;
+          if (sc == 200 && body != null) {
+            String? t;
+            try { t = jsonDecode(body)['js']?['token']?.toString(); } catch (_) {
+              final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
+              if (m != null) t = m.group(1);
+            }
+            t ??= cookieToken;
+            if (t != null && t != 'null' && t.isNotEmpty) {
+              token = t;
+              hostEndpoint = endpoint;
+              successMethod = 'MAG[sn=]';
+              successModel = methods.first['model']!;
+              print('[SHAMMA] TOKEN OK [sn=] @ $endpoint');
               break;
             }
           }
@@ -1338,6 +1464,13 @@ class ScannerService {
     final stbHeaders = _getMagHeaders(hostEndpoint, serv,
         methods.firstWhere((m) => m['name'] == successMethod)['ua']!,
         macDecode, ids['adid']!, token);
+
+    // select=device_id — étape V5.2.6 : certains portails l'exigent avant d'accepter le compte.
+    try {
+      final devSelUrl = '$hostEndpoint?type=stb&action=handshake&token=$token&select=device_id&JsHttpRequest=1-xml';
+      await _getWithCurl(devSelUrl, stbHeaders, proxy: proxy)
+          .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
+    } catch (_) {}
 
     // Étape get_profile (protocole Stalker standard).
     // Certains portails stricts refusent account_info sans cette étape.
