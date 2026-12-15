@@ -8,6 +8,7 @@ import '../services/proxy_checker.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class ProxyScreen extends StatefulWidget {
   final String server;
@@ -54,11 +55,37 @@ class _ProxyScreenState extends State<ProxyScreen> {
   // Types sélectionnés pour le scraping
   final Set<String> _selectedTypes = {'http', 'https', 'elite', 'socks4', 'socks5'};
 
+  // Auto-refresh
+  bool _autoRefresh = true;
+
   // Progression du check
   int _checkDone = 0;
   int _checkTotal = 0;
   int _checkActive = 0;
   int _checkDead = 0;  // proxies morts après vérification
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAutoRefreshPref();
+  }
+
+  Future<void> _loadAutoRefreshPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getBool('proxy_auto_refresh') ?? true;
+      if (mounted) setState(() => _autoRefresh = v);
+      ProxyScraper.autoRefreshEnabled = v;
+      ProxyScraper.autoRefreshTypes = _selectedTypes.toList();
+    } catch (_) {}
+  }
+
+  Future<void> _saveAutoRefreshPref(bool v) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('proxy_auto_refresh', v);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -341,6 +368,63 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 ],
 
                 const SizedBox(height: 20),
+
+                // ── Auto-recharge des proxies ─────────────────
+                GestureDetector(
+                  onTap: () {
+                    setState(() => _autoRefresh = !_autoRefresh);
+                    ProxyScraper.autoRefreshEnabled = _autoRefresh;
+                    ProxyScraper.autoRefreshTypes = _selectedTypes.toList();
+                    _saveAutoRefreshPref(_autoRefresh);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _autoRefresh
+                          ? Colors.teal.withValues(alpha: 0.08)
+                          : Colors.grey.withValues(alpha: 0.05),
+                      border: Border.all(
+                        color: _autoRefresh
+                            ? Colors.tealAccent.withValues(alpha: 0.5)
+                            : Colors.grey.withValues(alpha: 0.2),
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.autorenew, color: _autoRefresh ? Colors.tealAccent : Colors.grey, size: 18),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '🔄 Auto-recharge proxies',
+                            style: TextStyle(
+                              color: _autoRefresh ? Colors.tealAccent : Colors.grey,
+                              fontWeight: _autoRefresh ? FontWeight.bold : FontWeight.normal,
+                            ),
+                          ),
+                          const Text(
+                            'Re-scrape auto quand le pool s\'épuise pendant le scan',
+                            style: TextStyle(color: Colors.white38, fontSize: 10),
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      Switch(
+                        value: _autoRefresh,
+                        onChanged: (v) {
+                          setState(() => _autoRefresh = v);
+                          ProxyScraper.autoRefreshEnabled = v;
+                          ProxyScraper.autoRefreshTypes = _selectedTypes.toList();
+                          _saveAutoRefreshPref(v);
+                        },
+                        activeColor: Colors.tealAccent,
+                      ),
+                    ]),
+                  ),
+                ),
+
+                const SizedBox(height: 10),
                 ElevatedButton(
                   onPressed: busy ? null : _nextStep,
                   style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),

@@ -170,6 +170,12 @@ class ProxyScraper {
     _Src('https://www.proxy-list.download/api/v1/get?type=socks5'),
   ];
 
+  // ── Auto-refresh pendant le scan ─────────────────────────────────────────
+  /// Si true : le dashboard re-scrape automatiquement quand le pool s'épuise.
+  static bool autoRefreshEnabled = true;
+  /// Types à scraper lors du rechargement automatique.
+  static List<String> autoRefreshTypes = ['http', 'https', 'elite', 'socks5'];
+
   /// Toutes les catégories disponibles (clé → label d'affichage)
   static const Map<String, String> typeLabels = {
     'http':        'HTTP',

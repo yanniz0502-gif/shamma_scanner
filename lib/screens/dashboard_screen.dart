@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_print
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' show max, Random;
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,7 @@ import '../services/scanner_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
+import '../services/proxy_scraper.dart';
 import '../services/translations.dart';
 import '../services/server_info_service.dart';
 import '../services/notification_service.dart';
@@ -124,6 +126,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
   bool _isPaused = false;
 
+  // ── Auto-refresh proxies ─────────────────────────────────────────────────
+  Timer? _proxyRefreshTimer;
+  bool _proxyRefreshing = false;
+
   // ── Bots actifs (1 slot par thread) ─────────────────────────────────────
   late List<Map<String, dynamic>> _botSlots;
   int _slotCounter = 0;
@@ -172,6 +178,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _loadPersistedHits();
     _startScanWithThreads();
     _analyzeServerInBackground();
+    if (widget.useProxies && ProxyScraper.autoRefreshEnabled) {
+      _startProxyAutoRefresh();
+    }
   }
 
   @override
@@ -181,7 +190,50 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _tgChatCtrl.dispose();
     _hitPlayer.dispose();
     _logScrollCtrl.dispose();
+    _proxyRefreshTimer?.cancel();
     super.dispose();
+  }
+
+  void _startProxyAutoRefresh() {
+    _proxyRefreshTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
+      if (!mounted || _proxyRefreshing || !_isScanning) return;
+      final pm = widget.proxyManager;
+      final total = pm.total;
+      if (total == 0) return;
+      final active = pm.activeCount;
+      // Déclenche le rechargement si moins de 15 % du pool est actif ou < 30 proxies
+      if (active > total * 0.15 && active >= 30) return;
+      setState(() => _proxyRefreshing = true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(children: [
+              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+              SizedBox(width: 10),
+              Text('🔄 Pool proxies faible — rechargement auto…'),
+            ]),
+            duration: Duration(seconds: 8),
+            backgroundColor: Color(0xFF004D40),
+          ),
+        );
+      }
+      try {
+        final fresh = await ProxyScraper.scrapeByTypes(ProxyScraper.autoRefreshTypes);
+        if (!mounted) return;
+        final added = pm.mergeFromLines(fresh);
+        ProxyScraper.invalidateCache(); // force re-scrape au prochain cycle
+        if (mounted && added > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('✅ +$added proxies ajoutés (pool : ${pm.total})'),
+              duration: const Duration(seconds: 4),
+              backgroundColor: const Color(0xFF1B5E20),
+            ),
+          );
+        }
+      } catch (_) {}
+      if (mounted) setState(() => _proxyRefreshing = false);
+    });
   }
 
   Future<void> _loadSoundPrefs() async {

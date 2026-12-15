@@ -143,4 +143,20 @@ class ProxyManager {
       ? _proxies[(_index - 1) % _proxies.length]
       : null;
   List<String> get proxyList => List.unmodifiable(_proxies);
+
+  /// Fusionne de nouveaux proxies sans écraser les proxies existants ni leurs scores.
+  /// Retourne le nombre réellement ajoutés.
+  int mergeFromLines(List<String> newLines) {
+    final existing = _proxies.toSet();
+    int added = 0;
+    for (var line in newLines) {
+      final clean = line.trim();
+      if (clean.isNotEmpty && !clean.startsWith('#') && !existing.contains(clean)) {
+        _proxies.add(clean);
+        added++;
+      }
+    }
+    if (added > 0) enabled = _proxies.isNotEmpty;
+    return added;
+  }
 }
