@@ -1369,6 +1369,42 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   ),
                 ]),
               ),
+            if (ScannerService.boostMode)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.orangeAccent.withValues(alpha: 0.6)),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.bolt, color: Colors.orangeAccent, size: 14),
+                  const SizedBox(width: 6),
+                  const Text('⚡ BOOST MODE', style: TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 1.1)),
+                  const Spacer(),
+                  Text('${widget.threads} threads · 8s timeout',
+                      style: const TextStyle(color: Colors.white54, fontSize: 10)),
+                ]),
+              ),
+            if (ScannerService.smartScanEnabled)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.blue.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.5)),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.psychology, color: Colors.blueAccent, size: 14),
+                  const SizedBox(width: 6),
+                  const Text('🧠 SMART SCAN', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 1.1)),
+                  const Spacer(),
+                  Text('${ScannerService.smartScanOptimalThreads} threads (calibrés)',
+                      style: const TextStyle(color: Colors.white54, fontSize: 10)),
+                ]),
+              ),
             if (_isHoneypot)
               Container(
                 padding: const EdgeInsets.all(8),

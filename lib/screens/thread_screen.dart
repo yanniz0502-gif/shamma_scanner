@@ -49,6 +49,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
   bool _stealth = false;
   int _stealthMin = 300;
   int _stealthMax = 1500;
+  bool _boost = false;
+  bool _smart = false;
   late bool _telegramEnabled;
   final _tgTokenCtrl = TextEditingController();
   final _tgChatCtrl = TextEditingController();
@@ -509,39 +511,125 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
             const SizedBox(height: 24),
 
+            // ── Boost Mode ───────────────────────────────────
+            GestureDetector(
+              onTap: () => setState(() {
+                _boost = !_boost;
+                if (_boost) {
+                  _threads = 50;
+                  _timeout = 8;
+                  _retries = 1;
+                  _stealth = false;
+                }
+              }),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _boost
+                      ? Colors.orange.withValues(alpha: 0.1)
+                      : Colors.grey.withValues(alpha: 0.06),
+                  border: Border.all(
+                    color: _boost
+                        ? Colors.orangeAccent.withValues(alpha: 0.6)
+                        : Colors.grey.withValues(alpha: 0.2),
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(Icons.bolt, color: _boost ? Colors.orangeAccent : Colors.grey, size: 18),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '⚡ Boost Mode${_boost ? '  ON' : ''}',
+                        style: TextStyle(
+                          color: _boost ? Colors.orangeAccent : Colors.grey,
+                          fontWeight: _boost ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
+                      const Text(
+                        '50 threads · timeout 8s · sans stealth',
+                        style: TextStyle(color: Colors.white38, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Switch(
+                    value: _boost,
+                    onChanged: (v) => setState(() {
+                      _boost = v;
+                      if (v) { _threads = 50; _timeout = 8; _retries = 1; _stealth = false; }
+                    }),
+                    activeColor: Colors.orangeAccent,
+                  ),
+                ]),
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            // ── Smart Scan ────────────────────────────────────
+            GestureDetector(
+              onTap: () => setState(() => _smart = !_smart),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: _smart
+                      ? Colors.blue.withValues(alpha: 0.08)
+                      : Colors.grey.withValues(alpha: 0.06),
+                  border: Border.all(
+                    color: _smart
+                        ? Colors.blueAccent.withValues(alpha: 0.5)
+                        : Colors.grey.withValues(alpha: 0.2),
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(Icons.psychology, color: _smart ? Colors.blueAccent : Colors.grey, size: 18),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '🧠 Smart Scan${_smart ? '  ON' : ''}',
+                        style: TextStyle(
+                          color: _smart ? Colors.blueAccent : Colors.grey,
+                          fontWeight: _smart ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
+                      const Text(
+                        'Calibre les threads selon la latence du serveur',
+                        style: TextStyle(color: Colors.white38, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Switch(
+                    value: _smart,
+                    onChanged: (v) => setState(() => _smart = v),
+                    activeColor: Colors.blueAccent,
+                  ),
+                ]),
+              ),
+            ),
+
+            const SizedBox(height: 20),
+
             // ── Boutons démarrer ──────────────────────────────
             Row(children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    ScannerService.networkTimeoutSec = _timeout;
-                    ScannerService.macRetryCount = _retries;
-                    ScannerService.stealthMode = _stealth;
-                    ScannerService.stealthDelayMinMs = _stealthMin;
-                    ScannerService.stealthDelayMaxMs = _stealthMax;
-                    Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => DashboardScreen(
-                        server: widget.server,
-                        serverType: widget.serverType,
-                        combos: widget.combos,
-                        proxyManager: widget.proxyManager,
-                        threads: _threads,
-                        language: widget.language,
-                        aiManager: widget.aiManager,
-                        telegram: widget.telegram,
-                        useProxies: widget.useProxies,
-                        scannerName: widget.scannerName,
-                        comboFileName: widget.comboFileName,
-                        portalEndpoint: widget.portalEndpoint,
-                        forcedUaName: widget.forcedUaName,
-                      ),
-                    ));
-                  },
+                  onPressed: _launchNormal,
                   icon: const Icon(Icons.play_arrow),
                   label: Text(t('start_scan')),
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.all(16),
-                    backgroundColor: Colors.green[700],
+                    backgroundColor: _boost
+                        ? const Color(0xFF7A3A00)
+                        : _smart
+                            ? const Color(0xFF003A7A)
+                            : Colors.green[700],
                   ),
                 ),
               ),
@@ -568,6 +656,66 @@ class _ThreadScreenState extends State<ThreadScreen> {
         child: inner));
     }),
     );
+  }
+
+  Future<void> _launchNormal() async {
+    int threads = _threads;
+
+    if (_smart && mounted) {
+      int? calibrated;
+      await showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          ScannerService.calibrateOptimalThreads(widget.server).then((n) {
+            calibrated = n;
+            if (ctx.mounted) Navigator.pop(ctx);
+          });
+          return AlertDialog(
+            backgroundColor: const Color(0xFF0D1A2A),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              const CircularProgressIndicator(color: Colors.blueAccent),
+              const SizedBox(height: 14),
+              const Text('🧠 Smart Scan', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              const Text('Analyse de la latence serveur…', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            ]),
+          );
+        },
+      );
+      if (calibrated != null) {
+        threads = calibrated!;
+        if (mounted) setState(() => _threads = threads);
+      }
+    }
+
+    if (!mounted) return;
+    ScannerService.networkTimeoutSec = _timeout;
+    ScannerService.macRetryCount = _retries;
+    ScannerService.stealthMode = _stealth;
+    ScannerService.stealthDelayMinMs = _stealthMin;
+    ScannerService.stealthDelayMaxMs = _stealthMax;
+    ScannerService.boostMode = _boost;
+    ScannerService.smartScanEnabled = _smart;
+    ScannerService.smartScanOptimalThreads = threads;
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => DashboardScreen(
+        server: widget.server,
+        serverType: widget.serverType,
+        combos: widget.combos,
+        proxyManager: widget.proxyManager,
+        threads: threads,
+        language: widget.language,
+        aiManager: widget.aiManager,
+        telegram: widget.telegram,
+        useProxies: widget.useProxies,
+        scannerName: widget.scannerName,
+        comboFileName: widget.comboFileName,
+        portalEndpoint: widget.portalEndpoint,
+        forcedUaName: widget.forcedUaName,
+      ),
+    ));
   }
 
   Future<void> _launchExtreme() async {
@@ -621,9 +769,11 @@ class _ThreadScreenState extends State<ThreadScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    ScannerService.networkTimeoutSec = 3; // extrême = timeout minimal
+    ScannerService.networkTimeoutSec = 3;
     ScannerService.macRetryCount = 1;
-    ScannerService.stealthMode = false; // extrême = pas de stealth
+    ScannerService.stealthMode = false;
+    ScannerService.boostMode = false;
+    ScannerService.smartScanEnabled = false;
     Navigator.push(context, MaterialPageRoute(
       builder: (_) => DashboardScreen(
         server: widget.server,

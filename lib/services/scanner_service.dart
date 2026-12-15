@@ -37,6 +37,45 @@ class ScannerService {
   /// Si true : rotation d'UA + cooldown sur erreur 429/403.
   static bool antiBanEnabled = true;
 
+  // ── Boost Mode ───────────────────────────────────────────────────────────
+  /// Preset agressif : threads élevés, timeout court, sans stealth/antiban.
+  static bool boostMode = false;
+
+  // ── Smart Scan ───────────────────────────────────────────────────────────
+  /// Calibration automatique des threads avant le scan.
+  static bool smartScanEnabled = false;
+  static int smartScanOptimalThreads = 25;
+
+  /// Mesure la latence TCP du serveur (3 pings) et renvoie le nombre optimal
+  /// de threads.
+  static Future<int> calibrateOptimalThreads(String serverUrl) async {
+    final latencies = <int>[];
+    for (int i = 0; i < 3; i++) {
+      final sw = Stopwatch()..start();
+      try {
+        final uri = Uri.parse(serverUrl);
+        final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+        final socket = await Socket.connect(
+          uri.host, port,
+          timeout: const Duration(seconds: 5),
+        );
+        sw.stop();
+        socket.destroy();
+        latencies.add(sw.elapsedMilliseconds);
+      } catch (_) {
+        latencies.add(4000);
+      }
+    }
+    latencies.sort();
+    final median = latencies[latencies.length ~/ 2];
+    smartScanOptimalThreads = median < 150 ? 40
+        : median < 400 ? 25
+        : median < 1000 ? 15
+        : median < 2500 ? 8
+        : 4;
+    return smartScanOptimalThreads;
+  }
+
   // ── Mémoire session ─────────────────────────────────────────────────────
   /// Meilleur UA par hôte serveur (persisté dans SharedPreferences)
   static final Map<String, String> _bestUaByServer = {};
