@@ -1350,12 +1350,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final liveLbl2 = liveTotal > 0 ? '$liveCount bouquets / $liveTotal ch' : '$liveCount';
       final vodLbl2  = vodTotal  > 0 ? '$vodCount bouquets / $vodTotal films' : '$vodCount';
       final serLbl2  = seriesTotal > 0 ? '$serCount bouquets / $seriesTotal séries' : '$serCount';
-      text += ' 📽 Bouquets Live ($liveLbl2) :\n';
-      if (liveCats.isNotEmpty) text += ' ${liveCats.join(', ')}\n';
-      text += ' 🎬 Bouquets VOD ($vodLbl2) :\n';
-      if (vodCats.isNotEmpty)  text += ' ${vodCats.join(', ')}\n';
-      text += ' 📚 Bouquets Séries ($serLbl2) :\n';
-      if (seriesCats.isNotEmpty) text += ' ${seriesCats.join(', ')}\n';
+      final liveCountries = _countriesLine(liveCats);
+      text += ' 📽 Live ($liveLbl2) : ${liveCountries.isNotEmpty ? liveCountries : _shortCatList(liveCats)}\n';
+      text += ' 🎬 VOD ($vodLbl2) : ${_shortCatList(vodCats)}\n';
+      text += ' 📚 Séries ($serLbl2) : ${_shortCatList(seriesCats)}\n';
 
       text += '$ftr\n\n';
 
