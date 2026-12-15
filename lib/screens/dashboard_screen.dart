@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:executor/executor.dart';
 import '../services/scanner_service.dart';
@@ -913,7 +914,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 // MAG portals often don't expose expiry → 'Inconnu' is legitimate, always save.
                 // Xtream never returns 'Inconnu' (uses 'Unlimited' or a real date).
                 _foundHits.add(res);
-                _saveHitToDisk(res);
+                _saveHitToDisk(res, hitNumber: _foundHits.length);
                 _persistHit(res);
                 widget.telegram.notifyHit(res);
                 _playHitSound();
@@ -982,7 +983,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   _tested++;
                   if (res2['valid'] == true) {
                     _hits++; _consecutiveHits++;
-                    _foundHits.add(res2); _saveHitToDisk(res2);
+                    _foundHits.add(res2); _saveHitToDisk(res2, hitNumber: _foundHits.length);
                     widget.telegram.notifyHit(res2); _playHitSound();
                     _pushLog(combo, res2['responseCode'] ?? '?', 'hit');
                   } else {
@@ -1132,9 +1133,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     return map.entries.map((e) => '${e.key}: ${e.value}').join(' | ');
   }
 
-  Future<void> _saveHitToDisk(Map<String, dynamic> hit) async {
+  Future<void> _saveHitToDisk(Map<String, dynamic> hit, {int hitNumber = 1}) async {
     try {
-      // ── Sous-dossier par portail ──────────────────────────────
+      // ── Sous-dossier par portail ───────────────────────────────────────────
       final rawHost = hit['host']?.toString() ?? widget.server;
       String portalFolder;
       try {
@@ -1150,119 +1151,188 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final dir = Directory('$base/$portalFolder');
       if (!await dir.exists()) await dir.create(recursive: true);
       final file = File('${dir.path}/hits.txt');
-      
+
       final now = DateTime.now();
-      final timestamp = '${now.day}/${now.month}/${now.year} ${now.hour}:${now.minute}:${now.second}';
+      final timestamp =
+          '${now.year}-${now.month.toString().padLeft(2,'0')}-${now.day.toString().padLeft(2,'0')} '
+          '${now.hour.toString().padLeft(2,'0')}:${now.minute.toString().padLeft(2,'0')}:${now.second.toString().padLeft(2,'0')}';
 
-      final ids = hit['device_ids'] ?? {};
-      final liveCats = hit['live_cats'] as List? ?? [];
-      final vodCats = hit['vod_cats'] as List? ?? [];
+      final ids        = hit['device_ids'] ?? {};
+      final liveCats   = hit['live_cats'] as List? ?? [];
+      final vodCats    = hit['vod_cats'] as List? ?? [];
       final seriesCats = hit['series_cats'] as List? ?? [];
+      final isMag      = hit['type'] == 'mag';
 
-      String text = '●—————————————— $timestamp ——————————————●\n';
-      text += '╭─➤ 🇵🇹🦅 ░S░h░a░m░m░a░ 🦅🇵🇹\n';
-      
-      if (hit['type'] == 'mag') {
-        text += '├➤ MAC : ${hit['mac']}\n';
-        final tok = hit['token']?.toString() ?? '';
-        if (tok.isNotEmpty) text += '├➤ TOKEN : $tok\n';
-        text += '├➤ SNCUT : ${ids['serial_cut'] ?? 'N/A'}\n';
-        text += '├➤ Device ID1 : ${ids['device_id'] ?? 'N/A'}\n';
-        text += '├➤ Device ID2 : ${ids['device_id2'] ?? 'N/A'}\n';
-        text += '├➤ Signature : ${ids['signature'] ?? 'N/A'}\n';
-        text += '├➤ STB Type : MAG250 SN+ID1+ID1\n';
-        text += '├➤ X-User-Agent : MAG250 Ethernet\n';
-      } else {
-        text += '├➤ USER : ${hit['user']}\n';
-        text += '├➤ PASS : ${hit['pass']}\n';
+      // ── helpers ────────────────────────────────────────────────────────────
+      String _fluxIcon(String? st) {
+        if (st == null || st.isEmpty || st == 'N/A') return '⏭️';
+        final c = int.tryParse(st);
+        if (c == null) return st == 'ERR' ? '❌' : '⏭️';
+        if (c >= 200 && c < 400) return '✅';
+        if (c == 401 || c == 403) return '⛔';
+        if (c == 404) return '❌';
+        return '⚠️';
       }
-      
-      text += '├──────── ★ ACCOUNT INFO ★ ────────\n';
-      // portal_url = URL propre pour boîtier MAG (ex: /c/ au lieu de /c/portal.php)
+
+      String _expIcon(String? exp) {
+        if (exp == null || exp.isEmpty || exp == 'Inconnu' || exp == 'Unlimited') return '';
+        try {
+          // formats: "January 3, 2027, 10:26 am" or "2027-01-03"
+          DateTime? dt;
+          final iso = RegExp(r'(\d{4})-(\d{2})-(\d{2})').firstMatch(exp);
+          if (iso != null) {
+            dt = DateTime(int.parse(iso.group(1)!), int.parse(iso.group(2)!), int.parse(iso.group(3)!));
+          } else {
+            dt = DateTime.tryParse(exp);
+          }
+          if (dt == null) return '';
+          final diff = dt.difference(DateTime.now()).inDays;
+          if (diff < 0)  return '❌ ';
+          if (diff < 30) return '⚠️ ';
+          return '✅ ';
+        } catch (_) { return ''; }
+      }
+
       final portalDisplayUrl = hit['portal_url']?.toString()?.isNotEmpty == true
-          ? hit['portal_url'].toString()
-          : hit['host']?.toString() ?? '';
-      text += '├➤ Portal URL : $portalDisplayUrl\n';
-      final panelNameVal = hit['panel_name']?.toString() ?? '';
-      if (panelNameVal.isNotEmpty) text += '├➤ Panel Name : $panelNameVal\n';
+          ? hit['portal_url'].toString() : hit['host']?.toString() ?? '';
 
-      final magUser = hit['user']?.toString();
-      final magPass = hit['pass']?.toString();
-      final magM3u  = hit['m3u']?.toString();
-      if (hit['type'] == 'mag') {
-        text += '├➤ Username : ${magUser ?? 'No User'}\n';
-        text += '├➤ Password : ${magPass ?? 'No Pass'}\n';
-        if (magUser != null && magPass != null) {
-          // Utiliser le m3u pré-calculé (base = portalBase), sinon reconstruire depuis portal_url
-          String m3uBase = '';
-          try {
-            final pu = Uri.parse(portalDisplayUrl);
-            if (pu.host.isNotEmpty) {
-              m3uBase = pu.hasPort ? '${pu.scheme}://${pu.host}:${pu.port}' : '${pu.scheme}://${pu.host}';
-            }
-          } catch (_) {}
-          final m3u = magM3u?.isNotEmpty == true
-              ? magM3u!
-              : (m3uBase.isNotEmpty ? '$m3uBase/get.php?username=$magUser&password=$magPass&type=m3u_plus' : 'No M3U');
-          text += '├➤ M3u Link : $m3u\n';
-        } else {
-          text += '├➤ M3u Link : No M3U\n';
-        }
-      } else {
-        text += '├➤ Username : ${hit['user']}\n';
-        text += '├➤ Password : ${hit['pass']}\n';
-        text += '├➤ M3u Link : ${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus\n';
-      }
-      
-      text += '├──────── ★ ACCOUNT INFO ★ ────────\n';
-      text += '├➤ Expire Date : ${hit['exp']}\n';
-
-      // ── COMPTE ──────────────────────────────────────────────────────────────
+      // ── Champs communs ─────────────────────────────────────────────────────
+      final expVal      = hit['exp']?.toString() ?? 'Inconnu';
       final maxConn     = hit['max_conn']?.toString() ?? '';
       final activeConn  = hit['active_conn']?.toString() ?? '';
       final isTrialVal  = hit['is_trial']?.toString() ?? '';
       final planNameVal = hit['plan_name']?.toString() ?? '';
       final createdAtVal = hit['created_at']?.toString() ?? '';
-      if (maxConn.isNotEmpty || activeConn.isNotEmpty || planNameVal.isNotEmpty || createdAtVal.isNotEmpty) {
-        text += '├──────── ★ COMPTE ★ ────────\n';
-        if (maxConn.isNotEmpty) text += '├➤ Max Connexions : $maxConn\n';
-        if (activeConn.isNotEmpty) text += '├➤ Connexions actives : $activeConn\n';
-        if (isTrialVal.isNotEmpty) text += '├➤ Type : ${isTrialVal == '1' ? 'Essai (Trial)' : 'Payant'}\n';
-        if (planNameVal.isNotEmpty) text += '├➤ Forfait : $planNameVal\n';
-        if (createdAtVal.isNotEmpty) text += '├➤ Créé le : $createdAtVal\n';
-      }
-
-      // ── STREAM INFO ─────────────────────────────────────────────────────────
       final fluxUrlVal  = hit['flux_url']?.toString() ?? '';
       final fluxStVal   = hit['flux_status']?.toString() ?? 'N/A';
       final portalVer   = hit['portal_version']?.toString() ?? '';
       final latencyVal  = hit['latency_ms'];
-      text += '├──────── ★ STREAM INFO ★ ────────\n';
-      if (fluxUrlVal.isNotEmpty) {
-        text += '├➤ Flux validé : $fluxUrlVal\n';
-        text += '├➤ Statut flux : $fluxStVal${fluxStVal == '200' ? ' ✓' : ''}\n';
-      } else {
-        text += '├➤ Flux validé : Aucun\n';
-      }
-      if (portalVer.isNotEmpty) text += '├➤ Version portail : $portalVer\n';
-      if (latencyVal is int && latencyVal >= 0) text += '├➤ Latence serveur : ${latencyVal}ms\n';
+      final countryVal  = hit['country']?.toString() ?? '';
+      final panelNameVal = hit['panel_name']?.toString() ?? '';
+      final hitTypeVal  = hit['hit_type']?.toString() ?? 'FULL';
+      final methodVal   = hit['method_used']?.toString() ?? '';
+      final modelVal    = hit['model_used']?.toString() ?? '';
+      final magUser     = hit['user']?.toString();
+      final magPass     = hit['pass']?.toString();
+      final magM3u      = hit['m3u']?.toString();
 
-      text += '├──────── ★ MEDIA INFO ★ ────────\n';
+      // ── M3U link ───────────────────────────────────────────────────────────
+      String m3uLink = 'No M3U';
+      if (isMag) {
+        if (magUser != null && magPass != null) {
+          m3uLink = magM3u?.isNotEmpty == true ? magM3u! : () {
+            try {
+              final pu = Uri.parse(portalDisplayUrl);
+              if (pu.host.isNotEmpty) {
+                final b = pu.hasPort ? '${pu.scheme}://${pu.host}:${pu.port}' : '${pu.scheme}://${pu.host}';
+                return '$b/get.php?username=$magUser&password=$magPass&type=m3u_plus';
+              }
+            } catch (_) {}
+            return 'No M3U';
+          }();
+        }
+      } else {
+        m3uLink = '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus';
+      }
+
+      // ── Totaux ─────────────────────────────────────────────────────────────
       final liveTotal   = hit['live_total'] as int? ?? 0;
       final vodTotal    = hit['vod_total'] as int? ?? 0;
       final seriesTotal = hit['series_total'] as int? ?? 0;
-      final liveLbl   = liveTotal > 0 ? '${hit['live']} bouquets / $liveTotal chaînes' : '${hit['live']}';
-      final vodLbl    = vodTotal  > 0 ? '${hit['vod']} bouquets / $vodTotal films'    : '${hit['vod']}';
+      final liveLbl   = liveTotal > 0 ? '${hit['live']} bouquets / $liveTotal ch'   : '${hit['live']}';
+      final vodLbl    = vodTotal  > 0 ? '${hit['vod']} bouquets / $vodTotal films'  : '${hit['vod']}';
       final seriesLbl = seriesTotal > 0 ? '${hit['series']} bouquets / $seriesTotal séries' : '${hit['series']}';
-      text += '├➤ Bouquets Live ($liveLbl) : ${_shortCatList(liveCats)}\n';
-      text += '├➤ Bouquets VOD ($vodLbl) : ${_shortCatList(vodCats)}\n';
-      text += '├➤ Bouquets Séries ($seriesLbl) : ${_shortCatList(seriesCats)}\n';
-      final countriesLine = _countriesLine(liveCats);
-      if (countriesLine.isNotEmpty) {
-        text += '├➤ Pays détectés : $countriesLine\n';
+
+      // ── Serveur + latence ──────────────────────────────────────────────────
+      String serverLine = countryVal.isNotEmpty ? countryVal : '—';
+      if (latencyVal is int && latencyVal >= 0) serverLine += ' — ${latencyVal}ms';
+
+      // ── Mise en forme ──────────────────────────────────────────────────────
+      const sep = '══════════════════════════════════════════════════════';
+      const dash = '──────────────────────────────────────────────────────';
+      String text = '\n$sep\n';
+      String _ver = '?';
+      try { final pi = await PackageInfo.fromPlatform(); _ver = pi.version; } catch (_) {}
+      text += '🚀 SHAMMA SCANNER v$_ver — HIT #$hitNumber — $hitTypeVal\n';
+      text += '$sep\n';
+      text += '📅 Date       : $timestamp\n';
+      text += '🌐 Portail    : $portalDisplayUrl\n';
+      if (panelNameVal.isNotEmpty) text += '🏷️  Panel      : $panelNameVal\n';
+      text += '🌍 Serveur    : $serverLine\n';
+      if (isMag) {
+        final stbLabel = modelVal.isNotEmpty ? '$modelVal${methodVal.isNotEmpty ? ' ($methodVal)' : ''}' : 'MAG';
+        text += '📱 STB        : $stbLabel\n';
+      } else {
+        text += '📡 Type       : Xtream / M3U\n';
       }
 
-      text += '╰─➤ 🦅🇵🇹 Hits By : ${widget.scannerName}\n\n'; // <-- ON UTILISE LE NOM
+      // ── 🔐 CREDENTIALS ────────────────────────────────────────────────────
+      text += '$dash\n';
+      if (isMag) {
+        text += '🔐 CREDENTIALS\n';
+        text += '  📡 MAC       : ${hit['mac']}\n';
+        final tok = hit['token']?.toString() ?? '';
+        if (tok.isNotEmpty) text += '  🔑 TOKEN     : $tok\n';
+        text += '  ✂️  SNCUT     : ${ids['serial_cut'] ?? ids['sn_cut'] ?? 'N/A'}\n';
+        text += '  🆔 DeviceID1 : ${ids['device_id'] ?? ids['device1'] ?? 'N/A'}\n';
+        text += '  🆔 DeviceID2 : ${ids['device_id2'] ?? ids['device2'] ?? 'N/A'}\n';
+        text += '  📝 Signature : ${ids['signature'] ?? 'N/A'}\n';
+      } else {
+        text += '🔐 CREDENTIALS\n';
+        text += '  👤 User      : ${hit['user']}\n';
+        text += '  🔒 Pass      : ${hit['pass']}\n';
+      }
+
+      // ── 👤 COMPTE ─────────────────────────────────────────────────────────
+      text += '$dash\n';
+      text += '👤 COMPTE\n';
+      text += '  ⏳ Expire    : ${_expIcon(expVal)}$expVal\n';
+      if (maxConn.isNotEmpty || activeConn.isNotEmpty) {
+        final connLine = [
+          if (maxConn.isNotEmpty) 'Max: $maxConn',
+          if (activeConn.isNotEmpty) 'Actives: $activeConn',
+        ].join('  |  ');
+        text += '  🔗 Connexions : $connLine\n';
+      }
+      text += '  🧪 Type      : ${isTrialVal == '1' ? 'Essai (Trial)' : 'Payant'}\n';
+      if (planNameVal.isNotEmpty) text += '  📦 Forfait   : $planNameVal\n';
+      if (createdAtVal.isNotEmpty) text += '  📆 Créé le   : $createdAtVal\n';
+
+      // ── 🔑 M3U ACCESS ─────────────────────────────────────────────────────
+      if (magUser != null || !isMag) {
+        text += '$dash\n';
+        text += '🔑 M3U ACCESS\n';
+        text += '  👤 Username  : ${isMag ? (magUser ?? 'No User') : hit['user']}\n';
+        text += '  🔒 Password  : ${isMag ? (magPass ?? 'No Pass') : hit['pass']}\n';
+        text += '  📥 M3U Link  : $m3uLink\n';
+      }
+
+      // ── 📡 STREAM INFO ────────────────────────────────────────────────────
+      text += '$dash\n';
+      text += '📡 STREAM INFO\n';
+      if (fluxUrlVal.isNotEmpty) {
+        text += '  📺 Flux      : ${_fluxIcon(fluxStVal)} $fluxUrlVal ($fluxStVal)\n';
+      } else {
+        text += '  📺 Flux      : ⏭️ Aucun\n';
+      }
+      if (portalVer.isNotEmpty || (latencyVal is int && latencyVal >= 0)) {
+        final verStr = portalVer.isNotEmpty ? 'v$portalVer' : '';
+        final latStr = (latencyVal is int && latencyVal >= 0) ? '${latencyVal}ms' : '';
+        text += '  🔧 Portail   : ${[verStr, latStr].where((s) => s.isNotEmpty).join(' — ')}\n';
+      }
+
+      // ── 📺 MEDIA INFO ─────────────────────────────────────────────────────
+      text += '$dash\n';
+      text += '📺 MEDIA INFO\n';
+      text += '  📺 Live      ($liveLbl) : ${_shortCatList(liveCats)}\n';
+      text += '  🎬 VOD       ($vodLbl) : ${_shortCatList(vodCats)}\n';
+      text += '  📚 Séries    ($seriesLbl) : ${_shortCatList(seriesCats)}\n';
+      final countriesLine = _countriesLine(liveCats);
+      if (countriesLine.isNotEmpty) text += '  🌍 Pays      : $countriesLine\n';
+
+      text += '$sep\n';
+      text += '       🦅🇵🇹 Hits By : ${widget.scannerName}\n';
+      text += '$sep\n\n';
 
       await file.writeAsString(text, mode: FileMode.append);
     } catch (e) {
