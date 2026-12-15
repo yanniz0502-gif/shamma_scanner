@@ -168,7 +168,8 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
               ),
           ],
         ),
-        body: Column(children: [
+        body: LayoutBuilder(builder: (ctx, c) {
+          final inner = Column(children: [
           // ── Zone de saisie ────────────────────────────────────────────────
           Container(
             color: const Color(0xFF0A1520),
@@ -268,7 +269,12 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
               ],
             ),
           ),
-        ]),
+          ]);
+          if (c.maxWidth < 600) return inner;
+          return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 720, minHeight: c.maxHeight, maxHeight: c.maxHeight),
+            child: inner));
+        }),
       ),
     );
   }

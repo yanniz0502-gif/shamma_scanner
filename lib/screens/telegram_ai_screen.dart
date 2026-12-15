@@ -83,7 +83,8 @@ class _TelegramAiScreenState extends State<TelegramAiScreen> {
               style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
       ),
-      body: Padding(
+      body: LayoutBuilder(builder: (ctx, c) {
+        final inner = Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -106,7 +107,12 @@ class _TelegramAiScreenState extends State<TelegramAiScreen> {
             ),
           ],
         ),
-      ),
+      );
+      if (c.maxWidth < 600) return inner;
+      return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 720, minHeight: c.maxHeight, maxHeight: c.maxHeight),
+        child: inner));
+    }),
     );
   }
 }

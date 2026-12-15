@@ -189,7 +189,8 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
           Text('Multi-Scan', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
       ),
-      body: Column(children: [
+      body: LayoutBuilder(builder: (ctx, c) {
+        final inner = Column(children: [
         // ── Résumé config ──────────────────────────────────────────────────
         Container(
           color: const Color(0xFF0A1520),
@@ -404,7 +405,12 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
           ]),
         );
         })),
-      ]),
+      ]);
+      if (c.maxWidth < 600) return inner;
+      return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 720, minHeight: c.maxHeight, maxHeight: c.maxHeight),
+        child: inner));
+      }),
     );
   }
 

@@ -337,7 +337,8 @@ class _ComboScreenState extends State<ComboScreen> {
         ]),
         iconTheme: const IconThemeData(color: Colors.white70),
       ),
-      body: Padding(
+      body: LayoutBuilder(builder: (ctx, c) {
+        final inner = Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -501,7 +502,12 @@ class _ComboScreenState extends State<ComboScreen> {
             ),
           ],
         ),
-      ),
+      );
+      if (c.maxWidth < 600) return inner;
+      return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 720, minHeight: c.maxHeight, maxHeight: c.maxHeight),
+        child: inner));
+    }),
     );
   }
 }

@@ -407,7 +407,8 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
           ],
         ],
       ),
-      body: Column(children: [
+      body: LayoutBuilder(builder: (ctx, c) {
+        final inner = Column(children: [
         // ── Barre de statut ──────────────────────────────────────────────────
         Container(
           width: double.infinity,
@@ -637,7 +638,12 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
               ),
             ),
         ],
-      ]),
+      ]);
+      if (c.maxWidth < 600) return inner;
+      return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 720, minHeight: c.maxHeight, maxHeight: c.maxHeight),
+        child: inner));
+      }),
     );
   }
 

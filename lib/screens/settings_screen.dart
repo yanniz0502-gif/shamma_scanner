@@ -200,7 +200,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Divider(height: 1, color: Color(0xFF1a1a3a)),
         ),
       ),
-      body: ListView(
+      body: LayoutBuilder(builder: (ctx, c) {
+        final inner = ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
           _section('SCANNER DEFAULTS', Colors.amberAccent),
@@ -438,7 +439,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 24),
         ],
-      ),
+      );
+      if (c.maxWidth < 600) return inner;
+      return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: inner));
+    }),
     );
   }
 

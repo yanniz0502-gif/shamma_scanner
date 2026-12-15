@@ -339,7 +339,8 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                     fontWeight: FontWeight.bold, fontSize: 16)),
           ]),
         ),
-        body: SafeArea(
+        body: LayoutBuilder(builder: (ctx, c) {
+          final inner = SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -516,7 +517,12 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
               ],
             ),
           ),
-        ),
+          );
+          if (c.maxWidth < 600) return inner;
+          return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: inner));
+        }),
       ),
     );
   }

@@ -127,7 +127,11 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.symmetric(
+          horizontal: ((MediaQuery.sizeOf(context).width - 720) / 2)
+              .clamp(16.0, double.infinity),
+          vertical: 16,
+        ),
         child: Column(children: [
           // URL analysée
           _urlBanner(),

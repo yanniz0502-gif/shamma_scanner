@@ -178,7 +178,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
               style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
       ),
-      body: SingleChildScrollView(
+      body: LayoutBuilder(builder: (ctx, c) {
+        final inner = SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -560,7 +561,12 @@ class _ThreadScreenState extends State<ThreadScreen> {
             ]),
           ],
         ),
-      ),
+      );
+      if (c.maxWidth < 600) return inner;
+      return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: inner));
+    }),
     );
   }
 

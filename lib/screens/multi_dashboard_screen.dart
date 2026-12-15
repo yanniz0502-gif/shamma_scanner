@@ -390,7 +390,8 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
             ],
           ),
         ),
-        body: Column(children: [
+        body: LayoutBuilder(builder: (ctx, c) {
+          final inner = Column(children: [
           // ── Barre stats globale ──────────────────────────────────────────
           Container(
             color: const Color(0xFF0A1520),
@@ -454,7 +455,12 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
               ],
             ),
           ),
-        ]),
+          ]);
+          if (c.maxWidth < 600) return inner;
+          return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 720, minHeight: c.maxHeight, maxHeight: c.maxHeight),
+            child: inner));
+        }),
       ),
     );
   }

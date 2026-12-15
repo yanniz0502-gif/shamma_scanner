@@ -177,7 +177,8 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
         ]),
         iconTheme: const IconThemeData(color: Colors.white70),
       ),
-      body: ListView(padding: const EdgeInsets.all(14), children: [
+      body: LayoutBuilder(builder: (ctx, c) {
+        final inner = ListView(padding: const EdgeInsets.all(14), children: [
         // ── OUI list ─────────────────────────────────────────────────────────
         _section('MAC Prefix (OUI)', Icons.tag),
         const SizedBox(height: 6),
@@ -403,7 +404,12 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
           ],
         ],
         const SizedBox(height: 30),
-      ]),
+      ]);
+      if (c.maxWidth < 600) return inner;
+      return Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: inner));
+    }),
     );
   }
 

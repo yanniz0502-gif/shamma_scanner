@@ -741,7 +741,11 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         ),
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16.0),
+            padding: EdgeInsets.symmetric(
+                horizontal: ((MediaQuery.sizeOf(context).width - 720) / 2)
+                    .clamp(16.0, double.infinity),
+                vertical: 16,
+              ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
