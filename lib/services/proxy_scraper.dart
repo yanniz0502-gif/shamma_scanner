@@ -171,10 +171,63 @@ class ProxyScraper {
   ];
 
   // ── Auto-refresh pendant le scan ─────────────────────────────────────────
-  /// Si true : le dashboard re-scrape automatiquement quand le pool s'épuise.
   static bool autoRefreshEnabled = true;
-  /// Types à scraper lors du rechargement automatique.
   static List<String> autoRefreshTypes = ['http', 'https', 'elite', 'socks5'];
+
+  // ── Filtre pays (vide = tous les pays) ───────────────────────────────────
+  /// Codes ISO 2 lettres sélectionnés (ex: ['FR','DE','NL']). Vide = global.
+  static List<String> selectedCountries = [];
+
+  /// Pays disponibles : code ISO → emoji + nom
+  static const Map<String, List<String>> countryMeta = {
+    'ALL': ['🌍', 'Tous'],
+    'FR':  ['🇫🇷', 'France'],
+    'DE':  ['🇩🇪', 'Allemagne'],
+    'GB':  ['🇬🇧', 'Royaume-Uni'],
+    'NL':  ['🇳🇱', 'Pays-Bas'],
+    'BE':  ['🇧🇪', 'Belgique'],
+    'CH':  ['🇨🇭', 'Suisse'],
+    'IT':  ['🇮🇹', 'Italie'],
+    'ES':  ['🇪🇸', 'Espagne'],
+    'PT':  ['🇵🇹', 'Portugal'],
+    'PL':  ['🇵🇱', 'Pologne'],
+    'RU':  ['🇷🇺', 'Russie'],
+    'TR':  ['🇹🇷', 'Turquie'],
+    'SE':  ['🇸🇪', 'Suède'],
+    'NO':  ['🇳🇴', 'Norvège'],
+    'DK':  ['🇩🇰', 'Danemark'],
+    'AT':  ['🇦🇹', 'Autriche'],
+    'US':  ['🇺🇸', 'États-Unis'],
+    'CA':  ['🇨🇦', 'Canada'],
+    'BR':  ['🇧🇷', 'Brésil'],
+    'MX':  ['🇲🇽', 'Mexique'],
+    'AR':  ['🇦🇷', 'Argentine'],
+    'HK':  ['🇭🇰', 'Hong Kong'],
+    'JP':  ['🇯🇵', 'Japon'],
+    'KR':  ['🇰🇷', 'Corée du Sud'],
+    'CN':  ['🇨🇳', 'Chine'],
+    'SG':  ['🇸🇬', 'Singapour'],
+    'IN':  ['🇮🇳', 'Inde'],
+    'ID':  ['🇮🇩', 'Indonésie'],
+    'TH':  ['🇹🇭', 'Thaïlande'],
+    'VN':  ['🇻🇳', 'Vietnam'],
+    'AU':  ['🇦🇺', 'Australie'],
+    'ZA':  ['🇿🇦', 'Afrique du Sud'],
+    'NG':  ['🇳🇬', 'Nigeria'],
+    'MA':  ['🇲🇦', 'Maroc'],
+    'DZ':  ['🇩🇿', 'Algérie'],
+    'TN':  ['🇹🇳', 'Tunisie'],
+    'EG':  ['🇪🇬', 'Égypte'],
+    'SA':  ['🇸🇦', 'Arabie Saoudite'],
+    'AE':  ['🇦🇪', 'Émirats Arabes Unis'],
+    'UA':  ['🇺🇦', 'Ukraine'],
+    'RO':  ['🇷🇴', 'Roumanie'],
+    'CZ':  ['🇨🇿', 'Tchéquie'],
+    'HU':  ['🇭🇺', 'Hongrie'],
+    'SK':  ['🇸🇰', 'Slovaquie'],
+    'BG':  ['🇧🇬', 'Bulgarie'],
+    'GR':  ['🇬🇷', 'Grèce'],
+  };
 
   /// Toutes les catégories disponibles (clé → label d'affichage)
   static const Map<String, String> typeLabels = {
@@ -202,9 +255,11 @@ class ProxyScraper {
     _cacheExpiry = null;
   }
 
-  /// Scrape les types demandés (en parallèle), retourne une liste dédupliquée ip:port
+  /// Scrape les types demandés (en parallèle), retourne une liste dédupliquée ip:port.
+  /// Si [selectedCountries] est non-vide, ajoute des sources filtrées par pays.
   static Future<List<String>> scrapeByTypes(List<String> selectedTypes) async {
-    final cacheKey = selectedTypes.toSet().toList()..sort();
+    final countries = List<String>.from(selectedCountries);
+    final cacheKey = [...selectedTypes.toSet().toList()..sort(), ...countries..sort()];
     final keyStr = cacheKey.join(',');
     if (_cachedProxies != null &&
         _cachedKey == keyStr &&
@@ -214,23 +269,46 @@ class ProxyScraper {
     }
 
     final Set<_Src> sources = {};
-    for (final t in selectedTypes) {
-      switch (t) {
-        case 'http':
-        case 'https':
-          sources.addAll(_httpSources);
-        case 'elite':
-          sources.addAll(_eliteSources);
-        case 'residential':
-          sources.addAll(_residentialSources);
-        case 'mobile':
-          sources.addAll(_mobileSources);
-        case 'forge':
-          sources.addAll(_forgeSources);
-        case 'socks4':
-          sources.addAll(_socks4Sources);
-        case 'socks5':
-          sources.addAll(_socks5Sources);
+
+    if (countries.isEmpty) {
+      // Pas de filtre pays : sources globales classiques
+      for (final t in selectedTypes) {
+        switch (t) {
+          case 'http':
+          case 'https':
+            sources.addAll(_httpSources);
+          case 'elite':
+            sources.addAll(_eliteSources);
+          case 'residential':
+            sources.addAll(_residentialSources);
+          case 'mobile':
+            sources.addAll(_mobileSources);
+          case 'forge':
+            sources.addAll(_forgeSources);
+          case 'socks4':
+            sources.addAll(_socks4Sources);
+          case 'socks5':
+            sources.addAll(_socks5Sources);
+        }
+      }
+    } else {
+      // Filtre pays : APIs dynamiques par code ISO
+      for (final cc in countries) {
+        final c = cc.toLowerCase();
+        for (final t in selectedTypes) {
+          final proto = (t == 'https' || t == 'elite') ? 'http' : (t == 'forge' || t == 'residential' || t == 'mobile') ? 'http' : t;
+          // proxyscrape v2
+          sources.add(_Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=$proto&timeout=10000&country=$c'));
+          // proxyscrape v4
+          sources.add(_Src('https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=$proto&proxy_format=ipport&format=text&country=$c'));
+          // geonode JSON
+          sources.add(_Src(
+            'https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc&country=${cc.toUpperCase()}&protocols=$proto',
+            isJson: true,
+          ));
+          // proxy-list.download
+          sources.add(_Src('https://www.proxy-list.download/api/v1/get?type=$proto&country=${cc.toUpperCase()}'));
+        }
       }
     }
 

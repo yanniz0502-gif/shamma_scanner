@@ -55,6 +55,9 @@ class _ProxyScreenState extends State<ProxyScreen> {
   // Types sélectionnés pour le scraping
   final Set<String> _selectedTypes = {'http', 'https', 'elite', 'socks4', 'socks5'};
 
+  // Pays sélectionnés (vide = tous)
+  final Set<String> _selectedCountries = {};
+
   // Auto-refresh
   bool _autoRefresh = true;
 
@@ -122,6 +125,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
   Future<void> _autoScrape() async {
     _unfocus();
     setState(() { _isScraping = true; });
+    ProxyScraper.selectedCountries = _selectedCountries.toList();
     final scraped = await ProxyScraper.scrapeByTypes(_selectedTypes.toList());
     widget.proxyManager.loadFromLines(scraped);
     if (mounted) {
@@ -270,6 +274,29 @@ class _ProxyScreenState extends State<ProxyScreen> {
                       style: TextStyle(fontWeight: FontWeight.w600, color: Colors.grey.shade300)),
                   const SizedBox(height: 8),
                   _buildTypeSelector(),
+                  const SizedBox(height: 16),
+
+                  // ── Sélection du pays ──────────────────────────
+                  Row(children: [
+                    const Icon(Icons.public, size: 14, color: Colors.purpleAccent),
+                    const SizedBox(width: 6),
+                    Text('Pays des proxies :',
+                        style: TextStyle(fontWeight: FontWeight.w600, color: Colors.grey.shade300)),
+                    const SizedBox(width: 8),
+                    if (_selectedCountries.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.purpleAccent.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Text('Tous', style: TextStyle(fontSize: 11, color: Colors.purpleAccent)),
+                      )
+                    else
+                      Text('${_selectedCountries.length} pays', style: const TextStyle(fontSize: 11, color: Colors.orangeAccent)),
+                  ]),
+                  const SizedBox(height: 8),
+                  _buildCountrySelector(),
                   const SizedBox(height: 14),
 
                   // ── Auto-scrape ───────────────────────────────
@@ -690,6 +717,76 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 ]),
               ),
             ]),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildCountrySelector() {
+    final busy = _isScraping || _isChecking;
+    final countries = ProxyScraper.countryMeta;
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: countries.entries.map((e) {
+        final code = e.key;
+        final flag = e.value[0];
+        final name = e.value[1];
+
+        // "Tous" = sélectionné quand _selectedCountries est vide
+        final isAll = code == 'ALL';
+        final sel = isAll ? _selectedCountries.isEmpty : _selectedCountries.contains(code);
+
+        return GestureDetector(
+          onTap: busy ? null : () {
+            setState(() {
+              if (isAll) {
+                _selectedCountries.clear();
+              } else {
+                if (sel) {
+                  _selectedCountries.remove(code);
+                } else {
+                  _selectedCountries.add(code);
+                }
+              }
+            });
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+            decoration: BoxDecoration(
+              color: sel
+                  ? (isAll ? Colors.purple.withValues(alpha: 0.25) : Colors.indigo.withValues(alpha: 0.25))
+                  : const Color(0xFF0D1A2A),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: sel
+                    ? (isAll ? Colors.purpleAccent : Colors.indigoAccent)
+                    : const Color(0xFF1A2E42),
+                width: sel ? 1.5 : 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(flag, style: const TextStyle(fontSize: 14)),
+                const SizedBox(width: 5),
+                Text(
+                  name,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: sel ? Colors.white : const Color(0xFF5A7A99),
+                    fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+                if (sel && !isAll) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.close, size: 11, color: Colors.indigoAccent.withValues(alpha: 0.8)),
+                ],
+              ],
+            ),
           ),
         );
       }).toList(),
