@@ -1368,6 +1368,17 @@ class ScannerService {
           .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
     } catch (_) {}
 
+    // ── Latence TCP vers le portail ───────────────────────────────────────────
+    int latencyMs = -1;
+    try {
+      final uri = Uri.parse(portalBase);
+      final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+      final sw = Stopwatch()..start();
+      final sock = await Socket.connect(uri.host, port, timeout: const Duration(seconds: 5));
+      sw.stop(); sock.destroy();
+      latencyMs = sw.elapsedMilliseconds;
+    } catch (_) {}
+
     try {
       final accountUrl = '$hostEndpoint?type=account_info&action=get_main_info&JsHttpRequest=1-xml';
       final (accBody, accStatus) = await _getWithCurl(accountUrl, stbHeaders, proxy: proxy);
@@ -1417,6 +1428,25 @@ class ScannerService {
 
       if (expires != 'Inconnu' && _isExpiryPast(expires)) {
         return {'valid': false, 'reason': 'MAC expirée', 'responseCode': 'EXPIRED'};
+      }
+
+      // ── Métadonnées compte ────────────────────────────────────────────────
+      final _maxConn = (accountJs['max_connections'] ?? accountJs['con_limit'] ?? accountJs['connections_limit'] ?? '').toString().trim();
+      final _activeConn = (accountJs['active_cons'] ?? accountJs['active_connections'] ?? '').toString().trim();
+      final _isTrial = (accountJs['is_trial'] ?? accountJs['trial'] ?? '').toString().trim();
+      final _planName = (accountJs['plan'] ?? accountJs['plan_name'] ?? accountJs['account_package_name']
+          ?? accountJs['package'] ?? accountJs['tariff'] ?? accountJs['tariff_name'] ?? '').toString().trim();
+      String _createdAt = '';
+      for (final ck in ['created_at', 'created', 'registration_date', 'reg_date', 'create_date', 'creation_date']) {
+        final v = (accountJs[ck] ?? '').toString().trim();
+        if (v.isNotEmpty && v != 'null' && v != '0') { _createdAt = v; break; }
+      }
+      if (_createdAt.isNotEmpty) {
+        final ts = int.tryParse(_createdAt.replaceAll(RegExp(r'[^0-9]'), ''));
+        if (ts != null && ts > 1000000000 && ts < 9999999999) {
+          final dt = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+          _createdAt = '${dt.day.toString().padLeft(2,'0')}/${dt.month.toString().padLeft(2,'0')}/${dt.year}';
+        }
       }
 
       int liveCount = 0;
@@ -1531,6 +1561,38 @@ class ScannerService {
           fluxStatus = 'ERR';
         }
       }
+
+      // ── Nombre total de chaînes (total_items depuis get_ordered_list) ────────
+      int liveTotalItems = 0;
+      int vodTotalItems = 0;
+      int seriesTotalItems = 0;
+      try {
+        int _parseTotal(String? body) {
+          if (body == null) return 0;
+          try {
+            final d = jsonDecode(body);
+            final js = d is Map ? (d['js'] is Map ? d['js'] : d) : null;
+            if (js is Map) {
+              for (final k in ['total_items', 'total', 'count', 'total_count']) {
+                final v = js[k];
+                if (v != null) { final n = int.tryParse(v.toString()); if (n != null && n > 0) return n; }
+              }
+            }
+          } catch (_) {}
+          return 0;
+        }
+        final r = await Future.wait([
+          _getWithCurl('$hostEndpoint?type=itv&action=get_ordered_list&genre=*&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+          _getWithCurl('$hostEndpoint?type=vod&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+          _getWithCurl('$hostEndpoint?type=series&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+        ]);
+        liveTotalItems = _parseTotal(r[0].$1);
+        vodTotalItems  = _parseTotal(r[1].$1);
+        seriesTotalItems = _parseTotal(r[2].$1);
+      } catch (_) {}
 
       String? userVal;
       String? passVal;
@@ -1696,8 +1758,12 @@ class ScannerService {
         'exp': expires, 'live': liveCount, 'vod': vodCount, 'series': seriesCount,
         'live_cats': liveCats, 'vod_cats': vodCats, 'series_cats': seriesCats,
         'device_ids': ids, 'responseCode': '200', 'method_used': successMethod,
-        'model_used': successModel, 'flux_status': fluxStatus, 'user': userVal, 'pass': passVal, 'm3u': m3uVal,
+        'model_used': successModel, 'flux_status': fluxStatus, 'flux_url': fluxUrl,
+        'user': userVal, 'pass': passVal, 'm3u': m3uVal,
         'country': country, 'portal_version': portalVersion, 'panel_name': panelName, 'token': token ?? '',
+        'max_conn': _maxConn, 'active_conn': _activeConn, 'is_trial': _isTrial,
+        'plan_name': _planName, 'created_at': _createdAt, 'latency_ms': latencyMs,
+        'live_total': liveTotalItems, 'vod_total': vodTotalItems, 'series_total': seriesTotalItems,
       };
     } catch (e) {
       return {'valid': false, 'reason': 'Erreur', 'responseCode': 'ERROR'};

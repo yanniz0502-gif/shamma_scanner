@@ -1216,19 +1216,47 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       
       text += '├──────── ★ ACCOUNT INFO ★ ────────\n';
       text += '├➤ Expire Date : ${hit['exp']}\n';
-      
+
+      // ── COMPTE ──────────────────────────────────────────────────────────────
+      final maxConn     = hit['max_conn']?.toString() ?? '';
+      final activeConn  = hit['active_conn']?.toString() ?? '';
+      final isTrialVal  = hit['is_trial']?.toString() ?? '';
+      final planNameVal = hit['plan_name']?.toString() ?? '';
+      final createdAtVal = hit['created_at']?.toString() ?? '';
+      if (maxConn.isNotEmpty || activeConn.isNotEmpty || planNameVal.isNotEmpty || createdAtVal.isNotEmpty) {
+        text += '├──────── ★ COMPTE ★ ────────\n';
+        if (maxConn.isNotEmpty) text += '├➤ Max Connexions : $maxConn\n';
+        if (activeConn.isNotEmpty) text += '├➤ Connexions actives : $activeConn\n';
+        if (isTrialVal.isNotEmpty) text += '├➤ Type : ${isTrialVal == '1' ? 'Essai (Trial)' : 'Payant'}\n';
+        if (planNameVal.isNotEmpty) text += '├➤ Forfait : $planNameVal\n';
+        if (createdAtVal.isNotEmpty) text += '├➤ Créé le : $createdAtVal\n';
+      }
+
+      // ── STREAM INFO ─────────────────────────────────────────────────────────
+      final fluxUrlVal  = hit['flux_url']?.toString() ?? '';
+      final fluxStVal   = hit['flux_status']?.toString() ?? 'N/A';
+      final portalVer   = hit['portal_version']?.toString() ?? '';
+      final latencyVal  = hit['latency_ms'];
       text += '├──────── ★ STREAM INFO ★ ────────\n';
-      text += '├➤ Live Stream MAC : Aucun\n';
-      text += '├➤ MAC / portal.php : 200\n';
-      text += '├➤ Player API : 511\n';
-      text += '├➤ Stream TS (/live/) : 404\n';
-      text += '├➤ M3U (/get.php) : 884\n';
-      text += '├➤ Enigma2.php : 200\n';
-      
+      if (fluxUrlVal.isNotEmpty) {
+        text += '├➤ Flux validé : $fluxUrlVal\n';
+        text += '├➤ Statut flux : $fluxStVal${fluxStVal == '200' ? ' ✓' : ''}\n';
+      } else {
+        text += '├➤ Flux validé : Aucun\n';
+      }
+      if (portalVer.isNotEmpty) text += '├➤ Version portail : $portalVer\n';
+      if (latencyVal is int && latencyVal >= 0) text += '├➤ Latence serveur : ${latencyVal}ms\n';
+
       text += '├──────── ★ MEDIA INFO ★ ────────\n';
-      text += '├➤ Bouquets Live (${hit['live']}) : ${_shortCatList(liveCats)}\n';
-      text += '├➤ Bouquets VOD (${hit['vod']}) : ${_shortCatList(vodCats)}\n';
-      text += '├➤ Bouquets Séries (${hit['series']}) : ${_shortCatList(seriesCats)}\n';
+      final liveTotal   = hit['live_total'] as int? ?? 0;
+      final vodTotal    = hit['vod_total'] as int? ?? 0;
+      final seriesTotal = hit['series_total'] as int? ?? 0;
+      final liveLbl   = liveTotal > 0 ? '${hit['live']} bouquets / $liveTotal chaînes' : '${hit['live']}';
+      final vodLbl    = vodTotal  > 0 ? '${hit['vod']} bouquets / $vodTotal films'    : '${hit['vod']}';
+      final seriesLbl = seriesTotal > 0 ? '${hit['series']} bouquets / $seriesTotal séries' : '${hit['series']}';
+      text += '├➤ Bouquets Live ($liveLbl) : ${_shortCatList(liveCats)}\n';
+      text += '├➤ Bouquets VOD ($vodLbl) : ${_shortCatList(vodCats)}\n';
+      text += '├➤ Bouquets Séries ($seriesLbl) : ${_shortCatList(seriesCats)}\n';
       final countriesLine = _countriesLine(liveCats);
       if (countriesLine.isNotEmpty) {
         text += '├➤ Pays détectés : $countriesLine\n';
