@@ -161,6 +161,22 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
     }
   }
 
+  Future<void> _saveToCombo() async {
+    if (_lastMacs.isEmpty) return;
+    final dir = await getApplicationSupportDirectory();
+    final comboDir = Directory('${dir.path}/combos');
+    await comboDir.create(recursive: true);
+    final dest = File('${comboDir.path}/${_filename}.txt');
+    await dest.writeAsString(_lastMacs.join('\n'));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('✓ Sauvegardé dans combos/ — ${dest.uri.pathSegments.last}'),
+        duration: const Duration(seconds: 3),
+        backgroundColor: Colors.amber[800],
+      ));
+    }
+  }
+
   // ── UI ──────────────────────────────────────────────────────────────────────
 
   @override
@@ -381,6 +397,21 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
               label: const Text('Chemin'),
             )),
           ]),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Colors.amberAccent),
+                foregroundColor: Colors.amberAccent,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: _saveToCombo,
+              icon: const Icon(Icons.folder_copy_outlined, size: 16),
+              label: const Text('Sauvegarder dans Combo', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
           if (widget.onMacsLoaded != null) ...[
             const SizedBox(height: 10),
             SizedBox(
