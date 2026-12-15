@@ -122,6 +122,30 @@ class ProxyManager {
 
   int? latencyOf(String proxy) => _latencies[proxy];
 
+  /// Supprime les proxies dont la latence dépasse [maxMs].
+  /// Les proxies sans latence mesurée sont conservés.
+  int keepFastOnly(int maxMs) {
+    final before = _proxies.length;
+    _proxies.removeWhere((p) {
+      final lat = _latencies[p];
+      return lat != null && lat > maxMs;
+    });
+    _latencies.removeWhere((p, lat) => lat > maxMs);
+    _blacklist.removeWhere((p) => !_proxies.contains(p));
+    _failCounts.removeWhere((p, _) => !_proxies.contains(p));
+    _consecutiveFails.removeWhere((p, _) => !_proxies.contains(p));
+    _successCounts.removeWhere((p, _) => !_proxies.contains(p));
+    _cooldowns.removeWhere((p, _) => !_proxies.contains(p));
+    _index = 0;
+    enabled = _proxies.isNotEmpty;
+    return before - _proxies.length;
+  }
+
+  /// Nombre de proxies vérifiés par tier de vitesse.
+  int get fastCount  => _latencies.values.where((l) => l < 500).length;
+  int get mediumCount => _latencies.values.where((l) => l >= 500 && l < 1500).length;
+  int get slowCount  => _latencies.values.where((l) => l >= 1500).length;
+
   int get total => _proxies.length;
   int get usedCount => _used;
   int get verifiedCount => _latencies.length;

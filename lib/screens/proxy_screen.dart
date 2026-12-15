@@ -58,6 +58,9 @@ class _ProxyScreenState extends State<ProxyScreen> {
   // Pays sélectionnés (vide = tous)
   final Set<String> _selectedCountries = {};
 
+  // Filtre vitesse (ms) — 0 = désactivé
+  int _speedThreshold = 0;
+
   // Auto-refresh
   bool _autoRefresh = true;
 
@@ -343,6 +346,12 @@ class _ProxyScreenState extends State<ProxyScreen> {
 
                   const SizedBox(height: 16),
                   const Divider(),
+
+                  // ── Résumé vitesse (après check) ─────────────
+                  if (_checkTotal > 0 && widget.proxyManager.verifiedCount > 0)
+                    _buildSpeedSummary(),
+                  if (_checkTotal > 0 && widget.proxyManager.verifiedCount > 0)
+                    const SizedBox(height: 10),
 
                   // ── Badge compte ──────────────────────────────
                   if (_proxyCount > 0) ...[
@@ -723,6 +732,114 @@ class _ProxyScreenState extends State<ProxyScreen> {
     );
   }
 
+  Widget _buildSpeedSummary() {
+    final pm = widget.proxyManager;
+    final fast   = pm.fastCount;
+    final medium = pm.mediumCount;
+    final slow   = pm.slowCount;
+    final total  = fast + medium + slow;
+    if (total == 0) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A1A0A),
+        border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.speed, size: 14, color: Colors.greenAccent),
+            const SizedBox(width: 6),
+            const Text('VITESSE DES PROXIES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.greenAccent)),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            _speedTile('🟢 Rapide', fast,   '< 500 ms',  Colors.greenAccent),
+            const SizedBox(width: 6),
+            _speedTile('🟡 Moyen',  medium, '500-1500 ms', Colors.orangeAccent),
+            const SizedBox(width: 6),
+            _speedTile('🔴 Lent',   slow,   '> 1500 ms', Colors.redAccent),
+          ]),
+          const SizedBox(height: 10),
+          // Sélecteur de seuil + bouton filtrer
+          Row(children: [
+            const Text('Garder : ', style: TextStyle(fontSize: 12, color: Colors.white70)),
+            const SizedBox(width: 6),
+            ...[ 500, 1000, 1500 ].map((ms) {
+              final sel = _speedThreshold == ms;
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: GestureDetector(
+                  onTap: () => setState(() => _speedThreshold = sel ? 0 : ms),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: sel ? Colors.green.withValues(alpha: 0.2) : const Color(0xFF0D1A2A),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: sel ? Colors.greenAccent : const Color(0xFF1A2E42),
+                        width: sel ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Text('< $ms ms',
+                      style: TextStyle(fontSize: 11, color: sel ? Colors.greenAccent : const Color(0xFF5A7A99),
+                          fontWeight: sel ? FontWeight.w600 : FontWeight.normal)),
+                  ),
+                ),
+              );
+            }),
+          ]),
+          if (_speedThreshold > 0) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.filter_alt, size: 15),
+                label: Text('Garder seulement < $_speedThreshold ms'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.green[800],
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  textStyle: const TextStyle(fontSize: 12),
+                ),
+                onPressed: () {
+                  final removed = widget.proxyManager.keepFastOnly(_speedThreshold);
+                  setState(() {
+                    _proxyCount = widget.proxyManager.total;
+                    _speedThreshold = 0;
+                  });
+                  _snack('$removed proxies lents supprimés — $_proxyCount restants ✓');
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _speedTile(String label, int count, String range, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.07),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          children: [
+            Text(count.toString(), style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color)),
+            Text(label, style: const TextStyle(fontSize: 9, color: Colors.white70), textAlign: TextAlign.center),
+            Text(range, style: const TextStyle(fontSize: 8, color: Colors.white38), textAlign: TextAlign.center),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCountrySelector() {
     final busy = _isScraping || _isChecking;
     final countries = ProxyScraper.countryMeta;
@@ -917,9 +1034,19 @@ class _ProxyScreenState extends State<ProxyScreen> {
                           color: latColor.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: Text(
-                          '${latency}ms',
-                          style: TextStyle(fontSize: 9, color: latColor, fontWeight: FontWeight.bold),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              latency < 500 ? '🟢' : latency < 1500 ? '🟡' : '🔴',
+                              style: const TextStyle(fontSize: 8),
+                            ),
+                            const SizedBox(width: 2),
+                            Text(
+                              '${latency}ms',
+                              style: TextStyle(fontSize: 9, color: latColor, fontWeight: FontWeight.bold),
+                            ),
+                          ],
                         ),
                       ),
                     ] else
