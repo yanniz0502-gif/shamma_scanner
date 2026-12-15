@@ -1289,7 +1289,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       try { final pi = await PackageInfo.fromPlatform(); _ver = pi.version; } catch (_) {}
 
       String text = '\n$hdr\n';
-      text += '  🔱 PRL SCANNER v$_ver — HIT #$hitNumber\n';
+      text += '  🔱 PRL SCANNER par 🔱 SHAMMA SCANNER v$_ver — HIT #$hitNumber\n';
       text += '  🚀 Powered by : PRL\n';
       text += ' 🏴 Hit By : ${widget.scannerName}\n';
       text += ' ⏱️ Scan Time : $scanDate\n';
