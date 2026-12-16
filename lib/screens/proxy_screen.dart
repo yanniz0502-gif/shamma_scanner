@@ -125,6 +125,20 @@ class _ProxyScreenState extends State<ProxyScreen> {
     }
   }
 
+  Future<void> _fetchFreeProxies() async {
+    _unfocus();
+    setState(() { _isScraping = true; });
+    final scraped = await ProxyScraper.fetchFreeQuick();
+    widget.proxyManager.loadFromLines(scraped);
+    if (mounted) {
+      setState(() {
+        _proxyCount = widget.proxyManager.total;
+        _isScraping = false;
+      });
+      _snack('$_proxyCount proxies gratuits récupérés ⚡ — appuyez sur Vérifier pour filtrer les actifs');
+    }
+  }
+
   Future<void> _autoScrape() async {
     _unfocus();
     setState(() { _isScraping = true; });
@@ -302,13 +316,39 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   _buildCountrySelector(),
                   const SizedBox(height: 14),
 
+                  // ── Proxys gratuits rapides ───────────────────
+                  ElevatedButton.icon(
+                    icon: _isScraping
+                        ? const SizedBox(width: 18, height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.bolt),
+                    label: Text(_isScraping ? 'Téléchargement...' : '⚡ Proxys Gratuits (sources publiques)'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1a3a1a),
+                      foregroundColor: Colors.greenAccent,
+                      side: const BorderSide(color: Colors.greenAccent, width: 1),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: busy ? null : _fetchFreeProxies,
+                  ),
+                  const SizedBox(height: 6),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      '8 sources publiques connues · HTTP + SOCKS4 + SOCKS5 · rapide',
+                      style: TextStyle(fontSize: 10, color: Colors.white38),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
                   // ── Auto-scrape ───────────────────────────────
                   ElevatedButton.icon(
                     icon: _isScraping
                         ? const SizedBox(width: 18, height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : const Icon(Icons.download),
-                    label: Text(_isScraping ? 'Téléchargement...' : 'Auto-Scrape (récupérer des proxies)'),
+                    label: Text(_isScraping ? 'Téléchargement...' : 'Auto-Scrape (toutes les sources)'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.blue[900],
                       padding: const EdgeInsets.symmetric(vertical: 12),

@@ -170,6 +170,32 @@ class ProxyScraper {
     _Src('https://www.proxy-list.download/api/v1/get?type=socks5'),
   ];
 
+  // ── Sources rapides EvolutionProxy (fetch ciblé) ─────────────────────────
+  static const List<_Src> _evolutionSources = [
+    _Src('https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks5.txt'),
+    _Src('https://raw.githubusercontent.com/Anonym0usWork1221/Free-Proxies/main/proxy_files/socks5_proxies.txt'),
+    _Src('https://raw.githubusercontent.com/VPSLabCloud/VPSLab-Free-Proxy-List/main/http_all.txt'),
+    _Src('https://raw.githubusercontent.com/proxy4parsing/proxy-list/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/hendrikbgr/Free-Proxy-Repo/master/proxy_list.txt'),
+    _Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=10000&country=all'),
+    _Src('https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt'),
+    _Src('https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt'),
+  ];
+
+  /// Fetch rapide depuis les meilleures sources publiques connues (~8 sources).
+  static Future<List<String>> fetchFreeQuick() async {
+    final results = await Future.wait(_evolutionSources.map(_fetchSource));
+    final regex = RegExp(r'^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$');
+    final Set<String> all = {};
+    for (final list in results) {
+      for (final line in list) {
+        final clean = line.trim();
+        if (regex.hasMatch(clean)) all.add(clean);
+      }
+    }
+    return all.toList();
+  }
+
   // ── Auto-refresh pendant le scan ─────────────────────────────────────────
   static bool autoRefreshEnabled = true;
   static List<String> autoRefreshTypes = ['http', 'https', 'elite', 'socks5'];
