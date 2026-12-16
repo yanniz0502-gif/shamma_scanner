@@ -36,7 +36,6 @@ const _kSoundPresets = [
   {'name': 'Bass',   'file': 'bass.mp3',    'emoji': '🎵'},
   {'name': 'Ching',  'file': 'ching.mp3',   'emoji': '💰'},
   {'name': 'Sek',    'file': 'Sek.mp3',     'emoji': '🎙️'},
-  {'name': 'Singe',  'file': 'singe.mp3',   'emoji': '🐒'},
   {'name': 'STBMAX', 'file': 'STBMAX.mp3',  'emoji': '📺'},
 ];
 // Dossier externe où l'utilisateur peut placer ses fichiers son
