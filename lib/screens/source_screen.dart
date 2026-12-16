@@ -22,6 +22,7 @@ import 'settings_screen.dart';
 import 'mac_generator_screen.dart';
 import 'monkey_host_screen.dart';
 import 'extractor_screen.dart';
+import '../data/known_servers.dart';
 
 // ── Modèle favori ─────────────────────────────────────────────────────────────
 class FavoriteServer {
@@ -128,6 +129,102 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       setState(() => _nameCtrl.text = savedName);
     }
     ShammaSettings.apply(s);
+  }
+
+  void _showKnownServers() {
+    final searchCtrl = TextEditingController();
+    List<KnownServer> filtered = List.from(kKnownServers);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0D0D1E),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setModal) {
+        return SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.75,
+          child: Column(children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Row(children: [
+                const Icon(Icons.storage, color: Colors.cyanAccent, size: 16),
+                const SizedBox(width: 8),
+                Text('Serveurs connus (${kKnownServers.length})',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                const Spacer(),
+                IconButton(icon: const Icon(Icons.close, color: Colors.white38, size: 18),
+                    onPressed: () => Navigator.pop(ctx), padding: EdgeInsets.zero),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: TextField(
+                controller: searchCtrl,
+                autofocus: true,
+                style: const TextStyle(fontSize: 13, color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: 'Rechercher…',
+                  hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                  prefixIcon: const Icon(Icons.search, color: Colors.white38, size: 16),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.06),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                ),
+                onChanged: (q) => setModal(() {
+                  filtered = kKnownServers
+                      .where((s) => s.name.toLowerCase().contains(q.toLowerCase()))
+                      .toList();
+                }),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                itemCount: filtered.length,
+                itemBuilder: (_, i) {
+                  final srv = filtered[i];
+                  if (srv.urls.length == 1) {
+                    return ListTile(
+                      dense: true,
+                      title: Text(srv.name, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                      trailing: Text('${srv.urls.length} URL',
+                          style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                      onTap: () {
+                        setState(() => _serverCtrl.text = srv.urls.first);
+                        Navigator.pop(ctx);
+                        _analyzeServer();
+                      },
+                    );
+                  }
+                  return ExpansionTile(
+                    dense: true,
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+                    title: Text(srv.name, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                    trailing: Text('${srv.urls.length} URLs',
+                        style: const TextStyle(color: Colors.cyanAccent, fontSize: 11)),
+                    iconColor: Colors.cyanAccent,
+                    collapsedIconColor: Colors.white38,
+                    children: srv.urls.map((url) => ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 32),
+                      title: Text(url,
+                          style: const TextStyle(color: Color(0xFF5BC4F5), fontSize: 11, fontFamily: 'monospace'),
+                          overflow: TextOverflow.ellipsis),
+                      onTap: () {
+                        setState(() => _serverCtrl.text = url);
+                        Navigator.pop(ctx);
+                        _analyzeServer();
+                      },
+                    )).toList(),
+                  );
+                },
+              ),
+            ),
+          ]),
+        );
+      }),
+    );
   }
 
   @override
@@ -989,6 +1086,11 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                               borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
                             ),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            suffixIcon: IconButton(
+                              icon: const Icon(Icons.storage_outlined, color: Colors.cyanAccent, size: 18),
+                              tooltip: 'Serveurs connus',
+                              onPressed: _showKnownServers,
+                            ),
                           ),
                           onSubmitted: (_) {
                             if (_serverCtrl.text.trim().isNotEmpty) _analyzeServer();
