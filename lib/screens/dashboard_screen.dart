@@ -1622,6 +1622,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                       _buildStatsStrip(),
                       const SizedBox(height: 8),
                       _buildBotsPanel(),
+                      if (widget.useProxies) const SizedBox(height: 8),
+                      if (widget.useProxies) _buildProxiesPanel(),
                       const SizedBox(height: 10),
                       _buildControlButtons(),
                       const SizedBox(height: 10),
@@ -1660,6 +1662,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 _buildStatsStrip(),
                 const SizedBox(height: 8),
                 _buildBotsPanel(),
+                if (widget.useProxies) const SizedBox(height: 8),
+                if (widget.useProxies) _buildProxiesPanel(),
                 const SizedBox(height: 10),
                 _buildControlButtons(),
                 const SizedBox(height: 10),
@@ -1843,6 +1847,57 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             );
           }).toList(),
         ),
+      ]),
+    );
+  }
+
+  // ── Panneau PROXYS ─────────────────────────────────────────────────────────
+  Widget _buildProxiesPanel() {
+    final pm = widget.proxyManager;
+    final last = pm.lastUsed;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF080814), Color(0xFF0D0D1E)]),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.2)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.vpn_lock, color: Colors.blueAccent, size: 12),
+          const SizedBox(width: 4),
+          const Text('PROXYS', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
+          const Spacer(),
+          Text('${pm.total} total', style: const TextStyle(color: Colors.white24, fontSize: 9)),
+        ]),
+        const SizedBox(height: 6),
+        Row(children: [
+          Text('✅ ${pm.activeCount} actifs', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 10),
+          if (pm.deadCount > 0) ...[
+            Text('💀 ${pm.deadCount} morts', style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+            const SizedBox(width: 10),
+          ],
+          if (pm.blacklistedCount > 0) ...[
+            Text('🚫 ${pm.blacklistedCount} bannis', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+            const SizedBox(width: 10),
+          ],
+          Text(_formatBytes(_scanner.totalBytesDownloaded), style: const TextStyle(color: Colors.white38, fontSize: 10)),
+        ]),
+        if (last != null) ...[
+          const SizedBox(height: 6),
+          Row(children: [
+            const Icon(Icons.swap_horiz, size: 11, color: Colors.blueAccent),
+            const SizedBox(width: 5),
+            Expanded(child: Text(
+              last,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Color(0xFF5BC4F5)),
+              overflow: TextOverflow.ellipsis,
+            )),
+            const SizedBox(width: 8),
+            Text('↻ ${pm.usedCount}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey, fontFamily: 'monospace')),
+          ]),
+        ],
       ]),
     );
   }
@@ -2324,38 +2379,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           if (widget.comboFileName != null)
             _dashRow(Icons.insert_drive_file_outlined, 'Fichier',
                 '${widget.comboFileName!}  (${widget.combos.length} MACs)', Colors.amberAccent),
-          if (widget.useProxies)
-            Builder(builder: (_) {
-              final pm = widget.proxyManager;
-              final parts = <String>[
-                '✅ ${pm.activeCount} actifs',
-                if (pm.deadCount > 0) '💀 ${pm.deadCount} morts',
-                if (pm.blacklistedCount > 0) '🚫 ${pm.blacklistedCount} bannis',
-                _formatBytes(_scanner.totalBytesDownloaded),
-              ];
-              final last = pm.lastUsed;
-              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _dashRow(Icons.vpn_lock, 'Proxies', parts.join('  •  '), Colors.blueAccent),
-                if (last != null)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 32, top: 2, bottom: 2),
-                    child: Row(children: [
-                      const Icon(Icons.swap_horiz, size: 11, color: Colors.blueAccent),
-                      const SizedBox(width: 5),
-                      Expanded(child: Text(
-                        last,
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Color(0xFF5BC4F5)),
-                        overflow: TextOverflow.ellipsis,
-                      )),
-                      const SizedBox(width: 8),
-                      Text(
-                        '↻ ${pm.usedCount}',
-                        style: const TextStyle(fontSize: 10, color: Colors.blueGrey, fontFamily: 'monospace'),
-                      ),
-                    ]),
-                  ),
-              ]);
-            }),
 
           // ── Panel software + Code HTTP ────────────────────────
           Builder(builder: (_) {
