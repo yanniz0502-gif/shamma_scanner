@@ -1,7 +1,7 @@
 name: shamma_scanner
 description: Shamma MacScanner V5 AI
 publish_to: 'none'
-version: 6.6.72+72
+version: 6.6.73+73
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
