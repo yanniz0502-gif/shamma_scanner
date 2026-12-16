@@ -1502,6 +1502,7 @@ class ScannerService {
     // si elle timeout ou échoue on continue quand même (best-effort).
     final sn = ids['sn_cut']!;
     final devId = ids['device1']!;
+    final devId2 = ids['device2']!;
     final sig = ids['signature']!;
     final ts = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
     try {
@@ -1518,8 +1519,14 @@ class ScannerService {
         // Variante 3 : sans SN ni device_id (portails "No SN & No ID")
         if (pSt2 != 200) {
           final bareUrl = '$hostEndpoint?type=stb&action=get_profile&JsHttpRequest=1-xml';
-          await _getWithCurl(bareUrl, stbHeaders, proxy: proxy)
+          final (_, pSt3) = await _getWithCurl(bareUrl, stbHeaders, proxy: proxy)
               .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
+          // Variante 4 : SN + device_id2 + device_id2 (MAG250 "SN+ID2+ID2")
+          if (pSt3 != 200) {
+            final mag250Url = '$hostEndpoint?type=stb&action=get_profile&sn=$sn&device_id=$devId2&device_id2=$devId2&JsHttpRequest=1-xml';
+            await _getWithCurl(mag250Url, stbHeaders, proxy: proxy)
+                .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
+          }
         }
       }
     } catch (_) {}
