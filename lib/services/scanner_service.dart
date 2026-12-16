@@ -1510,11 +1510,17 @@ class ScannerService {
       final (_, pSt) = await _getWithCurl(profileUrl, stbHeaders, proxy: proxy)
           .timeout(const Duration(seconds: 3), onTimeout: () => (null, null));
       print('[SHAMMA] get_profile -> $pSt');
-      // Si la variante principale échoue, essayer la variante minimale
+      // Variante 2 : SN seul (sans device_id ni prehash)
       if (pSt != 200) {
         final fallbackUrl = '$hostEndpoint?type=stb&action=get_profile&sn=$sn&JsHttpRequest=1-xml';
-        await _getWithCurl(fallbackUrl, stbHeaders, proxy: proxy)
+        final (_, pSt2) = await _getWithCurl(fallbackUrl, stbHeaders, proxy: proxy)
             .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
+        // Variante 3 : sans SN ni device_id (portails "No SN & No ID")
+        if (pSt2 != 200) {
+          final bareUrl = '$hostEndpoint?type=stb&action=get_profile&JsHttpRequest=1-xml';
+          await _getWithCurl(bareUrl, stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
+        }
       }
     } catch (_) {}
 
