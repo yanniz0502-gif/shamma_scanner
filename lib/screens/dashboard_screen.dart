@@ -1168,9 +1168,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       if (portalFolder.isEmpty) portalFolder = 'unknown_portal';
 
       final base = await getHitsBaseDir();
-      final dir = Directory('$base/$portalFolder');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/hits.txt');
+      await Directory(base).create(recursive: true);
+      final file = File('$base/$portalFolder.txt');
 
       // ── Geo lookup (ip-api.com) ────────────────────────────────────────────
       final servHostVal = hit['serv']?.toString() ?? '';
@@ -2946,9 +2945,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           const SnackBar(content: Text('Fichier hits introuvable.')));
         return;
       }
-      final hits = baseDir.listSync(recursive: true)
+      final hits = baseDir.listSync(recursive: false)
           .whereType<File>()
-          .where((f) => f.path.endsWith('hits.txt'))
+          .where((f) => f.path.endsWith('.txt') && !f.path.contains('log_') && !f.path.contains('MultiScan'))
           .toList();
       if (hits.isEmpty) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
