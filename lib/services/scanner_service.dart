@@ -2095,7 +2095,8 @@ class ScannerService {
     Map<String, dynamic>? lastErr;
     for (final url in candidates) {
       try {
-        final dio = Dio(BaseOptions(
+        final dio = _getDio(null); // utilise _getDio pour le bypass SSL auto-signé
+        dio.options = dio.options.copyWith(
           followRedirects: true,
           maxRedirects: 5,
           responseType: ResponseType.stream,
@@ -2103,7 +2104,7 @@ class ScannerService {
           connectTimeout: const Duration(seconds: 8),
           receiveTimeout: const Duration(seconds: 10),
           headers: streamHeaders,
-        ));
+        );
         final resp = await dio.get(url);
         final ct = (resp.headers.value('content-type') ?? '').toLowerCase();
         final node = resp.realUri.host;
@@ -2818,7 +2819,7 @@ class ScannerService {
     final url = '$base/get.php?username=${Uri.encodeComponent(user)}&password=${Uri.encodeComponent(pass)}&type=m3u_plus';
     final headers = {'User-Agent': _randomUa(_xtreamUserAgents)};
 
-    final response = await _getWithRetry(dio, url, headers, baseTimeout: 10);
+    final response = await _getWithRetry(dio, url, headers, baseTimeout: 10, hasProxy: proxy != null);
     if (response == null) {
       return {'valid': false, 'responseCode': 'Timeout'};
     }

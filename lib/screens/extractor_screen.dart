@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/translations.dart';
 
 // ── Patterns d'extraction ──────────────────────────────────────────────────────
 final _reUserPass = RegExp(
@@ -25,13 +26,16 @@ const _kExcludeUsers = {
 };
 
 class ExtractorScreen extends StatefulWidget {
-  const ExtractorScreen({super.key});
+  final String language;
+  const ExtractorScreen({super.key, required this.language});
 
   @override
   State<ExtractorScreen> createState() => _ExtractorScreenState();
 }
 
 class _ExtractorScreenState extends State<ExtractorScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   String? _filePath;
   bool _extractCreds = true;
   bool _extractMacs  = true;
@@ -121,7 +125,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
     await Clipboard.setData(ClipboardData(text: lines.join('\n')));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('✓ Copié dans le presse-papier'), duration: Duration(seconds: 2)),
+      SnackBar(content: Text(t('ext_copied')), duration: const Duration(seconds: 2)),
     );
   }
 
@@ -132,7 +136,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
     return LayoutBuilder(builder: (ctx, c) {
       final inner = Scaffold(
         appBar: AppBar(
-          title: const Text('EXTRACTEUR // HITS'),
+          title: Text(t('ext_title')),
           backgroundColor: const Color(0xFF0d1a2a),
           actions: [
             if (hasResults) ...[
@@ -185,7 +189,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('OPTIONS', style: TextStyle(color: Colors.cyanAccent, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+                  Text(t('ext_options'), style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   _optionRow(
                     'Extraire user:pass', Icons.person_outline, Colors.cyanAccent,
@@ -261,9 +265,9 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
               ),
 
               if (!hasResults)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 24),
-                  child: Center(child: Text('Aucun résultat trouvé.', style: TextStyle(color: Colors.white38))),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: Text(t('ext_no_results'), style: const TextStyle(color: Colors.white38))),
                 ),
             ],
           ],
@@ -331,7 +335,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
                     child: Row(children: [
                       const Icon(Icons.copy, size: 14, color: Colors.white38),
                       const SizedBox(width: 4),
-                      Text('Copier', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                      Text(t('ext_copy'), style: const TextStyle(color: Colors.white38, fontSize: 11)),
                     ]),
                   ),
                 ),
@@ -344,7 +348,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
                     child: Row(children: [
                       Icon(Icons.folder_copy_outlined, size: 14, color: accentColor),
                       const SizedBox(width: 4),
-                      Text('Sauver', style: TextStyle(color: accentColor, fontSize: 11)),
+                      Text(t('ext_save'), style: TextStyle(color: accentColor, fontSize: 11)),
                     ]),
                   ),
                 ),
@@ -353,9 +357,9 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
           ),
           const Divider(height: 1, color: Colors.white10),
           if (count == 0)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Aucun résultat.', style: TextStyle(color: Colors.white30, fontSize: 12)),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(t('ext_no_results_short'), style: const TextStyle(color: Colors.white30, fontSize: 12)),
             )
           else
             ListView.builder(

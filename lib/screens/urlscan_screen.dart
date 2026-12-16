@@ -377,10 +377,10 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF0d0d1f),
         iconTheme: const IconThemeData(color: Colors.white70),
-        title: const Row(children: [
-          Icon(Icons.radar, color: Colors.cyanAccent, size: 20),
-          SizedBox(width: 8),
-          Text('URLScan', style: TextStyle(fontSize: 16, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+        title: Row(children: [
+          const Icon(Icons.radar, color: Colors.cyanAccent, size: 20),
+          const SizedBox(width: 8),
+          Text(t('urlscan_title'), style: const TextStyle(fontSize: 16, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
         ]),
         actions: [
           if (_results.isNotEmpty) ...[
@@ -515,10 +515,10 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                         gradient: const LinearGradient(colors: [Color(0xFF004C8A), Color(0xFF0070D0)]),
                         borderRadius: BorderRadius.circular(6),
                       ),
-                      child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.blur_on, color: Colors.white, size: 13),
-                        SizedBox(width: 4),
-                        Text('Multi-Scan ▶', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.blur_on, color: Colors.white, size: 13),
+                        const SizedBox(width: 4),
+                        Text(t('urlscan_multiscan'), style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
                       ]),
                     ),
                   ),

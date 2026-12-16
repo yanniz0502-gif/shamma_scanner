@@ -648,7 +648,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
               child: Row(children: [
                 Icon(Icons.info_outline, size: 10, color: Colors.white.withValues(alpha: 0.25)),
                 const SizedBox(width: 4),
-                Text('Non vérifié — appuyez sur ⟳ pour récupérer l\'expiry',
+                Text(t('st_unverified'),
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.25), fontSize: 9,
                         fontStyle: FontStyle.italic)),
               ]),
@@ -886,12 +886,12 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Lecture', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(t('st_playback'), style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 10),
         // Bouton principal : ouvrir le lecteur (Live + VOD + Séries)
         ElevatedButton.icon(
           icon: const Icon(Icons.play_circle_fill, color: Colors.black),
-          label: const Text('OUVRIR LE LECTEUR',
+          label: Text(t('open_player'),
               style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
           style: ElevatedButton.styleFrom(
             backgroundColor: Colors.cyanAccent,
@@ -910,7 +910,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
             Expanded(
               child: ElevatedButton.icon(
                 icon: const Icon(Icons.copy, size: 16),
-                label: const Text('Copier M3U'),
+                label: Text(t('dash_copy_m3u_btn')),
                 style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF13133A),
                     side: const BorderSide(color: Colors.tealAccent, width: 0.8),
@@ -918,7 +918,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: m3u));
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('M3U copié !'), duration: Duration(seconds: 2)),
+                    SnackBar(content: Text(t('dash_m3u_copied')), duration: const Duration(seconds: 2)),
                   );
                 },
               ),
@@ -927,7 +927,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
             Expanded(
               child: ElevatedButton.icon(
                 icon: const Icon(Icons.share, size: 16),
-                label: const Text('Partager'),
+                label: Text(t('share')),
                 style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF13133A),
                     side: const BorderSide(color: Colors.purpleAccent, width: 0.8),

@@ -111,6 +111,8 @@ class ComboScreen extends StatefulWidget {
 }
 
 class _ComboScreenState extends State<ComboScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   List<String> _combos = [];
   String? _fileName;
   int _removedDuplicates = 0;
@@ -140,7 +142,7 @@ class _ComboScreenState extends State<ComboScreen> {
           context: context,
           builder: (ctx) => AlertDialog(
             backgroundColor: Colors.grey[900],
-            title: const Text('⚠ Fichier très volumineux', style: TextStyle(color: Colors.orangeAccent)),
+            title: Text(t('combo_large_file'), style: const TextStyle(color: Colors.orangeAccent)),
             content: Text(
               '${unique.length ~/ 1000}K combos détectés.\n\n'
               'Un scan complet pourrait prendre plusieurs jours et consommer '
@@ -148,11 +150,11 @@ class _ComboScreenState extends State<ComboScreen> {
               style: const TextStyle(color: Colors.white70),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('cancel'))),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.orange[800]),
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Charger quand même'),
+                child: Text(t('combo_load_anyway')),
               ),
             ],
           ),
@@ -215,7 +217,7 @@ class _ComboScreenState extends State<ComboScreen> {
           children: [
             Text('${items.length} identifiant(s) détecté(s)', style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
             const SizedBox(height: 10),
-            const Text('5 premiers :', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            Text(t('combo_preview_first'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
             const SizedBox(height: 4),
             ...preview.map((p) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
@@ -224,11 +226,11 @@ class _ComboScreenState extends State<ComboScreen> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('cancel'))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.green[800]),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Charger'),
+            child: Text(t('load')),
           ),
         ],
       ),
@@ -258,7 +260,7 @@ class _ComboScreenState extends State<ComboScreen> {
     final extracted = M3uExtractor.extract(content);
     if (extracted.isEmpty) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Aucun identifiant trouvé dans ce fichier M3U.')));
+        SnackBar(content: Text(t('combo_no_ids'))));
       return;
     }
     await _showPreviewDialog(extracted, result.files.single.name);
@@ -324,7 +326,6 @@ class _ComboScreenState extends State<ComboScreen> {
 
   @override
   Widget build(BuildContext context) {
-    String t(String key) => Translations.t(widget.language, key);
     return Scaffold(
       backgroundColor: const Color(0xFF0A0A1A),
       appBar: AppBar(
@@ -363,6 +364,7 @@ class _ComboScreenState extends State<ComboScreen> {
               textColor: Colors.amberAccent,
               onTap: () => Navigator.push(context, MaterialPageRoute(
                 builder: (_) => MacGeneratorScreen(
+                  language: widget.language,
                   onMacsLoaded: (macs) {
                     setState(() {
                       _combos = macs;

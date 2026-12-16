@@ -43,6 +43,8 @@ class ProxyScreen extends StatefulWidget {
 }
 
 class _ProxyScreenState extends State<ProxyScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   final _pasteCtrl = TextEditingController();
   final _checkLimitCtrl = TextEditingController(text: '5000');
   final _checker = ProxyChecker();
@@ -230,7 +232,6 @@ class _ProxyScreenState extends State<ProxyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    String t(String key) => Translations.t(widget.language, key);
     final busy = _isScraping || _isChecking;
 
     return GestureDetector(
@@ -263,7 +264,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 const Divider(),
 
                 // ── Vouloir des proxies ? ──────────────────────
-                Text('Voulez-vous utiliser des proxies ?',
+                Text(t('proxy_use_q'),
                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 10),
                 Row(
@@ -287,7 +288,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   const Divider(),
 
                   // ── Sélection des types ────────────────────────
-                  Text('Types de proxies à récupérer :',
+                  Text(t('proxy_types'),
                       style: TextStyle(fontWeight: FontWeight.w600, color: Colors.grey.shade300)),
                   const SizedBox(height: 8),
                   _buildTypeSelector(),
@@ -297,7 +298,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   Row(children: [
                     const Icon(Icons.public, size: 14, color: Colors.purpleAccent),
                     const SizedBox(width: 6),
-                    Text('Pays des proxies :',
+                    Text(t('proxy_countries'),
                         style: TextStyle(fontWeight: FontWeight.w600, color: Colors.grey.shade300)),
                     const SizedBox(width: 8),
                     if (_selectedCountries.isEmpty)
@@ -402,7 +403,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                     Row(children: [
                       const Icon(Icons.tune, size: 14, color: Colors.orangeAccent),
                       const SizedBox(width: 6),
-                      Text('Quantité à vérifier (sur $_proxyCount) :',
+                      Text('${t('proxy_verify_btn')} ($_proxyCount) :',
                           style: const TextStyle(fontSize: 12, color: Colors.grey)),
                     ]),
                     const SizedBox(height: 6),
@@ -425,7 +426,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   if (_proxyCount > 0 && !_isChecking)
                     ElevatedButton.icon(
                       icon: const Icon(Icons.verified_outlined),
-                      label: const Text('Vérifier les proxies (filtrer actifs)'),
+                      label: Text(t('proxy_verify_btn')),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.green[700],
                         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -557,7 +558,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
           Row(children: [
             const Icon(Icons.vpn_lock, color: Colors.blueAccent, size: 15),
             const SizedBox(width: 8),
-            const Text('ÉTAT DES PROXIES', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+            Text(t('proxy_state_header'), style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 13)),
           ]),
           const SizedBox(height: 10),
 
@@ -597,7 +598,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
               Row(children: [
                 Icon(Icons.speed, size: 13, color: latColor),
                 const SizedBox(width: 6),
-                Text('Latence moy. : ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                Text('${t('proxy_avg_latency')} ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
                 Text('${avgLatency}ms',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: latColor, fontFamily: 'monospace')),
               ]),
@@ -609,7 +610,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 final denom = wasChecked ? _checkTotal : total;
                 final pct = denom > 0 ? verified / denom : 0.0;
                 return Row(children: [
-                  Text('Actifs : ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                  Text('${t('proxy_active_count')} ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
                   Text('$verified / $denom',
                       style: const TextStyle(fontSize: 11, color: Colors.white60, fontFamily: 'monospace')),
                   const SizedBox(width: 8),
@@ -637,7 +638,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
               Row(children: [
                 Icon(Icons.arrow_right_alt, size: 13, color: Colors.grey.shade600),
                 const SizedBox(width: 6),
-                Text('Dernier utilisé : ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                Text('${t('proxy_last_used')} ', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
                 Expanded(
                   child: Text(
                     last,
@@ -793,7 +794,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
           Row(children: [
             const Icon(Icons.speed, size: 14, color: Colors.greenAccent),
             const SizedBox(width: 6),
-            const Text('VITESSE DES PROXIES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.greenAccent)),
+            Text(t('proxy_speed_header'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.greenAccent)),
           ]),
           const SizedBox(height: 10),
           Row(children: [
@@ -806,7 +807,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
           const SizedBox(height: 10),
           // Sélecteur de seuil + bouton filtrer
           Row(children: [
-            const Text('Garder : ', style: TextStyle(fontSize: 12, color: Colors.white70)),
+            Text('${t('proxy_keep')} ', style: const TextStyle(fontSize: 12, color: Colors.white70)),
             const SizedBox(width: 6),
             ...[ 500, 1000, 1500 ].map((ms) {
               final sel = _speedThreshold == ms;
@@ -838,7 +839,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
               width: double.infinity,
               child: ElevatedButton.icon(
                 icon: const Icon(Icons.filter_alt, size: 15),
-                label: Text('Garder seulement < $_speedThreshold ms'),
+                label: Text('${t('proxy_keep')} < $_speedThreshold ms'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.green[800],
                   padding: const EdgeInsets.symmetric(vertical: 10),
@@ -972,7 +973,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
             const SizedBox(width: 10),
             const Icon(Icons.verified, color: Colors.greenAccent, size: 13),
             const SizedBox(width: 3),
-            const Text('vérifiés', style: TextStyle(color: Colors.greenAccent, fontSize: 11)),
+            Text(t('proxy_verified'), style: const TextStyle(color: Colors.greenAccent, fontSize: 11)),
           ],
         ],
       ),
@@ -995,7 +996,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
             ),
             TextButton.icon(
               icon: const Icon(Icons.stop, size: 16, color: Colors.redAccent),
-              label: const Text('Annuler', style: TextStyle(color: Colors.redAccent)),
+              label: Text(t('cancel'), style: const TextStyle(color: Colors.redAccent)),
               onPressed: _cancelCheck,
             ),
           ],

@@ -208,11 +208,11 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       setState(() => _proxyRefreshing = true);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Row(children: [
-              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
-              SizedBox(width: 10),
-              Text('🔄 Pool proxies faible — rechargement auto…'),
+              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+              const SizedBox(width: 10),
+              Text(t('dash_proxy_pool_low')),
             ]),
             duration: Duration(seconds: 8),
             backgroundColor: Color(0xFF004D40),
@@ -422,20 +422,20 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final uri = Uri.parse('airplanetoggler://toggle');
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri);
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          duration: Duration(seconds: 2),
-          backgroundColor: Color(0xFFE65100),
-          content: Text('✈ Mode avion basculé'),
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 2),
+          backgroundColor: const Color(0xFFE65100),
+          content: Text(t('dash_airplane_toggled')),
         ));
         return;
       }
     } catch (_) {}
     // AirplaneToggler non installé → ouvrir les paramètres réseau manuellement
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        duration: Duration(seconds: 5),
-        backgroundColor: Color(0xFF5D4037),
-        content: Text('✈ Anti-ban : installez "AirplaneMode Toggle Widget" (Play Store) pour le basculement auto'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 5),
+        backgroundColor: const Color(0xFF5D4037),
+        content: Text(t('dash_airplane_install')),
       ));
       try {
         await launchUrl(
@@ -484,8 +484,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     if (Platform.isWindows)
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Toast Windows', style: TextStyle(color: Colors.white)),
-                        subtitle: const Text('Notification système à chaque hit', style: TextStyle(color: Colors.white38, fontSize: 11)),
+                        title: Text(t('dash_toast_windows'), style: const TextStyle(color: Colors.white)),
+                        subtitle: Text(t('dash_toast_subtitle'), style: const TextStyle(color: Colors.white38, fontSize: 11)),
                         value: NotificationService.windowsToastEnabled,
                         activeThumbColor: Colors.orangeAccent,
                         onChanged: (v) {
@@ -520,7 +520,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     ],
                     const Divider(color: Colors.white24),
                     // Cooldown anti-ban
-                    Text('Cooldown avion (s) :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    Text(t('dash_airplane_cooldown'), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                     Slider(
                       value: _airplaneCooldownSec.toDouble(),
                       min: 10,
@@ -535,7 +535,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                       },
                       onChangeEnd: (_) => _saveSoundPrefs(),
                     ),
-                    Text('Seuil bans avant bascule :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    Text(t('dash_ban_threshold'), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                     Slider(
                       value: _banThresholdBeforeToggle.toDouble(),
                       min: 1,
@@ -551,11 +551,11 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                       onChangeEnd: (_) => _saveSoundPrefs(),
                     ),
                     const Divider(color: Colors.white24),
-                    Text('Son actif :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    Text(t('dash_sound_active'), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                     Text(activeName, style: const TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 12),
                     // ── Preset grid ─────────────────────────────────────────
-                    Text('Sons intégrés :', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                    Text(t('dash_built_in_sounds'), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
@@ -1428,7 +1428,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               ),
               const SizedBox(width: 6),
               Text(
-                _isScanning ? 'EN COURS' : (_hits > 0 ? 'TERMINÉ' : 'ARRÊTÉ'),
+                _isScanning ? t('dash_scan_running') : (_hits > 0 ? t('dash_scan_done') : t('dash_scan_stopped')),
                 style: TextStyle(
                   color: _isScanning ? Colors.greenAccent : Colors.white38,
                   fontSize: 9,
@@ -1460,19 +1460,19 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             IconButton(
               icon: const Icon(Icons.playlist_add_check),
               color: Colors.purpleAccent,
-              tooltip: 'Exporter M3U',
+              tooltip: t('dash_export_m3u'),
               onPressed: _exportM3u,
             ),
             IconButton(
               icon: const Icon(Icons.table_chart),
               color: Colors.amberAccent,
-              tooltip: 'Exporter CSV',
+              tooltip: t('dash_export_csv'),
               onPressed: _exportCsv,
             ),
             IconButton(
               icon: const Icon(Icons.share),
               color: Colors.greenAccent,
-              tooltip: 'Partager les hits',
+              tooltip: t('dash_share_hits'),
               onPressed: _shareHitsFile,
             ),
           ],
@@ -1480,7 +1480,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             IconButton(
               icon: const Icon(Icons.download_for_offline),
               color: Colors.white54,
-              tooltip: 'Exporter log',
+              tooltip: t('dash_export_log'),
               onPressed: _exportFullLog,
             ),
           IconButton(
@@ -1539,7 +1539,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 child: Row(children: [
                   const Icon(Icons.bolt, color: Colors.yellowAccent, size: 16),
                   const SizedBox(width: 6),
-                  const Text('MODE EXTRÊME ACTIF', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1.2)),
+                  Text(t('dash_extreme_active'), style: const TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1.2)),
                   const Spacer(),
                   Text('${widget.threads} threads • timeout 3s', style: const TextStyle(color: Colors.white70, fontSize: 10)),
                 ]),
@@ -1866,7 +1866,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         Row(children: [
           const Icon(Icons.vpn_lock, color: Colors.blueAccent, size: 12),
           const SizedBox(width: 4),
-          const Text('PROXYS', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
+          Text(t('dash_proxies'), style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
           const Spacer(),
           Text('${pm.total} total', style: const TextStyle(color: Colors.white24, fontSize: 9)),
         ]),
@@ -1917,7 +1917,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       Expanded(
         child: OutlinedButton.icon(
           icon: const Icon(Icons.stop_circle_outlined, size: 16),
-          label: const Text('Arrêter', style: TextStyle(fontSize: 12)),
+          label: Text(t('dash_stop'), style: const TextStyle(fontSize: 12)),
           style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent, side: const BorderSide(color: Colors.redAccent), padding: const EdgeInsets.symmetric(vertical: 8)),
           onPressed: _isScanning ? _stopScan : null,
         ),
@@ -1926,7 +1926,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       Expanded(
         child: OutlinedButton.icon(
           icon: const Icon(Icons.refresh, size: 16),
-          label: const Text('Reset', style: TextStyle(fontSize: 12)),
+          label: Text(t('reset'), style: const TextStyle(fontSize: 12)),
           style: OutlinedButton.styleFrom(foregroundColor: Colors.cyanAccent, side: const BorderSide(color: Colors.cyanAccent), padding: const EdgeInsets.symmetric(vertical: 8)),
           onPressed: _resetScan,
         ),
@@ -2076,7 +2076,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                       GestureDetector(
                         onTap: () {
                           Clipboard.setData(ClipboardData(text: hitToken));
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✓ Token copié'), duration: Duration(seconds: 1), backgroundColor: Colors.orange));
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('dash_token_copied')), duration: const Duration(seconds: 1), backgroundColor: Colors.orange));
                         },
                         child: Container(
                           margin: const EdgeInsets.only(bottom: 4),
@@ -2258,14 +2258,14 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             width: 36, height: 4,
             decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 6),
-            child: Text('Actions rapides', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13)),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(t('dash_quick_actions'), style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13)),
           ),
           const Divider(color: Colors.white10, height: 1),
           ListTile(
             leading: const Icon(Icons.copy, color: Colors.cyanAccent, size: 20),
-            title: const Text('Copier les identifiants', style: TextStyle(color: Colors.white, fontSize: 13)),
+            title: Text(t('dash_copy_creds'), style: const TextStyle(color: Colors.white, fontSize: 13)),
             onTap: () {
               final creds = isMag ? (hit['mac'] ?? '') : '${hit['user'] ?? ''}:${hit['pass'] ?? ''}';
               Clipboard.setData(ClipboardData(text: creds.toString()));
@@ -2275,7 +2275,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           ),
           if (m3u.isNotEmpty) ListTile(
             leading: const Icon(Icons.playlist_add_check, color: Colors.purpleAccent, size: 20),
-            title: const Text('Copier URL M3U', style: TextStyle(color: Colors.white, fontSize: 13)),
+            title: Text(t('dash_copy_m3u_url'), style: const TextStyle(color: Colors.white, fontSize: 13)),
             onTap: () {
               Clipboard.setData(ClipboardData(text: m3u));
               Navigator.pop(ctx);
@@ -2284,7 +2284,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           ),
           ListTile(
             leading: const Icon(Icons.play_circle_outline, color: Colors.greenAccent, size: 20),
-            title: const Text('Tester la lecture', style: TextStyle(color: Colors.white, fontSize: 13)),
+            title: Text(t('dash_test_playback'), style: const TextStyle(color: Colors.white, fontSize: 13)),
             onTap: () {
               Navigator.pop(ctx);
               Navigator.push(context, MaterialPageRoute(builder: (_) => PlayerScreen(hit: hit, language: widget.language)));
@@ -2292,7 +2292,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           ),
           ListTile(
             leading: const Icon(Icons.share, color: Colors.orangeAccent, size: 20),
-            title: const Text('Partager ce hit', style: TextStyle(color: Colors.white, fontSize: 13)),
+            title: Text(t('dash_share_hit'), style: const TextStyle(color: Colors.white, fontSize: 13)),
             onTap: () {
               Navigator.pop(ctx);
               final creds = isMag ? (hit['mac'] ?? '') : '${hit['user'] ?? ''}:${hit['pass'] ?? ''}';
@@ -2491,7 +2491,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 const SizedBox(width: 14, height: 14,
                     child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent)),
                 const SizedBox(width: 8),
-                Text('Analyse du serveur en cours...', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                Text(t('dash_analyzing_server'), style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
               ]),
             ),
 
@@ -2670,7 +2670,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
               ),
               const SizedBox(width: 10),
-              Expanded(child: Text('Détail du hit',
+              Expanded(child: Text(t('dash_hit_detail'),
                   style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold))),
             ]),
             const SizedBox(height: 16),
@@ -2691,7 +2691,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 const SizedBox(height: 10),
                 const Divider(color: Colors.white12),
                 const SizedBox(height: 4),
-                Text('Catégories disponibles',
+                Text(t('dash_categories'),
                     style: TextStyle(fontSize: 11, color: Colors.grey.shade500, letterSpacing: 0.5)),
                 const SizedBox(height: 8),
                 if (liveCats.isNotEmpty) _buildCatChips('📺 Live', liveCats.cast<String>(), Colors.cyanAccent),
@@ -2705,7 +2705,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     const SizedBox(height: 8),
                     const Divider(color: Colors.white12),
                     const SizedBox(height: 4),
-                    Text('Pays détectés',
+                    Text(t('dash_countries_detected'),
                         style: TextStyle(fontSize: 11, color: Colors.grey.shade500, letterSpacing: 0.5)),
                     const SizedBox(height: 6),
                     Wrap(
@@ -2736,7 +2736,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               const SizedBox(height: 10),
               const Divider(color: Colors.white12),
               const SizedBox(height: 6),
-              Text('Lien M3U', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+              Text(t('dash_m3u_link'), style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
               const SizedBox(height: 4),
               Container(
                 padding: const EdgeInsets.all(10),
@@ -2752,12 +2752,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 Expanded(
                   child: ElevatedButton.icon(
                     icon: const Icon(Icons.copy, size: 16),
-                    label: const Text('Copier M3U'),
+                    label: Text(t('dash_copy_m3u_btn')),
                     style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: m3u));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('M3U copié !'), duration: Duration(seconds: 2)),
+                        SnackBar(content: Text(t('dash_m3u_copied')), duration: const Duration(seconds: 2)),
                       );
                     },
                   ),
@@ -2766,7 +2766,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 Expanded(
                   child: ElevatedButton.icon(
                     icon: const Icon(Icons.share, size: 16),
-                    label: const Text('Partager'),
+                    label: Text(t('share')),
                     style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
                     onPressed: () => Share.share('$credential\n$m3u'),
                   ),
@@ -2777,8 +2777,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 width: double.infinity,
                 child: ElevatedButton.icon(
                   icon: const Icon(Icons.play_circle_fill, size: 20, color: Colors.black),
-                  label: const Text('OUVRIR LE LECTEUR',
-                      style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
+                  label: Text(t('open_player'),
+                      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.cyanAccent,
                     padding: const EdgeInsets.symmetric(vertical: 14),

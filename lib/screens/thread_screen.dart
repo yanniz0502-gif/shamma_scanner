@@ -43,6 +43,8 @@ class ThreadScreen extends StatefulWidget {
 }
 
 class _ThreadScreenState extends State<ThreadScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   int _threads = 10;
   int _timeout = 12;
   int _retries = 1;
@@ -83,7 +85,6 @@ class _ThreadScreenState extends State<ThreadScreen> {
   }
 
   Future<void> _showTelegramDialog() async {
-    String t(String key) => Translations.t(widget.language, key);
     await showDialog(
       context: context,
       builder: (dialogContext) {
@@ -149,7 +150,6 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   @override
   Widget build(BuildContext context) {
-    String t(String key) => Translations.t(widget.language, key);
     final combos = widget.combos;
     final preview = combos.take(5).toList();
     final typeColor = widget.serverType == 'xtream'
@@ -201,7 +201,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   Row(children: [
                     const Icon(Icons.list_alt, color: Colors.deepPurpleAccent, size: 16),
                     const SizedBox(width: 8),
-                    const Text('RÉSUMÉ COMBOS', style: TextStyle(color: Colors.deepPurpleAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+                    Text(t('th_combos_summary'), style: const TextStyle(color: Colors.deepPurpleAccent, fontWeight: FontWeight.bold, fontSize: 13)),
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -328,7 +328,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
             Row(children: [
               const Icon(Icons.timer_outlined, color: Colors.orangeAccent, size: 14),
               const SizedBox(width: 6),
-              Text('Timeout réseau', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              Text(t('th_timeout'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               const Spacer(),
               Text('${_timeout}s', style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold, fontSize: 15)),
             ]),
@@ -353,7 +353,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
             Row(children: [
               const Icon(Icons.replay_outlined, color: Colors.purpleAccent, size: 14),
               const SizedBox(width: 6),
-              Text('Retries par T/O', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              Text(t('th_retries'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               const Spacer(),
               Text('×$_retries', style: const TextStyle(color: Colors.purpleAccent, fontWeight: FontWeight.bold, fontSize: 15)),
             ]),
@@ -638,7 +638,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 child: ElevatedButton.icon(
                   onPressed: _launchExtreme,
                   icon: const Icon(Icons.bolt, color: Colors.yellowAccent),
-                  label: const Text('EXTRÊME', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.1)),
+                  label: Text(t('th_extreme_btn'), style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.1)),
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.all(16),
                     backgroundColor: const Color(0xFF8B0000),
@@ -679,7 +679,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
               const SizedBox(height: 14),
               const Text('🧠 Smart Scan', style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
-              const Text('Analyse de la latence serveur…', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              Text(t('th_analyzing_latency'), style: const TextStyle(color: Colors.white54, fontSize: 12)),
             ]),
           );
         },
@@ -726,18 +726,18 @@ class _ThreadScreenState extends State<ThreadScreen> {
         builder: (ctx, setLocal) => AlertDialog(
           backgroundColor: const Color(0xFF0D1A2A),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          title: const Row(children: [
-            Icon(Icons.bolt, color: Colors.yellowAccent, size: 20),
-            SizedBox(width: 8),
-            Text('Mode EXTRÊME', style: TextStyle(color: Colors.yellowAccent, fontSize: 16, fontWeight: FontWeight.bold)),
+          title: Row(children: [
+            const Icon(Icons.bolt, color: Colors.yellowAccent, size: 20),
+            const SizedBox(width: 8),
+            Text(t('th_extreme_mode'), style: const TextStyle(color: Colors.yellowAccent, fontSize: 16, fontWeight: FontWeight.bold)),
           ]),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Sans proxy · timeout 3 s · pas de vérification', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            Text(t('th_extreme_desc'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
             const SizedBox(height: 20),
             Row(children: [
               const Icon(Icons.tune, size: 14, color: Colors.orangeAccent),
               const SizedBox(width: 6),
-              const Text('Threads simultanés :', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(t('th_threads_count'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const Spacer(),
               Text('$xThreads', style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold, fontSize: 16, fontFamily: 'monospace')),
             ]),
@@ -757,11 +757,11 @@ class _ThreadScreenState extends State<ThreadScreen> {
             ),
           ]),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler', style: TextStyle(color: Colors.white38))),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('cancel'), style: const TextStyle(color: Colors.white38))),
             ElevatedButton.icon(
               onPressed: () => Navigator.pop(ctx, true),
               icon: const Icon(Icons.bolt, size: 16, color: Colors.yellowAccent),
-              label: const Text('Lancer', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold)),
+              label: Text(t('launch'), style: const TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold)),
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B0000)),
             ),
           ],

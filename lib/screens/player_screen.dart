@@ -913,6 +913,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       builder: (_) => _EnrichedVodSheet(
         item: item,
         serverInfo: info,
+        language: widget.language,
         onPlay: () { Navigator.pop(context); onPlay(); },
       ),
     );
@@ -926,6 +927,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       builder: (_) => _EnrichedSeriesSheet(
         item: item,
         serverInfo: info,
+        language: widget.language,
         onPlayEpisode: (epId, ext, epTitle) {
           Navigator.pop(context);
           _playUrl(_xtream!.seriesUrl(epId, ext), epTitle, live: false);
@@ -1179,10 +1181,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                 if (_reconnecting)
                   Container(
                     color: Colors.black.withValues(alpha: 0.72),
-                    child: const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 2),
-                      SizedBox(height: 10),
-                      Text('🔄 Reconnexion...', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 2),
+                      const SizedBox(height: 10),
+                      Text(t('pl_reconnecting'), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
                     ])),
                   ),
                 // Overlay EPG en bas de la vidéo (mode normal)
@@ -1468,10 +1470,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (_reconnecting)
           Container(
             color: Colors.black.withValues(alpha: 0.72),
-            child: const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-              CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 2),
-              SizedBox(height: 12),
-              Text('🔄 Reconnexion...', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
+            child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const CircularProgressIndicator(color: Colors.cyanAccent, strokeWidth: 2),
+              const SizedBox(height: 12),
+              Text(t('pl_reconnecting'), style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
             ])),
           ),
       ]),
@@ -1733,9 +1735,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.star_border, color: Colors.amber.withValues(alpha: 0.4), size: 56),
           const SizedBox(height: 12),
-          const Text('Aucun favori', style: TextStyle(color: Colors.white54, fontSize: 15)),
+          Text(t('pl_no_favorites'), style: const TextStyle(color: Colors.white54, fontSize: 15)),
           const SizedBox(height: 6),
-          const Text('Appuie sur ⭐ dans la liste Live\npour ajouter une chaîne.',
+          Text(t('pl_no_favorites_hint'),
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white38, fontSize: 12)),
         ]),
@@ -1939,12 +1941,15 @@ class _EnrichedVodSheet extends StatefulWidget {
   final Map item;
   final Map? serverInfo;
   final VoidCallback onPlay;
-  const _EnrichedVodSheet({required this.item, this.serverInfo, required this.onPlay});
+  final String language;
+  const _EnrichedVodSheet({required this.item, this.serverInfo, required this.onPlay, required this.language});
   @override
   State<_EnrichedVodSheet> createState() => _EnrichedVodSheetState();
 }
 
 class _EnrichedVodSheetState extends State<_EnrichedVodSheet> {
+  String t(String key) => Translations.t(widget.language, key);
+
   TmdbFullDetails? _tmdb;
   bool _tmdbLoading = true;
 
@@ -2068,7 +2073,7 @@ class _EnrichedVodSheetState extends State<_EnrichedVodSheet> {
                 ]),
                 if (overview.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  const Text('SYNOPSIS', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  Text(t('synopsis'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
                   const SizedBox(height: 6),
                   Text(overview, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5)),
                 ],
@@ -2077,13 +2082,13 @@ class _EnrichedVodSheetState extends State<_EnrichedVodSheet> {
                   Row(children: [
                     const Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 14),
                     const SizedBox(width: 6),
-                    Expanded(child: Text('Réalisateur : $director',
+                    Expanded(child: Text('${t('pl_director_lbl')} $director',
                         style: const TextStyle(color: Colors.white54, fontSize: 12))),
                   ]),
                 ],
                 if (cast.isNotEmpty || _tmdbLoading) ...[
                   const SizedBox(height: 14),
-                  const Text('CASTING', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  Text(t('casting'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
                   const SizedBox(height: 8),
                   if (_tmdbLoading)
                     const Center(child: Padding(
@@ -2114,7 +2119,7 @@ class _EnrichedVodSheetState extends State<_EnrichedVodSheet> {
                 const SizedBox(height: 18),
                 ElevatedButton.icon(
                   icon: const Icon(Icons.play_arrow_rounded, color: Colors.black),
-                  label: const Text('REGARDER',
+                  label: Text(t('watch_btn'),
                       style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.cyanAccent,
@@ -2140,12 +2145,15 @@ class _EnrichedSeriesSheet extends StatefulWidget {
   final Map item;
   final Map? serverInfo;
   final _PlayEpisodeFn onPlayEpisode;
-  const _EnrichedSeriesSheet({required this.item, this.serverInfo, required this.onPlayEpisode});
+  final String language;
+  const _EnrichedSeriesSheet({required this.item, this.serverInfo, required this.onPlayEpisode, required this.language});
   @override
   State<_EnrichedSeriesSheet> createState() => _EnrichedSeriesSheetState();
 }
 
 class _EnrichedSeriesSheetState extends State<_EnrichedSeriesSheet> {
+  String t(String key) => Translations.t(widget.language, key);
+
   TmdbFullDetails? _tmdb;
   bool _tmdbLoading = true;
 
@@ -2262,7 +2270,7 @@ class _EnrichedSeriesSheetState extends State<_EnrichedSeriesSheet> {
                 ]),
                 if (overview.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  const Text('SYNOPSIS', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  Text(t('synopsis'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
                   const SizedBox(height: 6),
                   Text(overview,
                       style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
@@ -2270,7 +2278,7 @@ class _EnrichedSeriesSheetState extends State<_EnrichedSeriesSheet> {
                 ],
                 if (cast.isNotEmpty || _tmdbLoading) ...[
                   const SizedBox(height: 12),
-                  const Text('CASTING', style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
+                  Text(t('casting'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
                   const SizedBox(height: 8),
                   if (_tmdbLoading)
                     const Center(child: Padding(
@@ -2294,16 +2302,16 @@ class _EnrichedSeriesSheetState extends State<_EnrichedSeriesSheet> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Row(children: [
-                const Text('ÉPISODES',
+                Text(t('pl_episodes'),
                     style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 1.0)),
                 const SizedBox(width: 10),
                 Expanded(child: Container(height: 1, color: Colors.white12)),
               ]),
             ),
             if (episodes.isEmpty)
-              const Center(child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Text('Aucun épisode trouvé', style: TextStyle(color: Colors.grey)),
+              Center(child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(t('pl_no_episodes_pl'), style: const TextStyle(color: Colors.grey)),
               )),
             ...(() {
               final sorted = episodes.entries.toList()
@@ -2318,7 +2326,7 @@ class _EnrichedSeriesSheetState extends State<_EnrichedSeriesSheet> {
                 return Theme(
                   data: ThemeData(dividerColor: Colors.transparent, colorScheme: const ColorScheme.dark()),
                   child: ExpansionTile(
-                    title: Text('Saison $seasonNum',
+                    title: Text('${t('pl_season')} $seasonNum',
                         style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 14)),
                     iconColor: Colors.cyanAccent,
                     collapsedIconColor: Colors.grey,

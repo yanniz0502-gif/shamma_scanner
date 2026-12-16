@@ -181,10 +181,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white70, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Row(children: [
-          Icon(Icons.settings, color: Colors.cyanAccent, size: 20),
-          SizedBox(width: 10),
-          Text('Settings', style: TextStyle(
+        title: Row(children: [
+          const Icon(Icons.settings, color: Colors.cyanAccent, size: 20),
+          const SizedBox(width: 10),
+          Text(t('settings_title'), style: const TextStyle(
             color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18,
             letterSpacing: 0.5,
           )),
@@ -192,7 +192,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: _reset,
-            child: const Text('Reset', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            child: Text(t('settings_reset'), style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
           ),
         ],
         bottom: const PreferredSize(
@@ -251,7 +251,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 controller: _nameCtrl,
                 style: const TextStyle(color: Colors.white, fontSize: 14),
                 decoration: InputDecoration(
-                  hintText: 'Ex: Papy Gogo',
+                  hintText: t('settings_name_hint'),
                   hintStyle: const TextStyle(color: Colors.white38),
                   filled: true,
                   fillColor: const Color(0xFF0d0d20),
@@ -292,12 +292,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Expanded(child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Stealth Mode', style: TextStyle(
+                    Text(t('stealth_mode'), style: TextStyle(
                       color: _stealth ? Colors.greenAccent : Colors.white,
                       fontWeight: FontWeight.w600,
                     )),
-                    const Text('Header rotation + jitter delay',
-                      style: TextStyle(color: Colors.white38, fontSize: 11)),
+                    Text(t('stealth_mode_sub'),
+                      style: const TextStyle(color: Colors.white38, fontSize: 11)),
                   ],
                 )),
                 _badgeText(_stealth ? 'Active' : 'Off',
@@ -345,12 +345,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Icon(Icons.shield_outlined,
                   color: _antiBan ? Colors.cyanAccent : Colors.white38, size: 20),
                 const SizedBox(width: 12),
-                const Expanded(child: Column(
+                Expanded(child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Anti-Ban', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                    Text('Ban detection + smart recovery',
-                      style: TextStyle(color: Colors.white38, fontSize: 11)),
+                    Text(t('anti_ban'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    Text(t('anti_ban_sub'),
+                      style: const TextStyle(color: Colors.white38, fontSize: 11)),
                   ],
                 )),
                 Switch(

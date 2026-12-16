@@ -183,10 +183,10 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF0d0d1f),
         iconTheme: const IconThemeData(color: Colors.white70),
-        title: const Row(children: [
-          Icon(Icons.blur_on, color: Colors.cyanAccent, size: 20),
-          SizedBox(width: 8),
-          Text('Multi-Scan', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Row(children: [
+          const Icon(Icons.blur_on, color: Colors.cyanAccent, size: 20),
+          const SizedBox(width: 8),
+          Text(t('multi_scan_title'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
       ),
       body: LayoutBuilder(builder: (ctx, c) {

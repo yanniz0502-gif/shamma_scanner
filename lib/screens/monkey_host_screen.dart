@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/server_info_service.dart';
 import '../services/scanner_service.dart';
+import '../services/translations.dart';
 
 class MonkeyHostScreen extends StatefulWidget {
   final String serverUrl;
@@ -21,6 +22,8 @@ class MonkeyHostScreen extends StatefulWidget {
 
 class _MonkeyHostScreenState extends State<MonkeyHostScreen>
     with TickerProviderStateMixin {
+  String t(String key) => Translations.t(widget.language, key);
+
   // ── État de l'analyse ────────────────────────────────────────────────────
   int _step = 0;           // 0 = pas commencé, 1/2/3 = étape en cours, 4 = done
   bool _failed = false;
@@ -115,11 +118,11 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
           icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white70, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Row(children: [
-          Icon(Icons.radar, color: Colors.cyanAccent, size: 22),
-          SizedBox(width: 10),
-          Text('Panel Probe',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
+        title: Row(children: [
+          const Icon(Icons.radar, color: Colors.cyanAccent, size: 22),
+          const SizedBox(width: 10),
+          Text(t('probe_title'),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
         ]),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
@@ -246,11 +249,11 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
       borderRadius: BorderRadius.circular(10),
       border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
     ),
-    child: const Row(children: [
-      Icon(Icons.error_outline, color: Colors.redAccent),
-      SizedBox(width: 10),
-      Expanded(child: Text('Serveur inaccessible ou timeout.',
-          style: TextStyle(color: Colors.redAccent))),
+    child: Row(children: [
+      const Icon(Icons.error_outline, color: Colors.redAccent),
+      const SizedBox(width: 10),
+      Expanded(child: Text(t('probe_unreachable'),
+          style: const TextStyle(color: Colors.redAccent))),
     ]),
   );
 
@@ -321,11 +324,11 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
               style: const TextStyle(color: Colors.cyanAccent, fontSize: 11,
                   fontFamily: 'monospace'))),
         if (info.portalVersion.isNotEmpty)
-          _infoRow('Version', Text('v${info.portalVersion}', style: _valStyle)),
+          _infoRow(t('probe_version'), Text('v${info.portalVersion}', style: _valStyle)),
         if (info.xtreamVersion != null)
           _infoRow('API version', Text(info.xtreamVersion!, style: _valStyle)),
         if (info.activeCons != null)
-          _infoRow('Connexions', Text('${info.activeCons} / ${info.maxCons}',
+          _infoRow(t('probe_connections'), Text('${info.activeCons} / ${info.maxCons}',
               style: _valStyle)),
       ]),
     );
@@ -352,7 +355,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
           child: Row(children: [
             const Icon(Icons.auto_awesome, color: Colors.greenAccent, size: 15),
             const SizedBox(width: 8),
-            Text('Configuration détectée : ${suggested == 'mag' ? 'MAG / Stalker' : 'Xtream'}',
+            Text('${t('probe_config_detected')} ${suggested == 'mag' ? 'MAG / Stalker' : 'Xtream'}',
                 style: const TextStyle(color: Colors.greenAccent, fontSize: 12,
                     fontWeight: FontWeight.bold)),
           ]),

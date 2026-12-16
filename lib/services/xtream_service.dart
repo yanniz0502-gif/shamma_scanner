@@ -3,34 +3,95 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
+// Pool d'UAs Xtream/IPTV — identique à celui de ScannerService.
+const _xtreamUas = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+  "TiviMate/4.7.0 (Linux;Android 11; AndroidTV) ExoPlayerLib/2.17.1",
+  "TiviMate/4.6.0 (Linux;Android 10; Shield) ExoPlayerLib/2.16.1",
+  "IPTVSmartersPlayer/3.1.5 (Linux;Android 9)",
+  "XCIPTV/4.0.0 (Linux;Android 11)",
+  "Duplex IPTV/7.5.5 (Linux;Android 10)",
+  "Kodi/20.2 (Windows; Windows 10; Desktop; rv:99.0) gecko/20100101 Firefox/99.0 Kodi/20.2",
+  "VLC/3.0.21 LibVLC/3.0.21",
+  "OTT Navigator/1.7.1.6 (Linux;Android 12) VLC/3.0.18",
+  "ExoPlayerLib/2.18.5",
+  "okhttp/4.11.0",
+];
+
+String _randomXtreamUa() => _xtreamUas[DateTime.now().microsecond % _xtreamUas.length];
+
 class XtreamService {
   final String base;
   final String user;
   final String pass;
   late final Dio _dio;
 
-  XtreamService({required String base, required this.user, required this.pass})
-      : base = base.endsWith('/c') ? base.substring(0, base.length - 2) : base {
+  XtreamService({
+    required String base,
+    required this.user,
+    required this.pass,
+    Map<String, String>? proxy,
+  }) : base = base.endsWith('/c') ? base.substring(0, base.length - 2) : base {
     _dio = Dio(BaseOptions(
       connectTimeout: const Duration(seconds: 15),
       receiveTimeout: const Duration(seconds: 25),
       responseType: ResponseType.plain,
       validateStatus: (s) => s != null && s < 600,
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 12; SM-G991B) AppleWebKit/537.36',
+        'User-Agent': _randomXtreamUa(),
       },
     ));
-    // Bypass SSL : certains portails utilisent des certificats auto-signés
     _dio.httpClientAdapter = IOHttpClientAdapter(
-      createHttpClient: () =>
-          HttpClient()..badCertificateCallback = (_, __, ___) => true,
+      createHttpClient: () {
+        final client = HttpClient()..badCertificateCallback = (_, __, ___) => true;
+        if (proxy != null && proxy.containsKey('http')) {
+          final raw = proxy['http']!;
+          final pp = _parseProxy(raw);
+          if (pp != null) {
+            client.findProxy = (_) => 'PROXY ${pp['host']}:${pp['port']}';
+            if (pp['user'] != null && pp['pass'] != null) {
+              client.addProxyCredentials(
+                pp['host']!, int.parse(pp['port']!), '',
+                HttpClientBasicCredentials(pp['user']!, pp['pass']!),
+              );
+            }
+          }
+        }
+        return client;
+      },
     );
+  }
+
+  static Map<String, String>? _parseProxy(String raw) {
+    var p = raw.trim().replaceFirst(RegExp(r'^https?://'), '');
+    if (p.isEmpty) return null;
+    String? user, pass, hostPort;
+    if (p.contains('@')) {
+      final at = p.split('@');
+      final cred = at[0].split(':');
+      if (cred.length >= 2) { user = cred[0]; pass = cred.sublist(1).join(':'); }
+      hostPort = at.sublist(1).join('@');
+    } else {
+      final parts = p.split(':');
+      if (parts.length >= 4) {
+        hostPort = '${parts[0]}:${parts[1]}';
+        user = parts[2]; pass = parts.sublist(3).join(':');
+      } else {
+        hostPort = p;
+      }
+    }
+    final hp = hostPort.split(':');
+    if (hp.length < 2) return null;
+    return {'host': hp[0], 'port': hp[1], if (user != null) 'user': user, if (pass != null) 'pass': pass};
   }
 
   String get _auth =>
       'username=${Uri.encodeComponent(user)}&password=${Uri.encodeComponent(pass)}';
 
   Future<dynamic> _get(String action, {String? extra}) async {
+    // Rotate UA per request to avoid fingerprinting
+    _dio.options.headers['User-Agent'] = _randomXtreamUa();
     final url =
         '$base/player_api.php?$_auth&action=$action${extra != null ? '&$extra' : ''}';
     try {

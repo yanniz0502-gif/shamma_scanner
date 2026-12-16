@@ -91,6 +91,8 @@ class SourceScreen extends StatefulWidget {
 }
 
 class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderStateMixin {
+  String t(String key) => Translations.t(widget.language, key);
+
   late final AnimationController _radarAnim = AnimationController(
     vsync: this, duration: const Duration(seconds: 4),
   )..repeat();
@@ -148,7 +150,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               child: Row(children: [
                 const Icon(Icons.storage, color: Colors.cyanAccent, size: 16),
                 const SizedBox(width: 8),
-                Text('Serveurs connus (${kKnownServers.length})',
+                Text('${t('src_known_servers')} (${kKnownServers.length})',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
                 const Spacer(),
                 IconButton(icon: const Icon(Icons.close, color: Colors.white38, size: 18),
@@ -162,7 +164,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 autofocus: true,
                 style: const TextStyle(fontSize: 13, color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: 'Rechercher…',
+                  hintText: t('src_search_hint'),
                   hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
                   prefixIcon: const Icon(Icons.search, color: Colors.white38, size: 16),
                   filled: true,
@@ -275,7 +277,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
           subject: 'Shamma Scanner — Favoris');
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Export échoué : $e')));
+        SnackBar(content: Text('${t('src_export_failed')} $e')));
     }
   }
 
@@ -296,10 +298,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       await _saveFavorites();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(backgroundColor: Colors.green[800],
-            content: Text('✓ ${list.length} favoris importés')));
+            content: Text('✓ ${list.length} ${t('src_favorites_imported')}')));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Import échoué : $e')));
+        SnackBar(content: Text('${t('src_import_failed')} $e')));
     }
   }
 
@@ -340,7 +342,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     await _saveFavorites();
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       backgroundColor: Colors.green[800],
-      content: Text('✓ ${_favorites.length} favoris testés'),
+      content: Text('✓ ${_favorites.length} ${t('src_favorites_tested')}'),
       duration: const Duration(seconds: 2),
     ));
   }
@@ -349,7 +351,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     final url = existing?.url ?? _serverCtrl.text.trim();
     if (url.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Entrez d\'abord un URL de serveur.')));
+          SnackBar(content: Text(t('src_enter_server_first'))));
       return;
     }
     final nameCtrl = TextEditingController(
@@ -364,12 +366,12 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: Text(existing == null ? '⭐ Ajouter un favori' : '✏️ Modifier le favori'),
+          title: Text(existing == null ? t('src_add_fav') : t('src_edit_fav')),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextField(
                 controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Nom', border: OutlineInputBorder()),
+                decoration: InputDecoration(labelText: t('src_lbl_name'), border: const OutlineInputBorder()),
               ),
               const SizedBox(height: 10),
               Text(url, style: const TextStyle(fontSize: 11, color: Colors.grey),
@@ -377,7 +379,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 value: type,
-                decoration: const InputDecoration(labelText: 'Type', border: OutlineInputBorder()),
+                decoration: InputDecoration(labelText: t('lbl_type'), border: const OutlineInputBorder()),
                 items: const [
                   DropdownMenuItem(value: 'auto',    child: Text('Auto')),
                   DropdownMenuItem(value: 'stalker', child: Text('STALKER / MAG')),
@@ -387,8 +389,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               ),
               const SizedBox(height: 10),
               TextField(
-                decoration: const InputDecoration(
-                    labelText: 'Code pays (ex: FR)', border: OutlineInputBorder()),
+                decoration: InputDecoration(
+                    labelText: t('src_lbl_country_code'), border: const OutlineInputBorder()),
                 controller: TextEditingController(text: cc),
                 onChanged: (v) => cc = v.trim().toUpperCase(),
               ),
@@ -414,7 +416,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             ]),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(t('cancel'))),
             ElevatedButton(
               onPressed: () {
                 final fav = FavoriteServer(
@@ -439,7 +441,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 _saveFavorites();
                 Navigator.pop(ctx);
               },
-              child: const Text('Sauvegarder'),
+              child: Text(t('save')),
             ),
           ],
         ),
@@ -601,17 +603,17 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       showDialog(
         context: context,
         builder: (dialogCtx) => AlertDialog(
-          title: const Text('Serveur injoignable en direct'),
+          title: Text(t('src_server_unreachable_title')),
           content: const Text(
             'Le test n\'a pas pu joindre le serveur directement.\n'
             'Cela arrive souvent avec les portails qui n\'acceptent que le proxy.\n\n'
             'Tu peux quand même lancer le scan.',
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('Annuler')),
+            TextButton(onPressed: () => Navigator.pop(dialogCtx), child: Text(t('cancel'))),
             TextButton(
               onPressed: () { Navigator.pop(dialogCtx); goToScan(); },
-              child: const Text('Continuer quand même'),
+              child: Text(t('src_continue_anyway')),
             ),
           ],
         ),
@@ -666,26 +668,26 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     overflow: TextOverflow.ellipsis)),
                   TextButton(
                     onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Fermer', style: TextStyle(color: Colors.white38, fontSize: 11)),
+                    child: Text(t('close'), style: const TextStyle(color: Colors.white38, fontSize: 11)),
                   ),
                 ]),
                 const SizedBox(height: 10),
 
                 if (loading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      CircularProgressIndicator(color: Colors.tealAccent, strokeWidth: 2),
-                      SizedBox(height: 10),
-                      Text('Analyse en cours...', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                      const CircularProgressIndicator(color: Colors.tealAccent, strokeWidth: 2),
+                      const SizedBox(height: 10),
+                      Text(t('us_analyzing'), style: const TextStyle(color: Colors.white54, fontSize: 12)),
                     ]),
                   )
                 else if (info != null)
                   _buildServerInfoPanel(info!)
                 else
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text('Impossible d\'analyser le serveur.', style: TextStyle(color: Colors.orangeAccent)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(t('us_error_analyzing'), style: const TextStyle(color: Colors.orangeAccent)),
                   ),
 
                 const SizedBox(height: 14),
@@ -693,7 +695,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     icon: const Icon(Icons.search, size: 16),
-                    label: const Text('LANCER LE SCAN', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+                    label: Text(t('launch_scan'), style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.8)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.cyanAccent,
                       foregroundColor: Colors.black87,
@@ -779,7 +781,6 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    String t(String key) => Translations.t(widget.language, key);
     final serverFilled = _serverCtrl.text.trim().isNotEmpty;
 
     return GestureDetector(
@@ -793,7 +794,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               icon: const Icon(Icons.memory, color: Colors.amberAccent),
               tooltip: 'MAC Generator',
               onPressed: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const MacGeneratorScreen(),
+                builder: (_) => MacGeneratorScreen(language: widget.language),
               )),
             ),
             IconButton(
@@ -802,8 +803,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               onPressed: () {
                 final url = _serverCtrl.text.trim();
                 if (url.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Entre d\'abord une URL serveur'),
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(t('src_enter_url_first')),
                     duration: Duration(seconds: 2),
                   ));
                   return;
@@ -900,16 +901,16 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                         Container(width: 6, height: 6,
                           decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.greenAccent)),
                         const SizedBox(width: 5),
-                        const Text('ACTIF', style: TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                        Text(t('src_active'), style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
                       ]),
                     ),
                   ]),
                 ),
 
                 // ── Outils exclusifs ──────────────────────────────────────────
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text('OUTILS EXCLUSIFS', style: TextStyle(color: Colors.white30, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(t('src_exclusive_tools'), style: const TextStyle(color: Colors.white30, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
                 ),
 
                 _toolCard(
@@ -1003,7 +1004,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   onTap: () {
                     _unfocus();
                     Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => const ExtractorScreen(),
+                      builder: (_) => ExtractorScreen(language: widget.language),
                     ));
                   },
                 ),
@@ -1016,10 +1017,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 const Divider(height: 32),
 
                 // ── Section 1 : Saisie manuelle ───────────────
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text('SAISIE MANUELLE',
-                      style: TextStyle(color: Colors.white30, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(t('manual_entry'),
+                      style: const TextStyle(color: Colors.white30, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
                 ),
 
                 // ── Carte TARGET // SERVER ─────────────────────
@@ -1088,7 +1089,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                             suffixIcon: IconButton(
                               icon: const Icon(Icons.storage_outlined, color: Colors.cyanAccent, size: 18),
-                              tooltip: 'Serveurs connus',
+                              tooltip: t('src_known_servers'),
                               onPressed: _showKnownServers,
                             ),
                           ),
@@ -1104,7 +1105,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                           focusNode: _nameFocus,
                           style: const TextStyle(fontSize: 13),
                           decoration: InputDecoration(
-                            labelText: 'Nom du Scanner',
+                            labelText: t('src_scanner_name'),
                             labelStyle: const TextStyle(fontSize: 12, color: Colors.white38),
                             filled: true,
                             fillColor: Colors.white.withValues(alpha: 0.04),
@@ -1209,9 +1210,9 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                                   const SizedBox(width: 10, height: 10,
                                       child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.orangeAccent)),
                                   const SizedBox(width: 6),
-                                  const Text('Annuler', style: TextStyle(fontSize: 13, color: Colors.orangeAccent)),
+                                  Text(t('cancel'), style: const TextStyle(fontSize: 13, color: Colors.orangeAccent)),
                                 ] else
-                                  const Text('Analyser', style: TextStyle(fontSize: 13)),
+                                  Text(t('analyze'), style: const TextStyle(fontSize: 13)),
                               ]),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: _isAnalyzing ? Colors.orangeAccent : Colors.cyanAccent,
@@ -1251,7 +1252,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                           OutlinedButton.icon(
                             onPressed: _goDirectTest,
                             icon: const Icon(Icons.flash_on, size: 17),
-                            label: const Text('Tester directement (Xtream)', style: TextStyle(fontSize: 13)),
+                            label: Text(t('src_test_direct_xtream'), style: const TextStyle(fontSize: 13)),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: Colors.orangeAccent,
                               side: BorderSide(color: Colors.orangeAccent.withValues(alpha: 0.5)),
@@ -1299,12 +1300,12 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             child: Row(children: [
               const Icon(Icons.star, color: Colors.amber, size: 16),
               const SizedBox(width: 6),
-              Text('FAVORIS (${_favorites.length})',
+              Text('${t('src_favorites')} (${_favorites.length})',
                   style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 13)),
               const Spacer(),
               // Export
               IconButton(
-                tooltip: 'Exporter (JSON)',
+                tooltip: t('src_export_json'),
                 icon: const Icon(Icons.upload_outlined, size: 18, color: Colors.white54),
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
@@ -1312,7 +1313,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               ),
               // Import
               IconButton(
-                tooltip: 'Importer (JSON)',
+                tooltip: t('src_import_json'),
                 icon: const Icon(Icons.download_outlined, size: 18, color: Colors.white54),
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
@@ -1320,7 +1321,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               ),
               // Tester tous
               IconButton(
-                tooltip: 'Tester tous les favoris',
+                tooltip: t('src_test_all_favs'),
                 icon: const Icon(Icons.science_outlined, size: 18, color: Colors.cyanAccent),
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
@@ -1336,10 +1337,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.add, size: 14, color: Colors.amber),
-                    SizedBox(width: 3),
-                    Text('Ajouter', style: TextStyle(color: Colors.amber, fontSize: 11, fontWeight: FontWeight.bold)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.add, size: 14, color: Colors.amber),
+                    const SizedBox(width: 3),
+                    Text(t('add'), style: const TextStyle(color: Colors.amber, fontSize: 11, fontWeight: FontWeight.bold)),
                   ]),
                 ),
               ),
@@ -1352,10 +1353,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         // Corps expansible
         if (_favExpanded) ...[
           if (_favorites.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Text('Aucun favori. Entrez un serveur et appuyez sur + Ajouter.',
-                  style: TextStyle(color: Colors.white38, fontSize: 12)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Text(t('src_no_favorites'),
+                  style: const TextStyle(color: Colors.white38, fontSize: 12)),
             )
           else
             ListView.separated(
@@ -1525,8 +1526,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             child: Row(children: [
               const Icon(Icons.radar, color: Colors.tealAccent, size: 18),
               const SizedBox(width: 8),
-              const Text('ANALYSE DU SERVEUR',
-                  style: TextStyle(color: Colors.tealAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+              Text(t('server_analysis'),
+                  style: const TextStyle(color: Colors.tealAccent, fontWeight: FontWeight.bold, fontSize: 13)),
               const Spacer(),
               // Badge ACTIF / INACTIF
               Container(
@@ -1556,39 +1557,39 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               children: [
                 // Réseau
                 _infoRow(Icons.router, 'IP', info.ip, Colors.cyanAccent),
-                _infoRow(Icons.speed, 'Latence',
+                _infoRow(Icons.speed, t('info_latency'),
                     info.latencyMs >= 0 ? '${info.latencyMs} ms' : 'N/A', latColor),
-                _infoRow(Icons.dns, 'Serveur HTTP', info.serverSoftware, Colors.white70),
+                _infoRow(Icons.dns, t('info_http_server'), info.serverSoftware, Colors.white70),
                 if (info.httpStatus > 0)
-                  _infoRow(Icons.http, 'Code HTTP', '${info.httpStatus}', httpColor),
+                  _infoRow(Icons.http, t('info_http_code'), '${info.httpStatus}', httpColor),
                 if (info.openPorts.isNotEmpty)
-                  _infoRow(Icons.settings_ethernet, 'Ports ouverts',
+                  _infoRow(Icons.settings_ethernet, t('info_open_ports'),
                       info.openPorts.join('  •  '), Colors.greenAccent),
 
                 const Divider(height: 20, color: Colors.white12),
 
                 // Géo
-                _infoRow(Icons.flag, 'Pays',
+                _infoRow(Icons.flag, t('info_country'),
                     '$flag  ${info.country} (${info.countryCode})', Colors.white),
-                _infoRow(Icons.location_city, 'Ville',
+                _infoRow(Icons.location_city, t('info_city'),
                     '${info.city}, ${info.region}', Colors.white70),
-                _infoRow(Icons.business, 'FAI', info.isp, Colors.white60),
+                _infoRow(Icons.business, t('info_isp'), info.isp, Colors.white60),
                 if (info.org != info.isp && info.org != '?')
-                  _infoRow(Icons.corporate_fare, 'Organisation', info.org, Colors.white54),
-                _infoRow(Icons.access_time, 'Fuseau', info.timezone, Colors.white54),
+                  _infoRow(Icons.corporate_fare, t('info_org'), info.org, Colors.white54),
+                _infoRow(Icons.access_time, t('info_timezone'), info.timezone, Colors.white54),
 
                 // Xtream details
                 if (info.detectedType == 'xtream') ...[
                   const Divider(height: 20, color: Colors.white12),
                   if (info.activeCons != null || info.maxCons != null)
-                    _infoRow(Icons.people, 'Connexions actives',
+                    _infoRow(Icons.people, t('info_active_conn'),
                         '${info.activeCons ?? '?'} / ${info.maxCons ?? '?'}',
                         (info.activeCons ?? 0) > 0 ? Colors.orangeAccent : Colors.greenAccent),
                   if (info.xtreamTime != null)
-                    _infoRow(Icons.watch_later_outlined, 'Heure serveur',
+                    _infoRow(Icons.watch_later_outlined, t('info_server_time'),
                         info.xtreamTime!, Colors.white60),
                   if (info.xtreamTimezone != null)
-                    _infoRow(Icons.public, 'TZ Xtream',
+                    _infoRow(Icons.public, t('info_xtream_tz'),
                         info.xtreamTimezone!, Colors.white54),
                 ],
 
@@ -1596,10 +1597,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 if (info.detectedType == 'mag') ...[
                   const Divider(height: 20, color: Colors.white12),
                   if (info.detectedPortalPath.isNotEmpty)
-                    _infoRow(Icons.link, 'Portail détecté',
+                    _infoRow(Icons.link, t('info_portal_detected'),
                         info.detectedPortalPath, Colors.cyanAccent),
                   if (info.portalVersion.isNotEmpty)
-                    _infoRow(Icons.info_outline, 'Version portail',
+                    _infoRow(Icons.info_outline, t('info_portal_version'),
                         info.portalVersion, Colors.white60),
                 ],
 
@@ -1609,14 +1610,14 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   Row(children: [
                     const Icon(Icons.devices, size: 13, color: Colors.cyanAccent),
                     const SizedBox(width: 6),
-                    const Text('COMPATIBILITÉ USER-AGENT',
-                        style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 11)),
+                    Text(t('ua_compat_title'),
+                        style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 11)),
                   ]),
                   const SizedBox(height: 8),
                   if (info.portalVersion.isNotEmpty && info.detectedType != 'mag')
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
-                      child: Text('Version portail : ${info.portalVersion}',
+                      child: Text('${t('src_portal_version_lbl')} ${info.portalVersion}',
                           style: const TextStyle(fontSize: 11, color: Colors.white54)),
                     ),
                   SingleChildScrollView(
@@ -1657,8 +1658,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   Row(children: [
                     const Icon(Icons.radar, size: 13, color: Colors.blueAccent),
                     const SizedBox(width: 6),
-                    const Text('URLSCAN.IO — UAs OBSERVÉS',
-                        style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 11)),
+                    Text(t('src_urlscan_uas'),
+                        style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 11)),
                   ]),
                   const SizedBox(height: 8),
                   SingleChildScrollView(
@@ -1695,7 +1696,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   child: ElevatedButton.icon(
                     onPressed: () => _goToServerType(_serverCtrl.text.trim(), info: info),
                     icon: const Icon(Icons.play_arrow, size: 18),
-                    label: const Text('Scanner ce serveur'),
+                    label: Text(t('src_scan_server')),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.teal[700],
                       padding: const EdgeInsets.symmetric(vertical: 11),

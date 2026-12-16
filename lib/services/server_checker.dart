@@ -1,20 +1,32 @@
-import 'package:http/http.dart' as http;
+import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 
 class ServerChecker {
   static Future<Map<String, dynamic>> checkServer(String url) async {
     final startTime = DateTime.now();
+    final dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 8),
+      validateStatus: (_) => true,
+      followRedirects: true,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      },
+    ));
+    // Bypass SSL : portails IPTV utilisent souvent des certificats auto-signés
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () => HttpClient()..badCertificateCallback = (_, __, ___) => true,
+    );
     try {
-      // On essaie de joindre le serveur (HEAD ou GET simple)
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 8));
-      
+      final response = await dio.get(url);
       final duration = DateTime.now().difference(startTime).inMilliseconds;
-      
       return {
         'success': true,
-        'statusCode': response.statusCode,
+        'statusCode': response.statusCode ?? 0,
         'timeMs': duration,
-        'message': _getStatusMessage(response.statusCode),
-        'finalUrl': response.request?.url.toString() ?? url,
+        'message': _getStatusMessage(response.statusCode ?? 0),
+        'finalUrl': response.realUri.toString(),
       };
     } catch (e) {
       final duration = DateTime.now().difference(startTime).inMilliseconds;

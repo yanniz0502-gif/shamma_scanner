@@ -4,16 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/translations.dart';
 
 class MacGeneratorScreen extends StatefulWidget {
   final void Function(List<String> macs)? onMacsLoaded;
-  const MacGeneratorScreen({super.key, this.onMacsLoaded});
+  final String language;
+  const MacGeneratorScreen({super.key, this.onMacsLoaded, this.language = 'fr'});
 
   @override
   State<MacGeneratorScreen> createState() => _MacGeneratorScreenState();
 }
 
 class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
+  String t(String key) => Translations.t(widget.language, key);
+
   static const _ouis = [
     ('00:1A:79', 'MAG/Infomir STB'),
     ('00:1A:78', 'MAG Alternative 1'),
@@ -153,8 +157,8 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
     if (_lastFilePath == null) return;
     await Clipboard.setData(ClipboardData(text: _lastFilePath!));
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('✓ Chemin copié'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('mac_path_copied')),
         duration: Duration(seconds: 1),
         backgroundColor: Colors.green,
       ));
@@ -188,7 +192,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
         title: Row(children: [
           const Icon(Icons.memory, color: Colors.amberAccent, size: 20),
           const SizedBox(width: 8),
-          const Text('MAC Generator',
+          Text(t('mac_title'),
               style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
         iconTheme: const IconThemeData(color: Colors.white70),
@@ -384,7 +388,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
               ),
               onPressed: _share,
               icon: const Icon(Icons.share, size: 16),
-              label: const Text('Partager'),
+              label: Text(t('share')),
             )),
             const SizedBox(width: 8),
             Expanded(child: OutlinedButton.icon(
@@ -409,7 +413,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
               ),
               onPressed: _saveToCombo,
               icon: const Icon(Icons.folder_copy_outlined, size: 16),
-              label: const Text('Sauvegarder dans Combo', style: TextStyle(fontWeight: FontWeight.bold)),
+              label: Text(t('mac_save_combo'), style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
           ),
           if (widget.onMacsLoaded != null) ...[

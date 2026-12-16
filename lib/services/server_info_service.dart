@@ -101,6 +101,9 @@ class ServerInfoService {
   static const _timeout       = Duration(seconds: 6);  // réduit de 15 → 6
   static const _timeoutFast   = Duration(seconds: 4);  // réduit de 8 → 4
 
+  static const _kBrowserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+  static const _kBrowserHeaders = {'User-Agent': _kBrowserUa};
+
   // ── Cache 1 heure ─────────────────────────────────────────────────────────
   static final Map<String, ServerInfo> _cache = {};
   static final Map<String, DateTime> _cacheExpiry = {};
@@ -206,7 +209,7 @@ class ServerInfoService {
     final sw = Stopwatch()..start();
     try {
       final headRes = await http
-          .head(Uri.parse(serverUrl))
+          .head(Uri.parse(serverUrl), headers: _kBrowserHeaders)
           .timeout(_timeout);
       sw.stop();
       latencyMs      = sw.elapsedMilliseconds;
@@ -216,7 +219,7 @@ class ServerInfoService {
       // HEAD échoue → GET sur la racine
       try {
         final getRes = await http
-            .get(Uri.parse(serverUrl))
+            .get(Uri.parse(serverUrl), headers: _kBrowserHeaders)
             .timeout(_timeout);
         sw.stop();
         latencyMs      = sw.elapsedMilliseconds;
@@ -238,7 +241,7 @@ class ServerInfoService {
     String homepageBody = '';
     Map<String, String> homepageHeaders = {};
     try {
-      final homeRes = await http.get(Uri.parse(serverUrl)).timeout(_timeout);
+      final homeRes = await http.get(Uri.parse(serverUrl), headers: _kBrowserHeaders).timeout(_timeout);
       homepageBody = homeRes.body.toLowerCase();
       homepageHeaders = homeRes.headers;
     } catch (_) {}
@@ -256,7 +259,7 @@ class ServerInfoService {
         // Sonde 1 : player_api.php (Xtream standard)
         try {
           final xtUrl = '$serverUrl/player_api.php?username=&password=';
-          final xtRes = await http.get(Uri.parse(xtUrl)).timeout(_timeout);
+          final xtRes = await http.get(Uri.parse(xtUrl), headers: _kBrowserHeaders).timeout(_timeout);
           // Toute réponse JSON Map venant de player_api.php = Xtream.
           // Les serveurs légitimes n'exposent JAMAIS ce chemin sans être Xtream.
           if (xtRes.statusCode == 200 || xtRes.statusCode == 401 ||
@@ -281,7 +284,7 @@ class ServerInfoService {
         if (!found) {
           try {
             final getUrl = '$serverUrl/get.php?username=&password=&type=m3u';
-            final getRes = await http.get(Uri.parse(getUrl)).timeout(_timeout);
+            final getRes = await http.get(Uri.parse(getUrl), headers: _kBrowserHeaders).timeout(_timeout);
             if (getRes.statusCode == 200) {
               final body = getRes.body;
               if (body.startsWith('#EXTM3U') || body.startsWith('#extm3u')
@@ -296,7 +299,7 @@ class ServerInfoService {
         if (!found) {
           try {
             final apiUrl = '$serverUrl/api/index.php?username=&password=&action=get_vod_info';
-            final apiRes = await http.get(Uri.parse(apiUrl)).timeout(const Duration(seconds: 4));
+            final apiRes = await http.get(Uri.parse(apiUrl), headers: _kBrowserHeaders).timeout(const Duration(seconds: 4));
             if (apiRes.statusCode == 200) {
               try {
                 final j = jsonDecode(apiRes.body);
@@ -353,7 +356,7 @@ class ServerInfoService {
         Future.wait(altPorts.map((p) async {
           try {
             final altBase = '${uri.scheme}://$host:$p';
-            final xr = await http.get(Uri.parse('$altBase/player_api.php?username=&password='))
+            final xr = await http.get(Uri.parse('$altBase/player_api.php?username=&password='), headers: _kBrowserHeaders)
                 .timeout(const Duration(seconds: 4));
             if (xr.statusCode == 200) {
               final j = jsonDecode(xr.body);
@@ -441,7 +444,7 @@ class ServerInfoService {
       else if (isXtreamCompat) {
         // Vérifier XUI via /api/
         try {
-          final apiRes = await http.get(Uri.parse('$serverUrl/api/')).timeout(const Duration(seconds: 4));
+          final apiRes = await http.get(Uri.parse('$serverUrl/api/'), headers: _kBrowserHeaders).timeout(const Duration(seconds: 4));
           if (apiRes.statusCode != 404 && apiRes.body.toLowerCase().contains('xui')) {
             panelSoftware = 'XUI.One';
           }
