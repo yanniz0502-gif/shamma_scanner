@@ -1262,6 +1262,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final panelNameVal = hit['panel_name']?.toString() ?? '';
       final methodVal    = hit['method_used']?.toString() ?? '';
       final modelVal     = hit['model_used']?.toString() ?? '';
+      final proxyUsed    = hit['proxy_used']?.toString() ?? '';
       final magUser      = hit['user']?.toString();
       final magPass      = hit['pass']?.toString();
       final magM3u       = hit['m3u']?.toString();
@@ -1370,9 +1371,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final vodLbl2  = vodTotal  > 0 ? '$vodCount bouquets / $vodTotal films' : '$vodCount';
       final serLbl2  = seriesTotal > 0 ? '$serCount bouquets / $seriesTotal séries' : '$serCount';
       final liveCountries = _countriesLine(liveCats);
-      text += ' 📽 Live ($liveLbl2) : ${liveCountries.isNotEmpty ? liveCountries : _shortCatList(liveCats)}\n';
+      text += ' 📽 Live ($liveLbl2) : ${_shortCatList(liveCats)}\n';
       text += ' 🎬 VOD ($vodLbl2) : ${_shortCatList(vodCats)}\n';
       text += ' 📚 Séries ($serLbl2) : ${_shortCatList(seriesCats)}\n';
+      if (liveCountries.isNotEmpty) text += ' 🌍 Pays : $liveCountries\n';
 
       text += '$ftr\n\n';
 
@@ -2610,6 +2612,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   void _showHitDetail(Map<String, dynamic> hit) {
     final isMag = hit['type'] == 'mag';
     final credential = isMag ? (hit['mac'] ?? '?') : '${hit['user']} : ${hit['pass']}';
+    final proxyUsed = hit['proxy_used']?.toString() ?? '';
     final m3u = isMag
         ? (hit['m3u'] ?? (hit['user'] != null ? '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus' : null))
         : '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus';
@@ -2649,6 +2652,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             const SizedBox(height: 16),
             _hitDetailRow('Credential', credential, Colors.greenAccent),
             _hitDetailRow('Portail', hit['host']?.toString() ?? '?', Colors.yellow),
+            if (proxyUsed.isNotEmpty) _hitDetailRow('Proxy', proxyUsed, Colors.purpleAccent),
             _hitDetailRow('Expire', hit['exp']?.toString() ?? '?', Colors.orangeAccent),
             _hitDetailRow('Live', hit['live']?.toString() ?? '0', Colors.cyanAccent),
             _hitDetailRow('VOD', hit['vod']?.toString() ?? '0', Colors.cyanAccent),

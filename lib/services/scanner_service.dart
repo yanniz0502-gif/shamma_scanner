@@ -259,10 +259,16 @@ class ScannerService {
   final Map<String, int> _srv429Count = {};
   final Map<String, DateTime> _srvCooldownUntil = {};
 
-  void _note429(String base) {
+  void _note429(String base, {int? retryAfterSec}) {
     final count = (_srv429Count[base] ?? 0) + 1;
     _srv429Count[base] = count;
-    final seconds = count == 1 ? 2 : count == 2 ? 5 : 10;
+    int seconds;
+    if (retryAfterSec != null && retryAfterSec > 0) {
+      // Respecte le header Retry-After comme V5.2.6, avec un cap à 15 s
+      seconds = retryAfterSec.clamp(1, 15);
+    } else {
+      seconds = count == 1 ? 2 : count == 2 ? 5 : 10;
+    }
     _srvCooldownUntil[base] = DateTime.now().add(Duration(seconds: seconds));
   }
 
@@ -730,10 +736,18 @@ class ScannerService {
     return m?.group(1);
   }
 
+  /// Extrait la valeur du header Retry-After (en secondes).
+  /// V5.2.6 respecte ce header avec un cap à 15 s.
+  int? _extractRetryAfter(String rawHeaders) {
+    final m = RegExp(r'Retry-After:\s*(\d+)', caseSensitive: false).firstMatch(rawHeaders);
+    if (m != null) return int.tryParse(m.group(1)!);
+    return null;
+  }
+
   /// GET handshake avec capture des headers de réponse pour extraire le token
   /// depuis Set-Cookie (certains portails ne le mettent que là, pas dans le JSON).
-  /// Retourne (body, statusCode, cookieToken).
-  Future<(String?, int?, String?)> _handshakeGet(
+  /// Retourne (body, statusCode, cookieToken, retryAfterSec).
+  Future<(String?, int?, String?, int?)> _handshakeGet(
       String url, Map<String, String> headers,
       {Map<String, String>? proxy}) async {
     if (!_curlSupported) {
@@ -774,9 +788,10 @@ class ScannerService {
                 body = fullContent.substring(hSep2 + 2);
               }
               final cookieToken = rawH.isNotEmpty ? _extractTokenFromHeaders(rawH) : null;
-              return (body.isEmpty ? null : body, sc > 0 ? sc : null, cookieToken);
+              final retryAfterSec = rawH.isNotEmpty ? _extractRetryAfter(rawH) : null;
+              return (body.isEmpty ? null : body, sc > 0 ? sc : null, cookieToken, retryAfterSec);
             }
-            return (null, null, null);
+            return (null, null, null, null);
           }
         } catch (e) {
           if (e is ProcessException) _curlExeAvailable = false;
@@ -784,7 +799,7 @@ class ScannerService {
       }
       // Fallback Dio (sans capture headers)
       final r = await _getWithHttp(url, headers, baseTimeout: 10);
-      return (r.$1, r.$2, null);
+      return (r.$1, r.$2, null, null);
     }
     // flutter_curl path (Android/iOS)
     try {
@@ -796,16 +811,22 @@ class ScannerService {
         timeout: t, connectTimeout: t, proxy: proxyStr,
       )).timeout(t + const Duration(seconds: 2));
       String? cookieToken;
+      int? retryAfterSec;
       try {
         final setCookieRaw = res.headers.entries
             .where((e) => e.key.toLowerCase() == 'set-cookie')
             .map((e) => e.value)
             .join('; ');
         if (setCookieRaw.isNotEmpty) cookieToken = _extractTokenFromHeaders(setCookieRaw);
+        final raHeader = res.headers.entries
+            .where((e) => e.key.toLowerCase() == 'retry-after')
+            .map((e) => e.value)
+            .firstOrNull;
+        if (raHeader != null) retryAfterSec = int.tryParse(raHeader.trim());
       } catch (_) {}
-      return (res.text(), res.statusCode, cookieToken);
+      return (res.text(), res.statusCode, cookieToken, retryAfterSec);
     } catch (_) {
-      return (null, null, null);
+      return (null, null, null, null);
     }
   }
 
@@ -1285,7 +1306,7 @@ class ScannerService {
           final url = '$ep?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
           final hdrs = _getMagHeaders(ep, serv, firstMethod['ua']!, macDecode, ids['adid']!, '');
           try {
-            final (body, statusCode, cookieToken) = await _handshakeGet(url, hdrs, proxy: proxy);
+            final (body, statusCode, cookieToken, retryAfterSec) = await _handshakeGet(url, hdrs, proxy: proxy);
             print('[SHAMMA] [batch] handshake ${firstMethod['name']} @ $ep -> $statusCode');
             if (statusCode == 200 && body != null) {
               String? t;
@@ -1298,7 +1319,7 @@ class ScannerService {
                 return {'endpoint': ep, 'token': t, 'method': firstMethod['name'], 'model': firstMethod['model']};
               }
             }
-            return {'endpoint': ep, 'status': statusCode};
+            return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec};
           } catch (_) {
             return {'endpoint': ep, 'status': -1};
           }
@@ -1306,6 +1327,7 @@ class ScannerService {
       );
 
       bool batch429 = false;
+      int? batchRetryAfter;
       for (final r in batchResults) {
         if (r['token'] != null) {
           token = r['token'] as String;
@@ -1318,10 +1340,12 @@ class ScannerService {
         final sc = r['status'] as int? ?? 0;
         if (sc > 0) _lastHandshakeCode = sc;
         if (sc == 429 || sc == 503) batch429 = true;
+        final ra = r['retryAfter'] as int?;
+        if (ra != null && (batchRetryAfter == null || ra > batchRetryAfter!)) batchRetryAfter = ra;
       }
       // Serveur rate-limit → noter le cooldown et arrêter ce MAC
       if (token == null && batch429) {
-        if (proxy == null) _note429(portalBase);
+        if (proxy == null) _note429(portalBase, retryAfterSec: batchRetryAfter);
         return {'valid': false, 'reason': 'Rate-limit (HTTP 429/503)', 'responseCode': 'BAN_IP'};
       }
     }
@@ -1344,13 +1368,13 @@ class ScannerService {
         final handshakeHeaders = _getMagHeaders(endpoint, serv, method['ua']!, macDecode, ids['adid']!, '');
 
         try {
-          final (body, statusCode, cookieToken) = await _handshakeGet(handshakeUrl, handshakeHeaders, proxy: proxy);
+          final (body, statusCode, cookieToken, retryAfterSec) = await _handshakeGet(handshakeUrl, handshakeHeaders, proxy: proxy);
           print('[SHAMMA] handshake ${method['name']} @ $endpoint -> status $statusCode');
           if ((statusCode ?? 0) > 0) _lastHandshakeCode = statusCode!;
 
           if (statusCode == 404) break;
           if (statusCode == 429 || statusCode == 503) {
-            if (proxy == null) _note429(portalBase);
+            if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSec);
             break;
           }
 
@@ -1394,7 +1418,7 @@ class ScannerService {
         final hsUrl262 = '$endpoint?type=stb&action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$random262';
         final hdrs262 = _getMagHeaders(endpoint, serv, methods.first['ua']!, macDecode, ids['adid']!, '');
         try {
-          final (body, sc, cookieToken) = await _handshakeGet(hsUrl262, hdrs262, proxy: proxy);
+          final (body, sc, cookieToken, retryAfterSec262) = await _handshakeGet(hsUrl262, hdrs262, proxy: proxy);
           print('[SHAMMA] [ph=262] handshake @ $endpoint -> $sc');
           if (sc != null && sc > 0) _lastHandshakeCode = sc;
           if (sc == 200 && body != null) {
@@ -1413,7 +1437,7 @@ class ScannerService {
               break;
             }
           }
-          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase); break; }
+          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSec262); break; }
         } catch (_) {}
       }
     }
@@ -1428,7 +1452,7 @@ class ScannerService {
         final hsSnUrl = '$endpoint?type=stb&action=handshake&sn=$snFull&JsHttpRequest=1-xml';
         final hdrs = _getMagHeaders(endpoint, serv, methods.first['ua']!, macDecode, ids['adid']!, '');
         try {
-          final (body, sc, cookieToken) = await _handshakeGet(hsSnUrl, hdrs, proxy: proxy);
+          final (body, sc, cookieToken, retryAfterSec4) = await _handshakeGet(hsSnUrl, hdrs, proxy: proxy);
           print('[SHAMMA] [sn=] handshake @ $endpoint -> $sc');
           if (sc != null && sc > 0) _lastHandshakeCode = sc;
           if (sc == 200 && body != null) {
@@ -1447,7 +1471,7 @@ class ScannerService {
               break;
             }
           }
-          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase); break; }
+          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSec4); break; }
         } catch (_) {}
       }
     }
@@ -1897,6 +1921,7 @@ class ScannerService {
         'max_conn': _maxConn, 'active_conn': _activeConn, 'is_trial': _isTrial,
         'plan_name': _planName, 'created_at': _createdAt, 'latency_ms': latencyMs,
         'live_total': liveTotalItems, 'vod_total': vodTotalItems, 'series_total': seriesTotalItems,
+        'proxy_used': proxy?['http'] ?? '',
       };
     } catch (e) {
       return {'valid': false, 'reason': 'Erreur', 'responseCode': 'ERROR'};
@@ -2765,6 +2790,7 @@ class ScannerService {
       'hit_type': hitType, 'max_conn': ui['max_connections'] ?? '1', 'responseCode': '200',
       'm3u': '$base/get.php?username=$user&password=$pass&type=m3u_plus',
       'country': country, 'http_chain': httpChain,
+      'proxy_used': proxy?['http'] ?? '',
     };
   }
 
@@ -2784,7 +2810,7 @@ class ScannerService {
       return {'valid': false, 'responseCode': 'Timeout'};
     }
     if (response.statusCode == 200 && response.data.toString().contains('#EXTM3U')) {
-      return {'valid': true, 'type': 'm3u', 'user': user, 'pass': pass, 'host': base, 'exp': 'N/A', 'live': 0, 'vod': 0, 'series': 0, 'responseCode': '200'};
+      return {'valid': true, 'type': 'm3u', 'user': user, 'pass': pass, 'host': base, 'exp': 'N/A', 'live': 0, 'vod': 0, 'series': 0, 'responseCode': '200', 'proxy_used': proxy?['http'] ?? ''};
     }
     return {'valid': false, 'responseCode': '${response.statusCode}'};
   }
