@@ -1168,8 +1168,11 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       if (portalFolder.isEmpty) portalFolder = 'unknown_portal';
 
       final base = await getHitsBaseDir();
-      await Directory(base).create(recursive: true);
-      final file = File('$base/$portalFolder.txt');
+      final saveDate = DateTime.now();
+      final dateFolder = '${saveDate.day.toString().padLeft(2, '0')}-${saveDate.month.toString().padLeft(2, '0')}-${saveDate.year}';
+      final dir = Directory('$base/$dateFolder');
+      await dir.create(recursive: true);
+      final file = File('${dir.path}/$portalFolder.txt');
 
       // ── Geo lookup (ip-api.com) ────────────────────────────────────────────
       final servHostVal = hit['serv']?.toString() ?? '';
@@ -2945,7 +2948,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           const SnackBar(content: Text('Fichier hits introuvable.')));
         return;
       }
-      final hits = baseDir.listSync(recursive: false)
+      final hits = baseDir.listSync(recursive: true)
           .whereType<File>()
           .where((f) => f.path.endsWith('.txt') && !f.path.contains('log_') && !f.path.contains('MultiScan'))
           .toList();
