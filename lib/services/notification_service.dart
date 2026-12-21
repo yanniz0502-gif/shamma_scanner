@@ -1,4 +1,4 @@
-// ignore_for_file: avoid_print
+﻿// ignore_for_file: avoid_print
 import 'dart:io';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 

@@ -1,4 +1,4 @@
-// ignore_for_file: avoid_print
+﻿// ignore_for_file: avoid_print
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -20,10 +20,15 @@ import '../services/proxy_manager.dart';
 import '../services/proxy_scraper.dart';
 import '../services/translations.dart';
 import '../services/server_info_service.dart';
+import '../services/network_status_service.dart';
 import '../services/notification_service.dart';
+import '../services/scan_checkpoint_service.dart';
+import '../services/ua_benchmark_service.dart';
+import '../services/account_library_service.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'player_screen.dart';
+import 'library_screen.dart';
 import '../utils/format_utils.dart';
 import '../utils/hits_dir.dart';
 import '../widgets/info_row.dart';
@@ -110,27 +115,39 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   final List<Map<String, dynamic>> _liveLogs = [];
 
   // ── Console Live Pro ─────────────────────────────────────────────────────
-  String _logFilter = 'all';
   final ScrollController _logScrollCtrl = ScrollController();
   bool _logAutoScroll = true;
 
   DateTime _startTime = DateTime.now();
   int _cpm = 0;
   final List<int> _cpmHistory = [];
-  String _currentCombo = "";
-
-  // Compteurs par type de hit Xtream (FULL/LIVE/VOD/SERIES/TRIAL)
-  int _fullHits = 0;
-  int _liveHits = 0;
-  int _vodHits = 0;
-  int _seriesHits = 0;
-  int _trialHits = 0;
 
   bool _isPaused = false;
 
   // ── Auto-refresh proxies ─────────────────────────────────────────────────
   Timer? _proxyRefreshTimer;
   bool _proxyRefreshing = false;
+
+  // ── Statut réseau (VPN/Proxy/Hosting + pays) ─────────────────────────────
+  NetworkStatus? _netStatus;
+  Timer? _netStatusTimer;
+
+  // ── UA Benchmark (auto-choisit le meilleur UA avant le scan MAG) ─────────
+  bool _benchmarking = false;
+  String? _autoForcedUa;
+
+  // ── Pause silence (auto-pause après N secondes sans aucune réponse) ──────
+  int _lastActivityMs = 0;
+  bool _autoPaused = false;
+  static const _silenceThresholdMs = 30 * 1000;
+
+  // ── Checkpoint (reprise d'un scan interrompu) ────────────────────────────
+  String _firstCombo = '';
+  String _lastCombo = '';
+  int _checkpointSaveEvery = 100;
+
+  // ── Compteur bibliothèque (badge sur l'icône) ────────────────────────────
+  int _libCount = 0;
 
   // ── Bots actifs (1 slot par thread) ─────────────────────────────────────
   late List<Map<String, dynamic>> _botSlots;
@@ -149,7 +166,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   String _lastTestedMac = '';    // dernier combo/MAC testé
   String _currentMagToken = ''; // dernier token MAG obtenu sur un hit
   String _detectedEndpointPath = ''; // chemin réel du portail (/portal.php, etc.)
-  bool _antiBan = true;
   bool _stealthMode = false;
   int _stealthDelayMs = 1000;
   int _stealthJitterMs = 500;
@@ -183,6 +199,63 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     if (widget.useProxies && ProxyScraper.autoRefreshEnabled) {
       _startProxyAutoRefresh();
     }
+    _refreshNetworkStatus();
+    _netStatusTimer = Timer.periodic(const Duration(minutes: 2), (_) => _refreshNetworkStatus());
+    _refreshLibCount();
+  }
+
+  Future<void> _refreshLibCount() async {
+    final n = await AccountLibraryService.count();
+    if (!mounted) return;
+    setState(() => _libCount = n);
+  }
+
+  Future<void> _openLibrary() async {
+    await Navigator.push(context, MaterialPageRoute(
+      builder: (_) => LibraryScreen(language: widget.language),
+    ));
+    _refreshLibCount();
+  }
+
+  Future<void> _refreshNetworkStatus() async {
+    final s = await NetworkStatusService.fetch();
+    if (!mounted || s == null) return;
+    setState(() => _netStatus = s);
+  }
+
+  Widget _buildNetBadge(NetworkStatus s) {
+    final (Color color, IconData icon, String label) = s.isVpn
+        ? (Colors.cyanAccent, Icons.vpn_lock, 'VPN')
+        : s.isProxy
+            ? (Colors.orangeAccent, Icons.swap_horiz, 'PROXY')
+            : s.isHosting
+                ? (Colors.amberAccent, Icons.cloud, 'HOSTING')
+                : (Colors.white54, Icons.public, 'DIRECT');
+    final ispShort = s.isp.length > 14 ? '${s.isp.substring(0, 14)}…' : s.isp;
+    return Tooltip(
+      message: '${s.country} · ${s.isp}\nIP ${s.ip}',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          border: Border.all(color: color.withValues(alpha: 0.5), width: 0.7),
+          borderRadius: BorderRadius.circular(3),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(s.flag, style: const TextStyle(fontSize: 10)),
+          const SizedBox(width: 4),
+          Icon(icon, size: 10, color: color),
+          const SizedBox(width: 3),
+          Text(label,
+              style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+          if (ispShort.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            Text('· $ispShort',
+                style: TextStyle(color: color.withValues(alpha: 0.75), fontSize: 9)),
+          ],
+        ]),
+      ),
+    );
   }
 
   @override
@@ -193,6 +266,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _hitPlayer.dispose();
     _logScrollCtrl.dispose();
     _proxyRefreshTimer?.cancel();
+    _netStatusTimer?.cancel();
     super.dispose();
   }
 
@@ -781,14 +855,15 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   void _stopScan() {
     setState(() { _isScanning = false; _isPaused = false; });
     try { WakelockPlus.disable(); } catch (_) {}
+    // On garde le checkpoint : l'utilisateur pourra reprendre plus tard.
   }
 
   void _resetScan() {
+    unawaited(ScanCheckpointService.clear());
     setState(() {
       _isScanning = false;
       _isPaused = false;
       _tested = 0; _hits = 0; _expired = 0; _invalid = 0; _errors = 0;
-      _fullHits = 0; _liveHits = 0; _vodHits = 0; _seriesHits = 0; _trialHits = 0;
       _consecutiveHits = 0; _isHoneypot = false;
       _banCount = 0;
       _foundHits.clear(); _liveLogs.clear(); _testedCombos.clear();
@@ -812,12 +887,53 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     // prioritizeCombos en isolate : évite le freeze UI sur 1M+ combos
     final orderedCombos = await compute(ScannerService.prioritizeCombos, widget.combos);
     int total = orderedCombos.length;
+    _firstCombo = orderedCombos.isNotEmpty ? orderedCombos.first : '';
+    _lastCombo = orderedCombos.isNotEmpty ? orderedCombos.last : '';
+
+    // Checkpoint : propose de reprendre si un scan identique a été interrompu
+    int startIndex = 0;
+    final cp = await ScanCheckpointService.loadMatching(
+      server: widget.server,
+      serverType: widget.serverType,
+      totalCombos: total,
+      firstCombo: _firstCombo,
+      lastCombo: _lastCombo,
+    );
+    if (cp != null && mounted) {
+      final resume = await _askResume(cp);
+      if (resume) {
+        startIndex = cp.nextIndex;
+        setState(() {
+          _tested = cp.tested;
+          _hits = cp.hits;
+        });
+      } else {
+        await ScanCheckpointService.clear();
+      }
+    }
+
+    // Benchmark UA : sur portail MAG, trouve le UA le plus "accepté" avant le gros scan
+    if (widget.serverType == 'mag' && widget.forcedUaName == null && startIndex == 0) {
+      setState(() => _benchmarking = true);
+      try {
+        final bench = await UaBenchmarkService.benchmark(
+          scanner: _scanner,
+          server: widget.server,
+          serverType: widget.serverType,
+          sampleMacs: orderedCombos.take(6).toList(),
+        );
+        if (bench.hasWinner) _autoForcedUa = bench.bestUa;
+      } catch (_) {}
+      if (mounted) setState(() => _benchmarking = false);
+    }
+
+    _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
     // Notif initiale immédiate (sinon Android peut tuer l'app avant la 1re mise à jour)
     NotificationService.updateScanProgress(tested: 0, total: total, hits: 0, cpm: 0);
 
     final executor = Executor(concurrency: widget.threads);
 
-    final timer = Stream.periodic(const Duration(seconds: 1)).listen((_) {
+    final timer = Stream.periodic(const Duration(seconds: 1)).listen((_) async {
       if (mounted && _isScanning) {
         final elapsed = DateTime.now().difference(_startTime).inSeconds;
         if (elapsed > 0) {
@@ -828,11 +944,33 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             if (_cpmHistory.length > 60) _cpmHistory.removeAt(0);
           });
         }
+        // Pause silence : >30s sans aucune réponse réseau = perte connexion
+        final silenceMs = DateTime.now().millisecondsSinceEpoch - _lastActivityMs;
+        if (silenceMs > _silenceThresholdMs && !_isPaused && !_autoPaused) {
+          setState(() { _isPaused = true; _autoPaused = true; });
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Pause auto : ${(silenceMs / 1000).round()}s sans réponse réseau'),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 4),
+          ));
+        } else if (silenceMs < 5000 && _autoPaused && _isPaused) {
+          // Reprise auto dès que des réponses arrivent
+          setState(() { _isPaused = false; _autoPaused = false; });
+        }
       }
     });
 
-    for (int i = 0; i < total; i++) {
+    for (int i = startIndex; i < total; i++) {
       final combo = orderedCombos[i];
+      // Save checkpoint périodique
+      if (i > 0 && i % _checkpointSaveEvery == 0) {
+        unawaited(ScanCheckpointService.save(
+          server: widget.server, serverType: widget.serverType,
+          totalCombos: total, firstCombo: _firstCombo, lastCombo: _lastCombo,
+          nextIndex: i, hits: _hits, tested: _tested,
+          startedMs: _startTime.millisecondsSinceEpoch,
+        ));
+      }
       
       executor.scheduleTask(() async {
         if (!mounted || _isHoneypot || !_isScanning) return;
@@ -857,11 +995,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         final normCombo = combo.trim().toLowerCase();
         if (_testedCombos.contains(normCombo)) {
           if (mounted) setState(() => _tested++);
+          _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
           return;
         }
         _testedCombos.add(normCombo);
-
-        setState(() => _currentCombo = combo);
 
         // Slot bot actif
         final slot = _slotCounter % widget.threads;
@@ -871,7 +1008,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         Map<String, String>? proxyMap = widget.useProxies ? widget.proxyManager.getProxy() : null;
 
         try {
-          var res = await _scanner.checkAccount(widget.server, combo, widget.serverType, proxyMap, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName)
+          var res = await _scanner.checkAccount(widget.server, combo, widget.serverType, proxyMap, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName ?? _autoForcedUa)
               .timeout(_macTimeout, onTimeout: () => {'valid': false, 'reason': 'timeout_global', 'responseCode': 'T/O'});
 
           // Retry sur T/O si macRetryCount > 1
@@ -888,6 +1025,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
           }
 
+          _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
           if (mounted) {
             setState(() {
               _tested++;
@@ -924,17 +1062,14 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 _consecutiveHits++;
                 _last100.add(true);
                 if (_last100.length > 100) _last100.removeAt(0);
-                final ht = res['hit_type']?.toString() ?? '';
-                if (ht == 'FULL') _fullHits++;
-                else if (ht == 'LIVE') _liveHits++;
-                else if (ht == 'VOD') _vodHits++;
-                else if (ht == 'SERIES') _seriesHits++;
-                else if (ht == 'TRIAL') _trialHits++;
                 // MAG portals often don't expose expiry → 'Inconnu' is legitimate, always save.
                 // Xtream never returns 'Inconnu' (uses 'Unlimited' or a real date).
                 _foundHits.add(res);
                 _saveHitToDisk(res, hitNumber: _foundHits.length);
+                _saveMiniHitToDisk(res, hitNumber: _foundHits.length);
                 _persistHit(res);
+                unawaited(AccountLibraryService.add(SavedAccount.fromHit(res))
+                    .then((added) { if (added && mounted) setState(() => _libCount++); }));
                 widget.telegram.notifyHit(res);
                 _playHitSound();
                 _pushLog(combo, code, 'hit');
@@ -996,13 +1131,16 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             final retryProxy = widget.proxyManager.getProxy();
             if (retryProxy != null) {
               try {
-                final res2 = await _scanner.checkAccount(widget.server, combo, widget.serverType, retryProxy, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName)
+                final res2 = await _scanner.checkAccount(widget.server, combo, widget.serverType, retryProxy, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName ?? _autoForcedUa)
                     .timeout(_macTimeout, onTimeout: () => {'valid': false, 'reason': 'timeout_global', 'responseCode': 'T/O'});
                 if (mounted) setState(() {
                   _tested++;
                   if (res2['valid'] == true) {
                     _hits++; _consecutiveHits++;
                     _foundHits.add(res2); _saveHitToDisk(res2, hitNumber: _foundHits.length);
+                    _saveMiniHitToDisk(res2, hitNumber: _foundHits.length);
+                    unawaited(AccountLibraryService.add(SavedAccount.fromHit(res2))
+                        .then((added) { if (added && mounted) setState(() => _libCount++); }));
                     widget.telegram.notifyHit(res2); _playHitSound();
                     _pushLog(combo, res2['responseCode'] ?? '?', 'hit');
                   } else {
@@ -1018,6 +1156,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               } catch (_) {}
             }
           }
+          _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
           if (mounted) setState(() { _tested++; _errors++; _pushLog(combo, t('log_error'), 'error'); });
         }
       });
@@ -1027,7 +1166,32 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     timer.cancel();
     try { WakelockPlus.disable(); } catch (_) {} // relâche le CPU une fois le scan terminé
     if (mounted) setState(() => _isScanning = false);
+    await ScanCheckpointService.clear();
     NotificationService.notifyScanDone(hits: _hits, tested: _tested, server: widget.server);
+  }
+
+  Future<bool> _askResume(ScanCheckpoint cp) async {
+    final pct = (cp.progress * 100).toStringAsFixed(1);
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        backgroundColor: const Color(0xFF0D1A2A),
+        title: const Text('Reprendre le scan ?', style: TextStyle(color: Colors.cyanAccent)),
+        content: Text(
+          'Un scan identique a été interrompu à $pct % '
+          '(${cp.tested} testés, ${cp.hits} hits).\n\nReprendre d\'où ça s\'est arrêté ?',
+          style: const TextStyle(color: Colors.white),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false),
+            child: const Text('Tout reprendre', style: TextStyle(color: Colors.white54))),
+          TextButton(onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reprendre', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold))),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 
   /// Relance la vérification d'expiry pour tous les hits MAG avec exp == "Inconnu".
@@ -1076,13 +1240,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       });
     }
   }
-
-  List<Map<String, dynamic>> get _filteredLogs => _logFilter == 'all'
-      ? _liveLogs
-      : _liveLogs.where((l) => l['type'] == _logFilter).toList();
-
-  int _logCount(String type) =>
-      _liveLogs.where((l) => l['type'] == type).length;
 
   String _fmtDuration(Duration d) => fmtDuration(d);
 
@@ -1263,7 +1420,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final panelNameVal = hit['panel_name']?.toString() ?? '';
       final methodVal    = hit['method_used']?.toString() ?? '';
       final modelVal     = hit['model_used']?.toString() ?? '';
-      final proxyUsed    = hit['proxy_used']?.toString() ?? '';
       final magUser      = hit['user']?.toString();
       final magPass      = hit['pass']?.toString();
       final magM3u       = hit['m3u']?.toString();
@@ -1365,6 +1521,15 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       } else {
         text += ' 📺 Live Stream : ⏭️ Aucun\n';
       }
+      // Affiche les tests de flux s'ils existent
+      final streamTests = hit['stream_tests'] as Map?;
+      if (streamTests != null && streamTests.isNotEmpty) {
+        if (streamTests['mac'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑴𝑨𝑪 : ✅ ${streamTests['mac']}\n';
+        if (streamTests['player_api'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑷𝒍𝒂𝒚𝒆𝒓_𝒂𝒑𝒊 : ✅ ${streamTests['player_api']}\n';
+        if (streamTests['ts'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑻𝑺 : ✅ ${streamTests['ts']}\n';
+        if (streamTests['m3u'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑴𝟑𝑼 : ✅ ${streamTests['m3u']}\n';
+        if (streamTests['enigma2'] != null) text += ' 🔮 𝑻𝒆𝒔𝒕 𝑬𝒏𝒊𝒈𝒎𝒂𝟐.𝒑𝒉𝒑 : ✅ ${streamTests['enigma2']}\n';
+      }
 
       // ── MEDIA INFO ────────────────────────────────────────────────────────
       text += '$sec ✬ 𝕄𝕖𝕕𝕚𝕒 𝕀𝕟𝕗𝕠 ✬\n';
@@ -1382,6 +1547,159 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       await file.writeAsString(text, mode: FileMode.append);
     } catch (e) {
       print("Erreur sauvegarde hit: $e");
+    }
+  }
+
+  /// Écrit un "mini-hit" dans `Minis/[JJ-MM-AAAA]/[portail].txt`.
+  /// Format allégé : SANS creds (MAC/user/pass/M3U/token/device IDs). Ne garde
+  /// que les métadonnées utiles pour trier/partager : pays, expiration,
+  /// quantités Live/VOD/Séries, bouquets, latence, forfait, pays Live.
+  Future<void> _saveMiniHitToDisk(Map<String, dynamic> hit, {int hitNumber = 1}) async {
+    try {
+      final rawHost = hit['host']?.toString() ?? widget.server;
+      String portalFolder;
+      try {
+        final u = Uri.parse(rawHost.startsWith('http') ? rawHost : 'http://$rawHost');
+        final port = u.hasPort ? '_${u.port}' : '';
+        portalFolder = '${u.host}$port'.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
+      } catch (_) {
+        portalFolder = rawHost.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
+      }
+      if (portalFolder.isEmpty) portalFolder = 'unknown_portal';
+
+      final base = await getMinisBaseDir();
+      final saveDate = DateTime.now();
+      final dateFolder = '${saveDate.day.toString().padLeft(2,'0')}-${saveDate.month.toString().padLeft(2,'0')}-${saveDate.year}';
+      final dir = Directory('$base/$dateFolder');
+      await dir.create(recursive: true);
+      final file = File('${dir.path}/$portalFolder.txt');
+
+      final now = DateTime.now();
+      final scanDate =
+          '${now.day.toString().padLeft(2,'0')}/${now.month.toString().padLeft(2,'0')}/${now.year} '
+          '${now.hour.toString().padLeft(2,'0')}:${now.minute.toString().padLeft(2,'0')}:${now.second.toString().padLeft(2,'0')}';
+
+      String expIcon(String? exp) {
+        if (exp == null || exp.isEmpty || exp == 'Inconnu' || exp == 'Unlimited') return '';
+        try {
+          DateTime? dt;
+          final iso = RegExp(r'(\d{4})-(\d{2})-(\d{2})').firstMatch(exp);
+          if (iso != null) {
+            dt = DateTime(int.parse(iso.group(1)!), int.parse(iso.group(2)!), int.parse(iso.group(3)!));
+          } else {
+            dt = DateTime.tryParse(exp);
+          }
+          if (dt == null) return '';
+          final diff = dt.difference(DateTime.now()).inDays;
+          if (diff < 0)  return '❌ ';
+          if (diff < 30) return '⚠️ ';
+          return '✅ ';
+        } catch (_) { return ''; }
+      }
+
+      String portalBaseUrl = '';
+      try {
+        final u = Uri.parse(rawHost.startsWith('http') ? rawHost : 'http://$rawHost');
+        portalBaseUrl = u.hasPort
+            ? '${u.scheme}://${u.host}:${u.port}/'
+            : '${u.scheme}://${u.host}/';
+      } catch (_) {}
+
+      final expVal       = hit['exp']?.toString() ?? 'Inconnu';
+      final maxConn      = hit['max_conn']?.toString() ?? '';
+      final activeConn   = hit['active_conn']?.toString() ?? '';
+      final isTrialVal   = hit['is_trial']?.toString() ?? '';
+      final planNameVal  = hit['plan_name']?.toString() ?? '';
+      final portalVer    = hit['portal_version']?.toString() ?? '';
+      final latencyVal   = hit['latency_ms'];
+      final countryVal   = hit['country']?.toString() ?? '';
+      final panelNameVal = hit['panel_name']?.toString() ?? '';
+      final liveTotal    = hit['live_total'] as int? ?? 0;
+      final vodTotal     = hit['vod_total'] as int? ?? 0;
+      final seriesTotal  = hit['series_total'] as int? ?? 0;
+      final liveBouquets = hit['live'] ?? 0;
+      final vodBouquets  = hit['vod'] ?? 0;
+      final serBouquets  = hit['series'] ?? 0;
+      final liveCats     = hit['live_cats'] as List? ?? [];
+      final isMag        = hit['type'] == 'mag';
+      final macVal       = hit['mac']?.toString() ?? '';
+      final userVal      = hit['user']?.toString() ?? '';
+      final passVal      = hit['pass']?.toString() ?? hit['password']?.toString() ?? '';
+      final streamTests  = hit['stream_tests'] as Map?;
+      final fluxStVal    = hit['flux_status']?.toString() ?? '';
+
+      // Lien M3U — identique à la construction du full hit : utilise hit['m3u']
+      // s'il est fourni par le scanner, sinon le construit depuis portal + user:pass.
+      // Pour MAG : seulement si user+pass ont été extraits (certains portails ne les exposent pas).
+      String m3uLink = '';
+      final providedM3u = hit['m3u']?.toString() ?? '';
+      if (providedM3u.isNotEmpty) {
+        m3uLink = providedM3u;
+      } else if (userVal.isNotEmpty && passVal.isNotEmpty) {
+        try {
+          final pu = Uri.parse(portalBaseUrl.isNotEmpty ? portalBaseUrl : rawHost);
+          final b2 = pu.hasPort ? '${pu.scheme}://${pu.host}:${pu.port}' : '${pu.scheme}://${pu.host}';
+          m3uLink = '$b2/get.php?username=$userVal&password=$passVal&type=m3u_plus';
+        } catch (_) {}
+      }
+
+      final liveCountries = _countriesLine(liveCats);
+
+      String _ver = '?';
+      try { final pi = await PackageInfo.fromPlatform(); _ver = pi.version; } catch (_) {}
+
+      final b = StringBuffer();
+      b.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      b.writeln('🔱 MINI HIT #$hitNumber — Shamma Scanner v$_ver');
+      b.writeln('⏱ $scanDate  ·  👤 ${widget.scannerName}');
+      b.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      if (panelNameVal.isNotEmpty) b.writeln('🛡 Provider      : $panelNameVal');
+      if (portalBaseUrl.isNotEmpty) b.writeln('🌐 Portail       : $portalBaseUrl');
+      if (countryVal.isNotEmpty)    b.writeln('🗺 Pays serveur  : $countryVal');
+      if (portalVer.isNotEmpty)     b.writeln('🏷 Version       : $portalVer');
+      if (latencyVal is int && latencyVal >= 0) b.writeln('⚡ Latence       : ${latencyVal} ms');
+      b.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      if (isMag && macVal.isNotEmpty) b.writeln('🔑 MAC          : $macVal');
+      if (!isMag && userVal.isNotEmpty) {
+        b.writeln('👤 User         : $userVal');
+        if (passVal.isNotEmpty) b.writeln('🔒 Pass         : $passVal');
+      }
+      if (m3uLink.isNotEmpty) b.writeln('🔗 M3U          : $m3uLink');
+      b.writeln('${expIcon(expVal)}⏳ Expiration   : $expVal');
+      if (isTrialVal.isNotEmpty && isTrialVal != 'null')
+        b.writeln('💳 Type         : ${isTrialVal.toLowerCase() == 'true' || isTrialVal == '1' ? 'TRIAL' : 'Payant'}');
+      if (planNameVal.isNotEmpty) b.writeln('📦 Forfait      : $planNameVal');
+      if (maxConn.isNotEmpty)     b.writeln('🔌 Max conn.    : $maxConn' +
+          (activeConn.isNotEmpty ? '  ·  Actives : $activeConn' : ''));
+      b.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      b.writeln('📺 LIVE    : $liveTotal chaînes  ·  $liveBouquets bouquets');
+      b.writeln('🎬 VOD     : $vodTotal films    ·  $vodBouquets catégories');
+      b.writeln('📚 SÉRIES  : $seriesTotal séries   ·  $serBouquets catégories');
+      if (liveCountries.isNotEmpty) b.writeln('🌍 Pays Live : $liveCountries');
+
+      // Tests de flux (Player API, M3U, TS, Enigma2, MAC) — mêmes codes que full hit
+      final hasTests = (streamTests != null && streamTests.isNotEmpty) || fluxStVal.isNotEmpty;
+      if (hasTests) {
+        b.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        b.writeln('📡 Flux testés');
+        if (fluxStVal.isNotEmpty && fluxStVal != 'N/A') {
+          b.writeln('   • Live stream : $fluxStVal');
+        }
+        if (streamTests != null) {
+          if (streamTests['player_api'] != null) b.writeln('   • Player API  : ${streamTests['player_api']}');
+          if (streamTests['m3u']        != null) b.writeln('   • M3U         : ${streamTests['m3u']}');
+          if (streamTests['ts']         != null) b.writeln('   • TS          : ${streamTests['ts']}');
+          if (streamTests['enigma2']    != null) b.writeln('   • Enigma2     : ${streamTests['enigma2']}');
+          if (streamTests['mac']        != null) b.writeln('   • MAC stream  : ${streamTests['mac']}');
+        }
+      }
+
+      b.writeln('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      b.writeln();
+
+      await file.writeAsString(b.toString(), mode: FileMode.append);
+    } catch (e) {
+      print("Erreur sauvegarde mini-hit: $e");
     }
   }
 
@@ -1448,14 +1766,56 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   );
                 }),
               ),
+              if (_benchmarking) const Padding(
+                padding: EdgeInsets.only(right: 8),
+                child: Text('Benchmark UA…',
+                  style: TextStyle(color: Colors.orangeAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+              ),
+              if (!_benchmarking && _autoForcedUa != null) Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text('UA $_autoForcedUa',
+                  style: const TextStyle(color: Colors.greenAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+              ),
+              if (_autoPaused) const Padding(
+                padding: EdgeInsets.only(right: 8),
+                child: Text('AUTO-PAUSE',
+                  style: TextStyle(color: Colors.orangeAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+              ),
               if (_isScanning) Text(
                 '${(_tested / (widget.combos.isNotEmpty ? widget.combos.length : 1) * 100).round()}%',
                 style: const TextStyle(color: Colors.cyanAccent, fontSize: 9, fontWeight: FontWeight.bold),
               ),
+              if (_netStatus != null) ...[
+                const SizedBox(width: 10),
+                _buildNetBadge(_netStatus!),
+              ],
             ]),
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Bibliothèque de comptes${_libCount > 0 ? " ($_libCount)" : ""}',
+            onPressed: _openLibrary,
+            icon: Stack(clipBehavior: Clip.none, children: [
+              const Icon(Icons.library_books, color: Colors.tealAccent),
+              if (_libCount > 0) Positioned(
+                right: -6, top: -4,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: Colors.tealAccent,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  constraints: const BoxConstraints(minWidth: 14),
+                  child: Text(
+                    _libCount > 99 ? '99+' : '$_libCount',
+                    style: const TextStyle(color: Colors.black, fontSize: 9, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ]),
+          ),
           if (_foundHits.isNotEmpty) ...[
             IconButton(
               icon: const Icon(Icons.playlist_add_check),
@@ -2569,74 +2929,16 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     );
   }
 
-  Widget _buildLogEntry(Map<String, dynamic> log) {
-    final type = log['type'] as String;
-    final combo = log['combo'] as String;
-    final code = log['code'] as String;
-    final tsMs = log['ts'] as int? ?? 0;
-    final dt = tsMs > 0 ? DateTime.fromMillisecondsSinceEpoch(tsMs) : null;
-    final timeStr = dt != null
-        ? '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}:${dt.second.toString().padLeft(2, '0')}'
-        : '';
-
-    final (Color accent, Color bg, String prefix, IconData icon) = switch (type) {
-      'hit'      => (Colors.greenAccent,    const Color(0xFF0A2010), '◉ HIT',     Icons.check_circle),
-      'expired'  => (Colors.orange,         const Color(0xFF1A1200), '⏳ EXP',     Icons.timer_off),
-      'error'    => (Colors.amber,          const Color(0xFF1A1600), '⚠ ERR',     Icons.warning_amber),
-      'honeypot' => (Colors.redAccent,      const Color(0xFF200505), '🚫 BAN',     Icons.block),
-      'ban_ip'   => (Colors.redAccent,      const Color(0xFF1E0404), '⛔ BAN_IP',  Icons.shield_outlined),
-      'ban_mac'  => (Colors.deepOrange,     const Color(0xFF1E0C00), '🔒 BAN_MAC', Icons.no_accounts),
-      _          => (const Color(0xFF607080), Colors.transparent,    '·',         Icons.remove),
-    };
-
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 0.5),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(3),
-        border: type == 'hit' ? Border.all(color: Colors.greenAccent.withValues(alpha: 0.25), width: 0.5) : null,
-      ),
-      child: Row(children: [
-        // Timestamp
-        if (timeStr.isNotEmpty) ...[
-          Text(timeStr, style: const TextStyle(fontFamily: 'monospace', fontSize: 9, color: Color(0xFF445566))),
-          const SizedBox(width: 6),
-        ],
-        // Badge
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          decoration: BoxDecoration(
-            color: accent.withValues(alpha: 0.14),
-            border: Border.all(color: accent.withValues(alpha: 0.5), width: 0.6),
-            borderRadius: BorderRadius.circular(3),
-          ),
-          child: Text(prefix, style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
-        ),
-        const SizedBox(width: 7),
-        // Combo
-        Expanded(
-          child: Text(
-            combo,
-            style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: accent.withValues(alpha: type == 'invalid' ? 0.55 : 0.9)),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        // Code réponse (seulement pour invalid/error)
-        if ((type == 'invalid' || type == 'error') && code.isNotEmpty) ...[
-          const SizedBox(width: 4),
-          Text(code.length > 6 ? code.substring(0, 6) : code,
-              style: const TextStyle(fontSize: 9, color: Color(0xFF445566), fontFamily: 'monospace')),
-        ],
-      ]),
-    );
-  }
-
   // ── Modal détail d'un hit ─────────────────────────────────────
   void _showHitDetail(Map<String, dynamic> hit) {
     final isMag = hit['type'] == 'mag';
     final credential = isMag ? (hit['mac'] ?? '?') : '${hit['user']} : ${hit['pass']}';
     final proxyUsed = hit['proxy_used']?.toString() ?? '';
+    final macDecode = hit['mac']?.toString() ?? '?';
+    final liveCount = hit['live']?.toString() ?? '0';
+    final vodCount = hit['vod']?.toString() ?? '0';
+    final seriesCount = hit['series']?.toString() ?? '0';
+    final portalDisplayUrl = hit['host']?.toString() ?? '?';
     final m3u = isMag
         ? (hit['m3u'] ?? (hit['user'] != null ? '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus' : null))
         : '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus';
@@ -2731,6 +3033,30 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             if (isMag) ...[
               if (hit['user'] != null) _hitDetailRow('Username', hit['user'].toString(), Colors.white),
               if (hit['pass'] != null) _hitDetailRow('Password', hit['pass'].toString(), Colors.white),
+              // ── Scan Info complet ──────────────────────────────────────
+              const SizedBox(height: 10),
+              const Divider(color: Colors.white12),
+              const SizedBox(height: 6),
+              Row(children: [
+                const Icon(Icons.info_outlined, color: Colors.cyanAccent, size: 14),
+                const SizedBox(width: 6),
+                Text('✬ 𝕾𝖈𝖆𝖚 𝕴𝖓𝖋𝖔 ✬',
+                    style: TextStyle(fontSize: 11, color: Colors.cyanAccent, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+              ]),
+              const SizedBox(height: 8),
+              _scanInfoLine('🧬 Portal Type', hit['host']?.toString() ?? '?'),
+              _scanInfoLine('🌐 Real URL', (hit['host']?.toString() ?? '?').replaceFirst('/server/load.php', '/')),
+              Row(children: [
+                Expanded(child: _scanInfoLine('🗺️ Country', hit['country']?.toString() ?? '?', isHalf: true)),
+                Expanded(child: _scanInfoLine('⚡️ Latence', '${hit['latency_ms']?.toString() ?? '?'}ms', isHalf: true)),
+              ]),
+              const SizedBox(height: 6),
+              _scanInfoLine('🌍️ Portal URL', hit['portal_url']?.toString() ?? portalDisplayUrl),
+              _scanInfoLine('🔑 MAC', macDecode),
+              const SizedBox(height: 6),
+              _scanInfoLine('📡 Stream', 'Flux actif ✅'),
+              _scanInfoLine('📽 Media', 'Live: $liveCount · VOD: $vodCount · Séries: $seriesCount'),
+              const SizedBox(height: 4),
             ],
             if (m3u != null) ...[
               const SizedBox(height: 10),
@@ -2826,6 +3152,19 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             child: Text('+${cats.length - maxVisible}', style: const TextStyle(fontSize: 9, color: Colors.white38)),
           ),
         ]),
+      ]),
+    );
+  }
+
+  Widget _scanInfoLine(String label, String value, {bool isHalf = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(color: Colors.grey, fontSize: 9, letterSpacing: 0.5, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 1),
+        Text(value,
+            style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, fontFamily: 'monospace'),
+            overflow: TextOverflow.ellipsis, maxLines: 2),
       ]),
     );
   }
@@ -3035,44 +3374,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     );
   }
 
-  Widget _buildHitTypeBadge(String type, int count, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        border: Border.all(color: color.withValues(alpha: 0.5), width: 0.8),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Text(type, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
-        const SizedBox(width: 4),
-        Text('$count', style: TextStyle(color: color, fontSize: 10)),
-      ]),
-    );
-  }
-
-  Widget _buildProtoStat(String value, String label, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
-        ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(value,
-              style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.bold),
-              overflow: TextOverflow.ellipsis),
-          const SizedBox(height: 2),
-          Text(label,
-              style: const TextStyle(color: Colors.white54, fontSize: 9, letterSpacing: 1),
-              overflow: TextOverflow.ellipsis),
-        ]),
-      ),
-    );
-  }
-
   // Stat strip cell (used in horizontal bandeau)
   Widget _buildStatCell(String value, String label, Color color) {
     return Padding(
@@ -3167,32 +3468,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       ),
     ];
   }
-
-  Widget _buildStat(String label, String value, Color color, IconData icon) {
-    return Expanded(
-      child: LayoutBuilder(builder: (ctx, bc) {
-        final small = bc.maxWidth < 90;
-        return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 3),
-          padding: EdgeInsets.symmetric(vertical: small ? 6 : 8, horizontal: 4),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.08),
-            border: Border.all(color: color.withValues(alpha: 0.4), width: 0.8),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, color: color, size: small ? 13 : 16),
-              const SizedBox(height: 2),
-              Text(value, style: TextStyle(fontSize: small ? 16 : 20, fontWeight: FontWeight.bold, color: color)),
-              Text(label, style: TextStyle(color: Colors.grey, fontSize: small ? 8 : 9), overflow: TextOverflow.ellipsis),
-            ],
-          ),
-        );
-      }),
-    );
-  }
 }
 
 // ── Sparkline CPM ───────────────────────────────────────────────
@@ -3244,120 +3519,4 @@ class _SparklinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SparklinePainter old) => true;
-}
-
-// ── Jauge CPM animée ────────────────────────────────────────────
-class _CpmGauge extends StatelessWidget {
-  final int cpm;
-  final int maxCpm;
-  const _CpmGauge({required this.cpm, required this.maxCpm});
-
-  @override
-  Widget build(BuildContext context) {
-    final ratio = (cpm / maxCpm).clamp(0.0, 1.0);
-    final color = ratio < 0.33
-        ? Colors.redAccent
-        : ratio < 0.66
-            ? Colors.orangeAccent
-            : Colors.greenAccent;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      SizedBox(
-        width: 36, height: 36,
-        child: CustomPaint(painter: _ArcPainter(ratio: ratio, color: color)),
-      ),
-      const SizedBox(width: 6),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('$cpm', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color)),
-          const Text('CPM', style: TextStyle(fontSize: 8, color: Colors.grey)),
-        ],
-      ),
-    ]);
-  }
-}
-
-class _ArcPainter extends CustomPainter {
-  final double ratio;
-  final Color color;
-  const _ArcPainter({required this.ratio, required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    final radius = size.width / 2 - 3;
-    const startAngle = 2.356; // 135°
-    const sweepFull = 4.712; // 270°
-
-    // Track gris
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(cx, cy), radius: radius),
-      startAngle, sweepFull, false,
-      Paint()..color = Colors.grey.shade800..strokeWidth = 4..style = PaintingStyle.stroke..strokeCap = StrokeCap.round,
-    );
-    // Arc coloré
-    if (ratio > 0) {
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset(cx, cy), radius: radius),
-        startAngle, sweepFull * ratio, false,
-        Paint()..color = color..strokeWidth = 4..style = PaintingStyle.stroke..strokeCap = StrokeCap.round,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ArcPainter old) => old.ratio != ratio || old.color != color;
-}
-
-// ── Ring taux de succès hits ─────────────────────────────────────
-class _HitRingPainter extends CustomPainter {
-  final double hitRate; // 0.0 → 1.0
-  const _HitRingPainter({required this.hitRate});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    final radius = size.width / 2 - 5;
-    const start = -1.5708; // -90° (top)
-    const full = 6.2832;   // 360°
-
-    // Track gris foncé
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(cx, cy), radius: radius),
-      start, full, false,
-      Paint()
-        ..color = const Color(0xFF1A2A1A)
-        ..strokeWidth = 6
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round,
-    );
-    // Arc vert selon taux
-    if (hitRate > 0) {
-      final color = hitRate < 0.01
-          ? Colors.orangeAccent
-          : hitRate < 0.05
-              ? Colors.yellowAccent
-              : Colors.greenAccent;
-      final shader = SweepGradient(
-        startAngle: start,
-        endAngle: start + full * hitRate,
-        colors: [color.withOpacity(0.6), color],
-      ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: radius));
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset(cx, cy), radius: radius),
-        start, full * hitRate.clamp(0.0, 1.0), false,
-        Paint()
-          ..shader = shader
-          ..strokeWidth = 6
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_HitRingPainter old) => old.hitRate != hitRate;
 }

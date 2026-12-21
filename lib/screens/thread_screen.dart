@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
 import 'settings_screen.dart';
 import '../widgets/info_row.dart';
@@ -168,10 +168,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
             ? '~${estSec ~/ 60}m ${estSec % 60}s'
             : '~${estSec ~/ 3600}h ${(estSec % 3600) ~/ 60}m';
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0d0d1f),
+    return Scaffold(      appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
         iconTheme: const IconThemeData(color: Colors.white70),
         title: Row(children: [
           const Icon(Icons.tune, color: Colors.greenAccent, size: 20),
@@ -218,8 +216,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   // Total + estimation
                   Row(children: [
                     _statBox('Combos', '${combos.length}', Colors.deepPurpleAccent),
-                    const SizedBox(width: 8),
-                    _statBox('Durée estimée', estStr, Colors.cyanAccent),
+                    SizedBox(width: 8),
+                    _statBox('Durée estimée', estStr, Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 8),
                     _statBox('Threads', '$_threads', Colors.orangeAccent),
                   ]),
@@ -240,7 +238,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                     _telegramEnabled ? Icons.notifications_active : Icons.notifications_off,
                     'Telegram',
                     _telegramEnabled ? 'Activé ✓' : 'Désactivé',
-                    _telegramEnabled ? Colors.cyanAccent : Colors.grey,
+                    _telegramEnabled ? Theme.of(context).colorScheme.primary : Colors.grey,
                   ),
 
                   // Aperçu des 5 premiers combos
@@ -302,14 +300,14 @@ class _ThreadScreenState extends State<ThreadScreen> {
             const SizedBox(height: 6),
             Row(children: [
               Text('$_threads ${t('threads')}',
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.primary)),
               const Spacer(),
               Text(estStr, style: const TextStyle(color: Colors.orangeAccent, fontSize: 13)),
             ]),
             Slider(
               value: _threads.toDouble(),
               min: 1, max: 50, divisions: 49,
-              activeColor: Colors.cyanAccent,
+              activeColor: Theme.of(context).colorScheme.primary,
               onChanged: (v) => setState(() => _threads = v.round()),
             ),
             Row(
@@ -497,14 +495,14 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 ),
                 child: Row(children: [
                   Icon(_telegramEnabled ? Icons.notifications_active : Icons.notifications_off,
-                      color: _telegramEnabled ? Colors.cyanAccent : Colors.grey, size: 18),
+                      color: _telegramEnabled ? Theme.of(context).colorScheme.primary : Colors.grey, size: 18),
                   const SizedBox(width: 10),
                   Text(
                     _telegramEnabled ? 'Telegram Activé — appuyer pour modifier' : 'Configurer Telegram (optionnel)',
-                    style: TextStyle(color: _telegramEnabled ? Colors.cyanAccent : Colors.grey),
+                    style: TextStyle(color: _telegramEnabled ? Theme.of(context).colorScheme.primary : Colors.grey),
                   ),
-                  const Spacer(),
-                  Icon(Icons.edit, size: 15, color: _telegramEnabled ? Colors.cyanAccent : Colors.grey),
+                  Spacer(),
+                  Icon(Icons.edit, size: 15, color: _telegramEnabled ? Theme.of(context).colorScheme.primary : Colors.grey),
                 ]),
               ),
             ),
@@ -809,16 +807,16 @@ class _ThreadScreenState extends State<ThreadScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: selected ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.transparent,
+          color: selected ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15) : Colors.transparent,
           border: Border.all(
-            color: selected ? Colors.cyanAccent.withValues(alpha: 0.7) : Colors.grey.withValues(alpha: 0.2),
+            color: selected ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.7) : Colors.grey.withValues(alpha: 0.2),
           ),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(label,
             style: TextStyle(
               fontSize: 11,
-              color: selected ? Colors.cyanAccent : Colors.grey,
+              color: selected ? Theme.of(context).colorScheme.primary : Colors.grey,
               fontWeight: selected ? FontWeight.bold : FontWeight.normal,
             )),
       ),

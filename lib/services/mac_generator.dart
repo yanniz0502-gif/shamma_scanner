@@ -1,4 +1,4 @@
-import 'dart:math';
+﻿import 'dart:math';
 
 class MacGenerator {
   // Marques MAG prédéfinies (3 octets = OUI)

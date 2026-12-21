@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -210,7 +210,7 @@ class _ComboScreenState extends State<ComboScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.grey[900],
-        title: Text('Aperçu — $source', style: const TextStyle(color: Colors.cyanAccent, fontSize: 14)),
+        title: Text('Aperçu — $source', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 14)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -326,15 +326,13 @@ class _ComboScreenState extends State<ComboScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0d0d1f),
+    return Scaffold(      appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
         title: Row(children: [
-          const Icon(Icons.tune, color: Colors.cyanAccent, size: 20),
+          Icon(Icons.tune, color: Theme.of(context).colorScheme.primary, size: 20),
           const SizedBox(width: 8),
           Text(t('combo_title'),
-              style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+              style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
         iconTheme: const IconThemeData(color: Colors.white70),
       ),
@@ -347,11 +345,11 @@ class _ComboScreenState extends State<ComboScreen> {
             // ── Bouton Charger fichier ─────────────────────────────────────
             _comboActionButton(
               icon: _fileLoading
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent))
-                  : const Icon(Icons.folder_open, color: Colors.cyanAccent, size: 20),
+                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.primary))
+                  : Icon(Icons.folder_open, color: Theme.of(context).colorScheme.primary, size: 20),
               label: _fileLoading ? 'Chargement…' : t('load_combo'),
-              borderColor: Colors.cyanAccent,
-              textColor: Colors.cyanAccent,
+              borderColor: Theme.of(context).colorScheme.primary,
+              textColor: Theme.of(context).colorScheme.primary,
               onTap: _fileLoading ? null : _loadCombo,
             ),
             const SizedBox(height: 10),
@@ -491,11 +489,11 @@ class _ComboScreenState extends State<ComboScreen> {
                   ));
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _combos.isEmpty ? const Color(0xFF1A1A2E) : Colors.cyanAccent,
+                  backgroundColor: _combos.isEmpty ? Color(0xFF1A1A2E) : Theme.of(context).colorScheme.primary,
                   foregroundColor: _combos.isEmpty ? Colors.white38 : Colors.black,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   side: BorderSide(
-                    color: _combos.isEmpty ? Colors.white12 : Colors.cyanAccent,
+                    color: _combos.isEmpty ? Colors.white12 : Theme.of(context).colorScheme.primary,
                   ),
                 ),
                 icon: const Icon(Icons.arrow_forward_ios, size: 16),

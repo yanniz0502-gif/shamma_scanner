@@ -1,3 +1,4 @@
+﻿import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -18,9 +19,11 @@ import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import '../services/scanner_service.dart';
+import '../services/network_status_service.dart';
 import 'settings_screen.dart';
 import 'mac_generator_screen.dart';
 import 'monkey_host_screen.dart';
+import 'precheck_screen.dart';
 import 'extractor_screen.dart';
 import '../data/known_servers.dart';
 
@@ -116,12 +119,135 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
   List<FavoriteServer> _favorites = [];
   bool _favExpanded = true;
 
+  // ── Badge VPN / réseau sur l'AppBar ──────────────────────
+  NetworkStatus? _netStatus;
+  Timer? _netStatusTimer;
+
   @override
   void initState() {
     super.initState();
     _loadFavorites();
     _applyPersistedSettings();
+    _refreshNetStatus();
+    _netStatusTimer = Timer.periodic(const Duration(minutes: 2), (_) => _refreshNetStatus());
   }
+
+  Future<void> _refreshNetStatus() async {
+    final s = await NetworkStatusService.fetch();
+    if (!mounted || s == null) return;
+    setState(() => _netStatus = s);
+  }
+
+  /// Badge compact VPN/PROXY/HOSTING/DIRECT avec drapeau. Au tap, ouvre un
+  /// dialog avec les détails (IP, ISP, pays, ville, ASN) + bouton refresh.
+  Widget _buildNetBadge(NetworkStatus s) {
+    final (Color color, IconData icon, String label) = s.isVpn
+        ? (Colors.cyanAccent, Icons.vpn_lock, 'VPN')
+        : s.isProxy
+            ? (Colors.orangeAccent, Icons.swap_horiz, 'PROXY')
+            : s.isHosting
+                ? (Colors.amberAccent, Icons.cloud, 'HOSTING')
+                : (Colors.white54, Icons.public, 'DIRECT');
+    return InkWell(
+      onTap: () => _showNetDialog(s),
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.15),
+          border: Border.all(color: color.withValues(alpha: 0.6), width: 0.8),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(s.flag, style: const TextStyle(fontSize: 13)),
+          const SizedBox(width: 5),
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 3),
+          Text(label,
+              style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.4)),
+        ]),
+      ),
+    );
+  }
+
+  void _showNetDialog(NetworkStatus s) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF14182A),
+        title: Row(children: [
+          Text(s.flag, style: const TextStyle(fontSize: 22)),
+          const SizedBox(width: 8),
+          Expanded(child: Text('${s.country} · ${s.countryCode}',
+              style: const TextStyle(color: Colors.white, fontSize: 16))),
+        ]),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _detailRow('IP publique', s.ip, Colors.cyanAccent),
+          _detailRow('Ville', s.city, Colors.white70),
+          _detailRow('ISP', s.isp, Colors.white),
+          _detailRow('ASN', s.asn, Colors.white54),
+          const SizedBox(height: 8),
+          Row(children: [
+            _flagChip(s.isVpn, 'VPN', Colors.cyanAccent, Icons.vpn_lock),
+            const SizedBox(width: 6),
+            _flagChip(s.isProxy, 'PROXY', Colors.orangeAccent, Icons.swap_horiz),
+            const SizedBox(width: 6),
+            _flagChip(s.isHosting, 'HOSTING', Colors.amberAccent, Icons.cloud),
+          ]),
+          const SizedBox(height: 8),
+          Text(
+            s.isVpn
+                ? '🔒 VPN détecté — bon pour contourner les blocages géo, mais\ncertains portails IPTV rejettent les IPs VPN connues.'
+                : s.isHosting
+                    ? '☁ IP de datacenter — très probablement bloquée par les portails\nprotégés par Cloudflare / anti-bot.'
+                    : s.isProxy
+                        ? '🔄 Proxy détecté par ip-api — comportement variable selon le portail.'
+                        : '🌐 Connexion directe résidentielle — meilleure chance de passer\nles portails. Pas besoin de VPN pour cette IP.',
+            style: const TextStyle(color: Colors.white70, fontSize: 11, height: 1.4),
+          ),
+        ]),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              NetworkStatusService.clearCache();
+              setState(() => _netStatus = null);
+              await _refreshNetStatus();
+            },
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('Rafraîchir'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Fermer'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value, Color color) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(children: [
+      SizedBox(width: 90, child: Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11))),
+      Expanded(child: Text(value.isEmpty ? '—' : value,
+          style: TextStyle(color: color, fontSize: 12, fontFamily: 'monospace'))),
+    ]),
+  );
+
+  Widget _flagChip(bool active, String label, Color color, IconData icon) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: active ? color.withValues(alpha: 0.2) : Colors.white10,
+      border: Border.all(color: active ? color : Colors.white24, width: 0.8),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 10, color: active ? color : Colors.white38),
+      const SizedBox(width: 3),
+      Text(label, style: TextStyle(color: active ? color : Colors.white38, fontSize: 9, fontWeight: FontWeight.bold)),
+    ]),
+  );
 
   Future<void> _applyPersistedSettings() async {
     final s = await ShammaSettings.load();
@@ -148,7 +274,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             Container(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
               child: Row(children: [
-                const Icon(Icons.storage, color: Colors.cyanAccent, size: 16),
+                Icon(Icons.storage, color: Theme.of(context).colorScheme.primary, size: 16),
                 const SizedBox(width: 8),
                 Text('${t('src_known_servers')} (${kKnownServers.length})',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
@@ -204,8 +330,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     tilePadding: const EdgeInsets.symmetric(horizontal: 16),
                     title: Text(srv.name, style: const TextStyle(color: Colors.white, fontSize: 13)),
                     trailing: Text('${srv.urls.length} URLs',
-                        style: const TextStyle(color: Colors.cyanAccent, fontSize: 11)),
-                    iconColor: Colors.cyanAccent,
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 11)),
+                    iconColor: Theme.of(context).colorScheme.primary,
                     collapsedIconColor: Colors.white38,
                     children: srv.urls.map((url) => ListTile(
                       dense: true,
@@ -231,6 +357,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
 
   @override
   void dispose() {
+    _netStatusTimer?.cancel();
     _radarAnim.dispose();
     _serverCtrl.dispose();
     _nameCtrl.dispose();
@@ -313,7 +440,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     for (final fav in List<FavoriteServer>.from(_favorites)) {
       if (semaphore.length >= 3) {
         await Future.any(semaphore);
-        semaphore.removeWhere((f) => f is Future);
+        semaphore.clear();
       }
       final f = ServerInfoService.analyze(fav.url).then((info) {
         results[fav.id] = info.httpStatus > 0 && info.httpStatus < 500;
@@ -473,24 +600,24 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       _autoFillFavoriteFromAnalysis(url, info);
       // Sauver le meilleur UA pour ce serveur → utilisé en priorité au scan
       if (info.uaCompatibility.isNotEmpty) {
-        var greenEntry = info.uaCompatibility.entries.firstWhere(
-          (e) => e.value == 200 || e.value == 512 || (e.value > 0 && e.value < 400),
+        final greenEntry = info.uaCompatibility.entries.firstWhere(
+          (e) => ScannerService.isScannableHttpCode(e.value),
           orElse: () => const MapEntry('', 0),
         );
-        // Fallback : 401/403 = serveur répond (Stalker requiert auth)
-        if (greenEntry.key.isEmpty) {
-          greenEntry = info.uaCompatibility.entries.firstWhere(
-            (e) => e.value == 401 || e.value == 403,
-            orElse: () => const MapEntry('', 0),
-          );
-        }
         if (greenEntry.key.isNotEmpty) {
           final host = Uri.tryParse(url.startsWith('http') ? url : 'http://$url')?.host ?? '';
           if (host.isNotEmpty) ScannerService.saveBestUa(host, greenEntry.key);
         }
       }
-    } catch (_) {
-      if (mounted && _analysisGeneration == gen) setState(() => _isAnalyzing = false);
+    } catch (e) {
+      if (mounted && _analysisGeneration == gen) {
+        setState(() => _isAnalyzing = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Analyse échouée (${e.runtimeType}). Retente ou vérifie les proxies.'),
+          backgroundColor: Colors.red.shade800,
+          duration: const Duration(seconds: 4),
+        ));
+      }
     }
   }
 
@@ -546,8 +673,18 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator()),
     );
-    final proxy = widget.proxyManager.getProxy();
-    final reachable = await _scanner.isServerReachable(url, proxy: proxy);
+    // Si l'analyse a déjà validé le serveur (httpStatus > 0, éventuellement via proxy),
+    // on saute le test TCP direct : il échouerait à tort sur les portails qui filtrent
+    // les IP résidentielles et que seule l'analyse via proxy a su joindre.
+    final siForCheck = info ?? _serverInfo;
+    final analysisAlreadyReached = siForCheck != null && siForCheck.httpStatus > 0;
+    final bool reachable;
+    if (analysisAlreadyReached) {
+      reachable = true;
+    } else {
+      final proxy = widget.proxyManager.getProxy();
+      reachable = await _scanner.isServerReachable(url, proxy: proxy);
+    }
     if (!mounted) return;
     Navigator.pop(context);
 
@@ -561,16 +698,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     // dans les deux cas on prend le plus rapide en latence.
     String? preUa;
     if (si != null && si.uaCompatibility.isNotEmpty) {
-      // Candidats préférés : réponse positive
-      var candidates = si.uaCompatibility.entries
-          .where((e) => e.value == 200 || e.value == 512 || (e.value > 0 && e.value < 400))
+      // Candidats scannables (couvre déjà 200/301-308/401/403/404/512 — Stalker inclus)
+      final candidates = si.uaCompatibility.entries
+          .where((e) => ScannerService.isScannableHttpCode(e.value))
           .toList();
-      // Fallback : serveur répond mais requiert auth (401/403) — normal sur Stalker
-      if (candidates.isEmpty) {
-        candidates = si.uaCompatibility.entries
-            .where((e) => e.value == 401 || e.value == 403)
-            .toList();
-      }
       if (candidates.isNotEmpty) {
         candidates.sort((a, b) {
           final la = si.uaLatencyMs[a.key] ?? 9999;
@@ -697,7 +828,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     icon: const Icon(Icons.search, size: 16),
                     label: Text(t('launch_scan'), style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.8)),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.cyanAccent,
+                      backgroundColor: Theme.of(context).colorScheme.primary,
                       foregroundColor: Colors.black87,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
@@ -790,6 +921,20 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         appBar: AppBar(
           title: Text(t('server_source')),
           actions: [
+            if (_netStatus != null) Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: _buildNetBadge(_netStatus!),
+            ),
+            IconButton(
+              icon: const Icon(Icons.bolt, color: Colors.amberAccent),
+              tooltip: 'Precheck — test rapide d\'un portail',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => PrecheckScreen(
+                  initialUrl: _serverCtrl.text.trim(),
+                  language: widget.language,
+                ),
+              )),
+            ),
             IconButton(
               icon: const Icon(Icons.memory, color: Colors.amberAccent),
               tooltip: 'MAC Generator',
@@ -798,7 +943,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               )),
             ),
             IconButton(
-              icon: const Icon(Icons.radar, color: Colors.cyanAccent),
+              icon: Icon(Icons.radar, color: Theme.of(context).colorScheme.primary),
               tooltip: 'Panel Probe',
               onPressed: () {
                 final url = _serverCtrl.text.trim();
@@ -858,7 +1003,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                       begin: Alignment.topLeft, end: Alignment.bottomRight,
                     ),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.18), width: 1),
+                    border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.18), width: 1),
                   ),
                   child: Row(children: [
                     Container(
@@ -930,13 +1075,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 ),
                 const SizedBox(height: 8),
                 _toolCard(
-                  accentColor: Colors.cyanAccent,
+                  accentColor: Theme.of(context).colorScheme.primary,
                   icon: Icons.radar,
                   iconBg: const Color(0xFF003a3a),
                   title: 'URL // SCAN',
                   subtitle: 'Recherche IPTV automatique · MAG/Xtream',
                   badge: 'RADAR',
-                  badgeColor: Colors.cyanAccent,
+                  badgeColor: Theme.of(context).colorScheme.primary,
                   onTap: () {
                     _unfocus();
                     Navigator.push(context, MaterialPageRoute(
@@ -1035,7 +1180,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       decoration: BoxDecoration(
-                        color: Colors.cyanAccent.withValues(alpha: 0.04),
+                        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.04),
                         borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
                         border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.05))),
                       ),
@@ -1043,10 +1188,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                         Container(
                           width: 32, height: 32,
                           decoration: BoxDecoration(
-                            color: Colors.cyanAccent.withValues(alpha: 0.1),
+                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(Icons.dns_rounded, color: Colors.cyanAccent, size: 17),
+                          child: Icon(Icons.dns_rounded, color: Theme.of(context).colorScheme.primary, size: 17),
                         ),
                         const SizedBox(width: 10),
                         const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1084,11 +1229,11 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+                              borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.2),
                             ),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                             suffixIcon: IconButton(
-                              icon: const Icon(Icons.storage_outlined, color: Colors.cyanAccent, size: 18),
+                              icon: Icon(Icons.storage_outlined, color: Theme.of(context).colorScheme.primary, size: 18),
                               tooltip: t('src_known_servers'),
                               onPressed: _showKnownServers,
                             ),
@@ -1115,11 +1260,11 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.5),
+                              borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.5),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.8),
+                              borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.8),
                             ),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           ),
@@ -1151,7 +1296,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(10),
-                                  borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+                                  borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.2),
                                 ),
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                               ),
@@ -1181,7 +1326,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(10),
-                                  borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+                                  borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.2),
                                 ),
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                                 suffixIcon: IconButton(
@@ -1215,13 +1360,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                                   Text(t('analyze'), style: const TextStyle(fontSize: 13)),
                               ]),
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: _isAnalyzing ? Colors.orangeAccent : Colors.cyanAccent,
+                                foregroundColor: _isAnalyzing ? Colors.orangeAccent : Theme.of(context).colorScheme.primary,
                                 side: BorderSide(color: _isAnalyzing
                                     ? Colors.orangeAccent.withValues(alpha: 0.6)
-                                    : Colors.cyanAccent.withValues(alpha: serverFilled ? 0.5 : 0.2)),
+                                    : Theme.of(context).colorScheme.primary.withValues(alpha: serverFilled ? 0.5 : 0.2)),
                                 backgroundColor: _isAnalyzing
                                     ? Colors.orange.withValues(alpha: 0.06)
-                                    : Colors.cyanAccent.withValues(alpha: serverFilled ? 0.07 : 0.0),
+                                    : Theme.of(context).colorScheme.primary.withValues(alpha: serverFilled ? 0.07 : 0.0),
                                 padding: const EdgeInsets.symmetric(vertical: 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
@@ -1322,7 +1467,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               // Tester tous
               IconButton(
                 tooltip: t('src_test_all_favs'),
-                icon: const Icon(Icons.science_outlined, size: 18, color: Colors.cyanAccent),
+                icon: Icon(Icons.science_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
                 onPressed: _favorites.isEmpty ? null : _batchTestFavorites,
@@ -1407,7 +1552,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               const SizedBox(height: 4),
               Wrap(spacing: 0, runSpacing: 3, children: [
                 badge(typeLabel, typeColor),
-                if (fav.hasVpn)   badge('VPN', Colors.cyanAccent),
+                if (fav.hasVpn)   badge('VPN', Theme.of(context).colorScheme.primary),
                 if (fav.hasProxy) badge('PROXY', Colors.orange),
                 if (fav.has4g5g)  badge('4G/5G', Colors.pinkAccent),
                 if (fav.countryCode.isNotEmpty)
@@ -1446,17 +1591,6 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       ),
     );
   }
-
-  // ── Carte URLScan enrichie ─────────────────────────────────────
-
-  Widget _miniInfo(IconData icon, String label, Color color) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: 10, color: color),
-      const SizedBox(width: 3),
-      Text(label, style: TextStyle(color: color, fontSize: 9, fontFamily: 'monospace')),
-    ],
-  );
 
   // ── Panneau d'info serveur ─────────────────────────────────────
 
@@ -1498,14 +1632,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 ? Colors.orangeAccent
                 : Colors.redAccent;
 
-    // Couleur code HTTP
-    final httpColor = info.httpStatus == 200 || info.httpStatus == 404 || info.httpStatus == 512
-        ? Colors.greenAccent
-        : info.httpStatus >= 400
-            ? Colors.redAccent
-            : info.httpStatus > 0
-                ? Colors.orangeAccent
-                : Colors.grey;
+    // Couleur code HTTP (règle unifiée — cf. ScannerService.colorBucketForHttpCode)
+    final httpColor = switch (ScannerService.colorBucketForHttpCode(info.httpStatus)) {
+      'ok'        => Colors.greenAccent,
+      'transient' => Colors.orangeAccent,
+      'error'     => Colors.redAccent,
+      _           => Colors.grey,
+    };
 
     return Container(
       decoration: BoxDecoration(
@@ -1556,12 +1689,14 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             child: Column(
               children: [
                 // Réseau
-                _infoRow(Icons.router, 'IP', info.ip, Colors.cyanAccent),
+                _infoRow(Icons.router, 'IP', info.ip, Theme.of(context).colorScheme.primary),
                 _infoRow(Icons.speed, t('info_latency'),
                     info.latencyMs >= 0 ? '${info.latencyMs} ms' : 'N/A', latColor),
                 _infoRow(Icons.dns, t('info_http_server'), info.serverSoftware, Colors.white70),
                 if (info.httpStatus > 0)
-                  _infoRow(Icons.http, t('info_http_code'), '${info.httpStatus}', httpColor),
+                  _infoRow(Icons.http, t('info_http_code'),
+                      '${info.httpStatus}${info.reachedViaProxy ? "  ·  VIA PROXY" : ""}',
+                      info.reachedViaProxy ? Colors.purpleAccent : httpColor),
                 if (info.openPorts.isNotEmpty)
                   _infoRow(Icons.settings_ethernet, t('info_open_ports'),
                       info.openPorts.join('  •  '), Colors.greenAccent),
@@ -1598,7 +1733,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   const Divider(height: 20, color: Colors.white12),
                   if (info.detectedPortalPath.isNotEmpty)
                     _infoRow(Icons.link, t('info_portal_detected'),
-                        info.detectedPortalPath, Colors.cyanAccent),
+                        info.detectedPortalPath, Theme.of(context).colorScheme.primary),
                   if (info.portalVersion.isNotEmpty)
                     _infoRow(Icons.info_outline, t('info_portal_version'),
                         info.portalVersion, Colors.white60),
@@ -1608,10 +1743,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 if (info.uaCompatibility.isNotEmpty) ...[
                   const Divider(height: 20, color: Colors.white12),
                   Row(children: [
-                    const Icon(Icons.devices, size: 13, color: Colors.cyanAccent),
+                    Icon(Icons.devices, size: 13, color: Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 6),
                     Text(t('ua_compat_title'),
-                        style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 11)),
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold, fontSize: 11)),
                   ]),
                   const SizedBox(height: 8),
                   if (info.portalVersion.isNotEmpty && info.detectedType != 'mag')
@@ -1624,7 +1759,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: info.uaCompatibility.entries.map((e) {
-                        final ok = e.value == 200 || e.value == 512 || (e.value > 0 && e.value < 400);
+                        final ok = ScannerService.isScannableHttpCode(e.value);
                         final color = ok ? Colors.greenAccent : (e.value == 0 ? Colors.grey : Colors.redAccent);
                         final latMs = info.uaLatencyMs[e.key] ?? -1;
                         final latLabel = latMs >= 0 ? ' · ${latMs}ms' : '';
@@ -1666,7 +1801,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: info.urlscanUas.entries.map((e) {
-                        final ok = e.value == 200 || e.value == 512 || (e.value > 0 && e.value < 400);
+                        final ok = ScannerService.isScannableHttpCode(e.value);
                         final color = ok ? Colors.greenAccent : (e.value == 0 ? Colors.grey : Colors.redAccent);
                         return Container(
                           margin: const EdgeInsets.only(right: 6, bottom: 4),
@@ -1689,16 +1824,75 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   ),
                 ],
 
+                // ── Analyse avancée v6.6.95+ : honeypot / WAF / reco scan ───────
+                if (info.isHoneypot || info.hasWaf || info.scanTips.isNotEmpty) ...[
+                  const Divider(height: 20, color: Colors.white12),
+                  Row(children: [
+                    Icon(info.isHoneypot ? Icons.warning_amber_rounded : Icons.auto_awesome,
+                         size: 14, color: info.isHoneypot ? Colors.redAccent : Colors.amberAccent),
+                    const SizedBox(width: 6),
+                    Text(info.isHoneypot ? 'PIÈGE DÉTECTÉ (HONEYPOT)' : 'ANALYSE AVANCÉE & RECOMMANDATIONS',
+                         style: TextStyle(
+                           color: info.isHoneypot ? Colors.redAccent : Colors.amberAccent,
+                           fontWeight: FontWeight.bold, fontSize: 11)),
+                  ]),
+                  const SizedBox(height: 8),
+                  if (info.isHoneypot) Container(
+                    padding: const EdgeInsets.all(8),
+                    margin: const EdgeInsets.only(bottom: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('Portail piège détecté : renvoie un faux token pour tout MAC.',
+                           style: TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Text('Token : ${info.honeypotToken.length > 42 ? info.honeypotToken.substring(0,42)+"…" : info.honeypotToken}',
+                           style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontFamily: 'monospace')),
+                    ]),
+                  ),
+                  if (info.hasWaf)
+                    _infoRow(Icons.shield, 'WAF / Protection', info.wafType, Colors.orangeAccent),
+                  if (info.contentEndpoint.isNotEmpty)
+                    _infoRow(Icons.folder_open, 'Endpoint contenu',
+                        Uri.parse(info.contentEndpoint).path, Colors.cyanAccent),
+                  if (info.liveChannelsSample > 0)
+                    _infoRow(Icons.live_tv, 'Chaînes LIVE détectées',
+                        '${info.liveChannelsSample}', Colors.greenAccent),
+                  if (!info.isHoneypot) ...[
+                    _infoRow(Icons.hub, 'Threads recommandés',
+                        '${info.recommendedThreads}', Colors.cyanAccent),
+                    if (info.recommendedUa.isNotEmpty)
+                      _infoRow(Icons.devices_other, 'UA recommandé',
+                          info.recommendedUa, Colors.greenAccent),
+                    _infoRow(Icons.vpn_lock,
+                        info.recommendedUseProxy ? 'Proxy OBLIGATOIRE' : 'Proxy optionnel',
+                        info.recommendedUseProxy ? 'OUI' : 'Non',
+                        info.recommendedUseProxy ? Colors.orangeAccent : Colors.white54),
+                  ],
+                  if (info.scanTips.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    for (final tip in info.scanTips)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3, left: 4),
+                        child: Text(tip,
+                            style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                      ),
+                  ],
+                ],
+
                 // Bouton scanner ce serveur
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     onPressed: () => _goToServerType(_serverCtrl.text.trim(), info: info),
-                    icon: const Icon(Icons.play_arrow, size: 18),
-                    label: Text(t('src_scan_server')),
+                    icon: Icon(info.isHoneypot ? Icons.warning : Icons.play_arrow, size: 18),
+                    label: Text(info.isHoneypot ? 'Scanner quand même (déconseillé)' : t('src_scan_server')),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.teal[700],
+                      backgroundColor: info.isHoneypot ? Colors.red[900] : Colors.teal[700],
                       padding: const EdgeInsets.symmetric(vertical: 11),
                     ),
                   ),

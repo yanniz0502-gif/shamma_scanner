@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'screens/language_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/ai_manager.dart';
 import 'services/telegram_notifier.dart';
 import 'services/proxy_manager.dart';
+import 'services/theme_provider.dart';
 
 void main() {
   // media_kit (libmpv/FFmpeg) : moteur type VLC pour lire le MPEG-TS live
@@ -26,23 +27,36 @@ class _ShammaAppState extends State<ShammaApp> {
   final ProxyManager proxyManager = ProxyManager();
 
   @override
+  void initState() {
+    super.initState();
+    ThemeProvider.instance.load();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Shamma MacScanner V5',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorSchemeSeed: const Color(0xFF00E5FF),
-        scaffoldBackgroundColor: const Color(0xFF0F0F0F),
-      ),
-      home: SplashScreen(
-        next: LanguageScreen(
-          aiManager: aiManager,
-          telegram: telegram,
-          proxyManager: proxyManager,
-        ),
-      ),
+    return AnimatedBuilder(
+      animation: ThemeProvider.instance,
+      builder: (context, _) {
+        final tp = ThemeProvider.instance;
+        return MaterialApp(
+          title: 'Shamma MacScanner V5',
+          debugShowCheckedModeBanner: false,
+          theme: tp.themeData,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(tp.fontScale),
+            ),
+            child: child!,
+          ),
+          home: SplashScreen(
+            next: LanguageScreen(
+              aiManager: aiManager,
+              telegram: telegram,
+              proxyManager: proxyManager,
+            ),
+          ),
+        );
+      },
     );
   }
 }

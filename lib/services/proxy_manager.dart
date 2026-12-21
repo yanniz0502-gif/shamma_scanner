@@ -1,7 +1,13 @@
-import 'dart:math';
+﻿import 'dart:math';
 import 'proxy_checker.dart';
 
 class ProxyManager {
+  /// Référence partagée vers le ProxyManager actif de l'app.
+  /// Rempli par le ProxyScreen après loadFromLines/loadChecked ;
+  /// réutilisé par ServerInfoService pour relancer l'analyse via proxy
+  /// quand la sonde directe échoue (serveur filtrant les IP).
+  static ProxyManager? shared;
+
   final List<String> _proxies = [];
   final Map<String, int> _latencies = {};
   final Set<String> _blacklist = {};
@@ -9,10 +15,17 @@ class ProxyManager {
   final Map<String, int> _consecutiveFails = {};
   final Map<String, int> _successCounts = {};  // score de succès par proxy
   final Map<String, DateTime> _cooldowns = {};
+  // Dernier usage de chaque proxy — permet un rate-limit "preventif" (mini-cooldown)
+  // pour ne pas spammer le même proxy et déclencher une détection anti-bot côté portail.
+  final Map<String, DateTime> _lastUseAt = {};
   int _index = 0;
   int _used = 0;
   int _deadCount = 0;  // proxies morts lors de la vérification
   bool enabled = false;
+  // Mini-cooldown entre 2 usages du même proxy (ms). 1500 ms = un proxy ne peut
+  // être réutilisé que toutes les 1.5 sec, ce qui lisse la charge et évite les
+  // bursts de 10 req/sec sur le même proxy qui font flamber les 429/WAF.
+  int minReuseIntervalMs = 1500;
 
   // Quarantaine exponentielle (façon Red_Bleu) : 20s→40s→80s→…→300s max
   static const int _maxFails = 8;           // blacklist permanente après 8 échecs cumulatifs
@@ -37,6 +50,7 @@ class ProxyManager {
       }
     }
     enabled = _proxies.isNotEmpty;
+    if (enabled) ProxyManager.shared = this;
   }
 
   /// Charge les proxies vérifiés, triés par latence croissante (plus rapide = premier utilisé).
@@ -60,18 +74,33 @@ class ProxyManager {
     _deadCount = (totalChecked ?? 0) - sorted.length;
     if (_deadCount < 0) _deadCount = 0;
     enabled = _proxies.isNotEmpty;
+    if (enabled) ProxyManager.shared = this;
   }
 
-  /// Retourne le prochain proxy actif (hors blacklist et cooldown).
+  /// Retourne le prochain proxy actif (hors blacklist, cooldown, et mini-cooldown).
   /// Préférence : proxies avec le meilleur score de succès.
+  /// Le mini-cooldown (minReuseIntervalMs) évite de spammer le même proxy.
   Map<String, String>? getProxy() {
     if (!enabled || _proxies.isEmpty) return null;
     final now = DateTime.now();
-    var active = _proxies.where((p) =>
-      !_blacklist.contains(p) &&
-      (_cooldowns[p] == null || now.isAfter(_cooldowns[p]!))
-    ).toList();
-    if (active.isEmpty) return null;
+    final minGap = Duration(milliseconds: minReuseIntervalMs);
+    var active = _proxies.where((p) {
+      if (_blacklist.contains(p)) return false;
+      if (_cooldowns[p] != null && now.isBefore(_cooldowns[p]!)) return false;
+      // Mini-cooldown preventif : évite d'enchaîner 2 requêtes trop rapprochées
+      // sur le même proxy (anti-bot des portails détecte ça comme burst).
+      final last = _lastUseAt[p];
+      if (last != null && now.difference(last) < minGap) return false;
+      return true;
+    }).toList();
+    // Si tout le monde est en mini-cooldown, on relâche la contrainte (évite freeze)
+    if (active.isEmpty) {
+      active = _proxies.where((p) =>
+        !_blacklist.contains(p) &&
+        (_cooldowns[p] == null || now.isAfter(_cooldowns[p]!))
+      ).toList();
+      if (active.isEmpty) return null;
+    }
     // Tri par score (succès - échecs) décroissant pour favoriser les bons proxies
     active.sort((a, b) {
       final sa = (_successCounts[a] ?? 0) - (_failCounts[a] ?? 0);
@@ -84,6 +113,7 @@ class ProxyManager {
     final p = top[_index % top.length];
     _index++;
     _used++;
+    _lastUseAt[p] = now;
     return {'http': p, 'https': p};
   }
 

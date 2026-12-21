@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -149,10 +149,8 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
 
     return GestureDetector(
       onTap: _inputFocus.unfocus,
-      child: Scaffold(
-        backgroundColor: const Color(0xFF0A0A1A),
-        appBar: AppBar(
-          backgroundColor: const Color(0xFF0d0d1f),
+      child: Scaffold(        appBar: AppBar(
+          backgroundColor: Theme.of(context).colorScheme.surface,
           iconTheme: const IconThemeData(color: Colors.white70),
           title: const Row(children: [
             Icon(Icons.link, color: Colors.tealAccent, size: 20),
@@ -407,6 +405,14 @@ class _ResultCardState extends State<_ResultCard> {
     if (i.portalVersion.isNotEmpty) buf.writeln('Version   : ${i.portalVersion}');
     if (i.activeCons != null) buf.writeln('Connexions: ${i.activeCons}/${i.maxCons}');
     if (i.openPorts.isNotEmpty) buf.writeln('Ports     : ${i.openPorts.join(', ')}');
+    if (i.hasWaf) buf.writeln('WAF       : ${i.wafType}');
+    if (i.isHoneypot) buf.writeln('HONEYPOT  : OUI (token=${i.honeypotToken})');
+    if (i.contentEndpoint.isNotEmpty) buf.writeln('Contenu   : ${i.contentEndpoint}');
+    if (i.liveChannelsSample > 0) buf.writeln('Live échantillon : ${i.liveChannelsSample} chaînes');
+    if (i.recommendedUa.isNotEmpty) buf.writeln('UA recommandé : ${i.recommendedUa}');
+    buf.writeln('Threads   : ${i.recommendedThreads}');
+    buf.writeln('Proxy     : ${i.recommendedUseProxy ? 'OUI' : 'Optionnel'}');
+    for (final tip in i.scanTips) buf.writeln('  • $tip');
     Clipboard.setData(ClipboardData(text: buf.toString()));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(t('uc_report_copied')), duration: const Duration(seconds: 1)),
@@ -492,20 +498,25 @@ class _ResultCardState extends State<_ResultCard> {
             color: const Color(0xFF0A1520),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
           ),
-          child: Row(children: [
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_host, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace')),
-              Text(widget.url, style: const TextStyle(color: Colors.white38, fontSize: 9, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis),
-            ])),
-            const SizedBox(width: 6),
-            // Type badge
-            if (info.panelSoftware.isNotEmpty)
-              _badge(info.panelSoftware.length > 12 ? info.panelSoftware.substring(0, 12) : info.panelSoftware, Colors.purple),
-            if (info.panelSoftware.isEmpty && info.detectedType != 'unknown')
-              _badge(info.detectedType.toUpperCase(), info.detectedType == 'mag' ? Colors.blue : Colors.deepPurple),
-            const SizedBox(width: 4),
-            // HTTP status
-            _badge('HTTP ${info.httpStatus}', _httpColor(info.httpStatus)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            // ── Gros badge statut global ───────────────────────────────
+            _buildAliveBadge(info),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_host, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace')),
+                Text(widget.url, style: const TextStyle(color: Colors.white38, fontSize: 9, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis),
+              ])),
+              const SizedBox(width: 6),
+              // Type badge
+              if (info.panelSoftware.isNotEmpty)
+                _badge(info.panelSoftware.length > 12 ? info.panelSoftware.substring(0, 12) : info.panelSoftware, Colors.purple),
+              if (info.panelSoftware.isEmpty && info.detectedType != 'unknown')
+                _badge(info.detectedType.toUpperCase(), info.detectedType == 'mag' ? Colors.blue : Colors.deepPurple),
+              const SizedBox(width: 4),
+              // HTTP status
+              _badge('HTTP ${info.httpStatus}', _httpColor(info.httpStatus)),
+            ]),
           ]),
         ),
 
@@ -515,7 +526,7 @@ class _ResultCardState extends State<_ResultCard> {
 
             // ── Ligne géo + réseau ────────────────────────────────────────
             Wrap(spacing: 10, runSpacing: 6, children: [
-              _chip(Icons.router, info.ip, Colors.cyanAccent),
+              _chip(Icons.router, info.ip, Theme.of(context).colorScheme.primary),
               _chip(Icons.flag_outlined, '$flag ${info.country}', Colors.white70),
               _chip(Icons.location_city, '${info.city}', Colors.white54),
               _chip(Icons.business, _trunc(info.isp, 20), Colors.blueAccent),
@@ -593,6 +604,49 @@ class _ResultCardState extends State<_ResultCard> {
               ],
             ],
 
+            // ── Analyse avancée (v6.6.95) ───────────────────────────────
+            if (info.isHoneypot || info.hasWaf || info.scanTips.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Row(children: [
+                Icon(info.isHoneypot ? Icons.warning_amber_rounded : Icons.lightbulb_outline,
+                     size: 12, color: info.isHoneypot ? Colors.redAccent : Colors.amberAccent),
+                const SizedBox(width: 6),
+                Text(info.isHoneypot ? 'PIÈGE DÉTECTÉ' : 'Recommandations de scan',
+                     style: TextStyle(
+                       color: info.isHoneypot ? Colors.redAccent : Colors.amberAccent,
+                       fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+              ]),
+              const SizedBox(height: 4),
+              if (info.isHoneypot) Container(
+                padding: const EdgeInsets.all(6),
+                margin: const EdgeInsets.only(bottom: 4),
+                decoration: BoxDecoration(
+                  color: Colors.red.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
+                ),
+                child: Text('Token sentinelle : ${info.honeypotToken.length > 32 ? info.honeypotToken.substring(0,32)+"…" : info.honeypotToken}',
+                     style: const TextStyle(color: Colors.redAccent, fontSize: 9, fontFamily: 'monospace')),
+              ),
+              for (final tip in info.scanTips) Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Text(tip, style: const TextStyle(color: Colors.white70, fontSize: 10)),
+              ),
+              if (!info.isHoneypot) ...[
+                const SizedBox(height: 4),
+                Row(children: [
+                  _chip(Icons.hub, 'Threads: ${info.recommendedThreads}', Colors.cyanAccent),
+                  const SizedBox(width: 10),
+                  if (info.recommendedUa.isNotEmpty)
+                    _chip(Icons.devices, 'UA: ${info.recommendedUa}', Colors.greenAccent),
+                  const SizedBox(width: 10),
+                  _chip(info.recommendedUseProxy ? Icons.vpn_lock : Icons.vpn_lock_outlined,
+                        info.recommendedUseProxy ? 'Proxy: OUI' : 'Proxy: optionnel',
+                        info.recommendedUseProxy ? Colors.orangeAccent : Colors.white54),
+                ]),
+              ],
+            ],
+
             // ── Actions ───────────────────────────────────────────────────
             const SizedBox(height: 12),
             Row(children: [
@@ -601,7 +655,7 @@ class _ResultCardState extends State<_ResultCard> {
                   icon: const Icon(Icons.search, size: 14),
                   label: Text(t('uc_scan'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.cyanAccent,
+                    backgroundColor: info.isHoneypot ? Colors.red.shade900 : Theme.of(context).colorScheme.primary,
                     foregroundColor: Colors.black87,
                     padding: const EdgeInsets.symmetric(vertical: 9),
                   ),
@@ -639,6 +693,78 @@ class _ResultCardState extends State<_ResultCard> {
   }
 
   // ── Widgets helpers ─────────────────────────────────────────────────────────
+
+  /// Gros badge statut global : ACTIF / INACTIF / BLOQUÉ / LENT
+  /// Lit httpStatus, latencyMs, detectedType pour produire un verdict clair.
+  Widget _buildAliveBadge(ServerInfo info) {
+    final code = info.httpStatus;
+    final lat = info.latencyMs;
+    String label;
+    String subtitle;
+    IconData icon;
+    Color color;
+
+    if (code == 0 || code == -1) {
+      label = 'INACTIF';
+      subtitle = 'Aucune réponse (timeout) — serveur hors ligne ou IP bloquée';
+      icon = Icons.cloud_off;
+      color = Colors.redAccent;
+    } else if (code == 401 || code == 403 || code == 407) {
+      label = 'BLOQUÉ';
+      subtitle = 'WAF/firewall refuse ton IP (HTTP $code). Change de VPN/proxy.';
+      icon = Icons.block;
+      color = Colors.orange;
+    } else if (code == 429 || code == 503) {
+      label = 'RATE-LIMIT';
+      subtitle = 'Trop de requêtes (HTTP $code). Attends ou change d\'IP.';
+      icon = Icons.hourglass_bottom;
+      color = Colors.amber;
+    } else if (code >= 500) {
+      label = 'ERREUR';
+      subtitle = 'Erreur serveur HTTP $code';
+      icon = Icons.error;
+      color = Colors.redAccent;
+    } else if (code == 404 && info.detectedPortalPath.isEmpty && info.detectedType == 'unknown') {
+      label = 'INACTIF';
+      subtitle = 'Page inexistante (404) et aucun portail IPTV détecté';
+      icon = Icons.help_outline;
+      color = Colors.orangeAccent;
+    } else if (lat > 3000) {
+      label = 'ACTIF (LENT)';
+      subtitle = 'Répond mais très lent (${lat}ms). Scan sera très long.';
+      icon = Icons.speed;
+      color = Colors.yellowAccent;
+    } else if (info.detectedType == 'mag' || info.detectedType == 'xtream' ||
+               info.detectedPortalPath.isNotEmpty || info.panelSoftware.isNotEmpty) {
+      label = 'ACTIF';
+      subtitle = 'Portail ${info.detectedType.toUpperCase()} vivant, prêt à scanner';
+      icon = Icons.check_circle;
+      color = Colors.greenAccent;
+    } else {
+      label = 'INCERTAIN';
+      subtitle = 'Répond (HTTP $code) mais aucun protocole IPTV reconnu';
+      icon = Icons.help;
+      color = Colors.white54;
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        border: Border.all(color: color.withValues(alpha: 0.6), width: 1),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(children: [
+        Icon(icon, color: color, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 1)),
+          Text(subtitle, style: TextStyle(color: color.withValues(alpha: 0.85), fontSize: 10)),
+        ])),
+      ]),
+    );
+  }
 
   Widget _badge(String label, Color color) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -724,7 +850,7 @@ class _ResultCardState extends State<_ResultCard> {
 
   Color _httpColor(int code) {
     if (code == 200) return Colors.green;
-    if (code == 512) return Colors.cyanAccent;
+    if (code == 512) return Theme.of(context).colorScheme.primary;
     if (code == 404) return Colors.orange;
     if (code >= 400 && code < 500) return Colors.orangeAccent;
     if (code >= 500) return Colors.redAccent;

@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ProxyScraper {
@@ -51,6 +51,15 @@ class ProxyScraper {
     _Src('https://raw.githubusercontent.com/stormsia/proxy-list/main/http.txt'),
     _Src('https://www.proxy-list.download/api/v1/get?type=http'),
     _Src('https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc&protocols=http', isJson: true),
+    // ── Sources additionnelles importées d'OvAin (v6.7.58) ────────────────
+    _Src('https://spys.me/proxy.txt'),
+    _Src('https://raw.githubusercontent.com/zloi-user/hideip.me/main/http.txt'),
+    _Src('https://raw.githubusercontent.com/VPSLabCloud/VPSLab-Free-Proxy-List/main/http_elite.txt'),
+    // Geonode filtré FR (plus souvent résidentiel que la liste mondiale)
+    _Src('https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&protocols=http&country=FR', isJson: true),
+    _Src('https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&protocols=http&country=BE', isJson: true),
+    // ProxyScrape v2 country=fr
+    _Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=fr'),
   ];
 
   // ── ELITE (anonymat renforcé) ─────────────────────────────────────────────
@@ -283,9 +292,12 @@ class ProxyScraper {
 
   /// Scrape les types demandés (en parallèle), retourne une liste dédupliquée ip:port.
   /// Si [selectedCountries] est non-vide, ajoute des sources filtrées par pays.
-  static Future<List<String>> scrapeByTypes(List<String> selectedTypes) async {
+  /// [maxProxies] : si > 0, limite le pool final (après dedup) à ce nombre.
+  /// Utile pour cibler un volume précis (500 / 1000 / 5000…) au lieu de
+  /// tout télécharger — gain énorme sur le temps de check côté client.
+  static Future<List<String>> scrapeByTypes(List<String> selectedTypes, {int maxProxies = 0}) async {
     final countries = List<String>.from(selectedCountries);
-    final cacheKey = [...selectedTypes.toSet().toList()..sort(), ...countries..sort()];
+    final cacheKey = [...selectedTypes.toSet().toList()..sort(), ...countries..sort(), 'max=$maxProxies'];
     final keyStr = cacheKey.join(',');
     if (_cachedProxies != null &&
         _cachedKey == keyStr &&
@@ -294,64 +306,107 @@ class ProxyScraper {
       return List<String>.from(_cachedProxies!);
     }
 
-    final Set<_Src> sources = {};
+    // Sources taguées par protocole pour préfixer socks4:// / socks5:// après fetch
+    final Map<_Src, String> taggedSources = {};
 
     if (countries.isEmpty) {
-      // Pas de filtre pays : sources globales classiques
       for (final t in selectedTypes) {
         switch (t) {
           case 'http':
           case 'https':
-            sources.addAll(_httpSources);
+            for (final s in _httpSources) taggedSources[s] = 'http';
           case 'elite':
-            sources.addAll(_eliteSources);
+            for (final s in _eliteSources) taggedSources[s] = 'http';
           case 'residential':
-            sources.addAll(_residentialSources);
+            for (final s in _residentialSources) taggedSources[s] = 'http';
           case 'mobile':
-            sources.addAll(_mobileSources);
+            for (final s in _mobileSources) taggedSources[s] = 'http';
           case 'forge':
-            sources.addAll(_forgeSources);
+            for (final s in _forgeSources) taggedSources[s] = 'http';
           case 'socks4':
-            sources.addAll(_socks4Sources);
+            for (final s in _socks4Sources) taggedSources[s] = 'socks4';
           case 'socks5':
-            sources.addAll(_socks5Sources);
+            for (final s in _socks5Sources) taggedSources[s] = 'socks5';
         }
       }
     } else {
-      // Filtre pays : APIs dynamiques par code ISO
+      // 1) Sources country-aware (prioritaires, proxies filtrés par pays)
       for (final cc in countries) {
         final c = cc.toLowerCase();
         for (final t in selectedTypes) {
           final proto = (t == 'https' || t == 'elite') ? 'http' : (t == 'forge' || t == 'residential' || t == 'mobile') ? 'http' : t;
-          // proxyscrape v2
-          sources.add(_Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=$proto&timeout=10000&country=$c'));
-          // proxyscrape v4
-          sources.add(_Src('https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=$proto&proxy_format=ipport&format=text&country=$c'));
-          // geonode JSON
-          sources.add(_Src(
-            'https://proxylist.geonode.com/api/proxy-list?limit=500&page=1&sort_by=lastChecked&sort_type=desc&country=${cc.toUpperCase()}&protocols=$proto',
-            isJson: true,
-          ));
-          // proxy-list.download
-          sources.add(_Src('https://www.proxy-list.download/api/v1/get?type=$proto&country=${cc.toUpperCase()}'));
+          final tag = (t == 'socks4') ? 'socks4' : (t == 'socks5') ? 'socks5' : 'http';
+          taggedSources[_Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=$proto&timeout=5000&country=$c')] = tag;
+          taggedSources[_Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=$proto&timeout=10000&country=$c')] = tag;
+          taggedSources[_Src('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=$proto&timeout=15000&country=$c&anonymity=all&ssl=all')] = tag;
+          taggedSources[_Src('https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=$proto&proxy_format=ipport&format=text&country=$c')] = tag;
+          for (final page in [1, 2, 3, 4, 5]) {
+            taggedSources[_Src(
+              'https://proxylist.geonode.com/api/proxy-list?limit=500&page=$page&sort_by=lastChecked&sort_type=desc&country=${cc.toUpperCase()}&protocols=$proto',
+              isJson: true,
+            )] = tag;
+          }
+          taggedSources[_Src('https://www.proxy-list.download/api/v1/get?type=$proto&country=${cc.toUpperCase()}')] = tag;
+          taggedSources[_Src('https://api.openproxy.space/list/$proto?country=${cc.toUpperCase()}')] = tag;
+        }
+      }
+      // 2) Sources mondiales en COMPLÉMENT : les API country-aware publiques
+      // plafonnent vite (geonode FR ≈ 30-50 proxies, ProxyScrape FR idem).
+      // On ajoute les sources mondiales pour fournir le pool, le check en
+      // aval filtrera les morts et le scan utilisera les plus rapides d'abord
+      // (qui sont souvent les géo-proches par latence).
+      for (final t in selectedTypes) {
+        switch (t) {
+          case 'http':
+          case 'https':
+            for (final s in _httpSources) taggedSources[s] = 'http';
+          case 'elite':
+            for (final s in _eliteSources) taggedSources[s] = 'http';
+          case 'residential':
+            for (final s in _residentialSources) taggedSources[s] = 'http';
+          case 'mobile':
+            for (final s in _mobileSources) taggedSources[s] = 'http';
+          case 'forge':
+            for (final s in _forgeSources) taggedSources[s] = 'http';
+          case 'socks4':
+            for (final s in _socks4Sources) taggedSources[s] = 'socks4';
+          case 'socks5':
+            for (final s in _socks5Sources) taggedSources[s] = 'socks5';
         }
       }
     }
 
-    final results = await Future.wait(sources.map(_fetchSource));
-    final regex = RegExp(r'^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$');
+    final entries = taggedSources.entries.toList();
+    final results = await Future.wait(entries.map((e) => _fetchSource(e.key)));
+    final ipPortRegex = RegExp(r'^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$');
     final Set<String> all = {};
-    for (final list in results) {
-      for (final line in list) {
+    for (int i = 0; i < results.length; i++) {
+      final tag = entries[i].value;
+      for (final line in results[i]) {
         final clean = line.trim();
-        if (regex.hasMatch(clean)) all.add(clean);
+        if (ipPortRegex.hasMatch(clean)) {
+          // Préfixer socks4/5 pour que ProxyChecker les vérifie avec le bon protocole
+          if (tag == 'socks5') {
+            all.add('socks5://$clean');
+          } else if (tag == 'socks4') {
+            all.add('socks4://$clean');
+          } else {
+            all.add(clean);
+          }
+        }
       }
     }
     final result = all.toList();
-    _cachedProxies = result;
+    // Applique la limite utilisateur (slice sur les N premiers après dedup).
+    // L'ordre dépend du Set qui préserve l'ordre d'insertion → les premiers
+    // sont les proxies des 1ères sources répondues (souvent les plus rapides).
+    final limited = (maxProxies > 0 && result.length > maxProxies)
+        ? result.sublist(0, maxProxies)
+        : result;
+    _cachedProxies = limited;
     _cachedKey = keyStr;
     _cacheExpiry = DateTime.now().add(const Duration(minutes: 30));
-    return result;
+    return limited;
   }
 
   static Future<List<String>> _fetchSource(_Src src) async {

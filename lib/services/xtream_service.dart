@@ -166,4 +166,18 @@ class XtreamService {
   String liveUrl(dynamic id) => '$base/live/$user/$pass/$id.ts';
   String vodUrl(dynamic id, String ext) => '$base/movie/$user/$pass/$id.$ext';
   String seriesUrl(dynamic id, String ext) => '$base/series/$user/$pass/$id.$ext';
+
+  /// Catchup / Replay Xtream.
+  /// Format officiel : /streaming/timeshift.php?username=X&password=Y
+  ///                   &stream=STREAMID&start=YYYY-MM-DD:HH-mm&duration=NN
+  /// Format alternatif (plus compatible) : /timeshift/USER/PASS/DURATION/START/STREAMID.ts
+  /// On privilégie le format alternatif, mieux supporté par ExoPlayer/mpv.
+  String timeshiftUrl(dynamic streamId, DateTime start, int durationMinutes) {
+    final s = '${start.year.toString().padLeft(4, '0')}-'
+              '${start.month.toString().padLeft(2, '0')}-'
+              '${start.day.toString().padLeft(2, '0')}:'
+              '${start.hour.toString().padLeft(2, '0')}-'
+              '${start.minute.toString().padLeft(2, '0')}';
+    return '$base/timeshift/$user/$pass/$durationMinutes/$s/$streamId.ts';
+  }
 }

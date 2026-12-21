@@ -1,1 +1,1 @@
-class HoneypotDetector { } 
+﻿class HoneypotDetector { } 

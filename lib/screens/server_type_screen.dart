@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'combo_screen.dart';
 import '../services/translations.dart';
 import '../services/ai_manager.dart';
@@ -86,16 +86,14 @@ class _ServerTypeScreenState extends State<ServerTypeScreen> {
   @override
   Widget build(BuildContext context) {
     String t(String key) => Translations.t(widget.language, key);
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0d0d1f),
+    return Scaffold(      appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
         iconTheme: const IconThemeData(color: Colors.white70),
         title: Row(children: [
-          const Icon(Icons.dns_outlined, color: Colors.cyanAccent, size: 20),
+          Icon(Icons.dns_outlined, color: Theme.of(context).colorScheme.primary, size: 20),
           const SizedBox(width: 8),
           Text(t('server_type'),
-              style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+              style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
       ),
       body: Column(
@@ -223,7 +221,7 @@ class _ServerTypeScreenState extends State<ServerTypeScreen> {
           // Bouton toujours visible en bas
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: OutlinedButton.icon(
+            child: ElevatedButton.icon(
               onPressed: () {
                 Navigator.push(context, MaterialPageRoute(
                   builder: (_) => ComboScreen(
@@ -241,11 +239,13 @@ class _ServerTypeScreenState extends State<ServerTypeScreen> {
               },
               icon: const Icon(Icons.arrow_forward, size: 18),
               label: Text(t('next'),
-                style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.6)),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.cyanAccent,
-                side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.7), width: 1),
-                backgroundColor: Colors.cyanAccent.withValues(alpha: 0.08),
+                style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.6, fontSize: 15)),
+              style: ElevatedButton.styleFrom(
+                // Couleurs fixes pour rester lisible sur TOUS les thèmes
+                // (Portugal vert/jaune cassait le bouton quasi invisible).
+                foregroundColor: Colors.white,
+                backgroundColor: Theme.of(context).colorScheme.primary,
+                elevation: 3,
                 padding: const EdgeInsets.all(16),
                 minimumSize: const Size.fromHeight(52),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),

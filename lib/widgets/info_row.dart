@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 /// Ligne info partagée (icône + label + valeur).
 /// Paramètres optionnels pour adapter le style à chaque écran.

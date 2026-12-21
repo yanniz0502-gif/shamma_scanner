@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/server_info_service.dart';
 import '../services/scanner_service.dart';
@@ -78,12 +78,10 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
         _redirects = info!.redirectChain.isNotEmpty ? info.redirectChain : redirects;
         // Mémoriser le meilleur UA
         if (info.uaCompatibility.isNotEmpty) {
+          // isScannableHttpCode couvre déjà 200/401/403/404/512 → un seul passage suffit.
           final best = info.uaCompatibility.entries.firstWhere(
-            (e) => e.value == 200 || e.value == 512,
-            orElse: () => info!.uaCompatibility.entries.firstWhere(
-              (e) => e.value == 401 || e.value == 403,
-              orElse: () => const MapEntry('', 0),
-            ),
+            (e) => ScannerService.isScannableHttpCode(e.value),
+            orElse: () => const MapEntry('', 0),
           );
           if (best.key.isNotEmpty) {
             final host = Uri.tryParse(widget.serverUrl)?.host ?? '';
@@ -109,17 +107,13 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
   // ── Build ────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF06060f),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0a0a1a),
-        elevation: 0,
+    return Scaffold(      appBar: AppBar(        elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white70, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
         title: Row(children: [
-          const Icon(Icons.radar, color: Colors.cyanAccent, size: 22),
+          Icon(Icons.radar, color: Theme.of(context).colorScheme.primary, size: 22),
           const SizedBox(width: 10),
           Text(t('probe_title'),
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
@@ -151,6 +145,8 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
               if (_redirects.isNotEmpty) _redirectCard(),
               if (_redirects.isNotEmpty) const SizedBox(height: 10),
               _detectionCard(),
+              const SizedBox(height: 10),
+              _advancedCard(),
               const SizedBox(height: 20),
               _ctaButtons(),
             ],
@@ -165,15 +161,15 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
   Widget _urlBanner() => Container(
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
     decoration: BoxDecoration(
-      color: const Color(0xFF0d0d20),
+      color: Theme.of(context).colorScheme.surfaceContainer,
       borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: const Color(0xFF2a2a4a)),
+      border: Border.all(color: Theme.of(context).colorScheme.outline),
     ),
     child: Row(children: [
-      const Icon(Icons.link, color: Colors.cyanAccent, size: 16),
+      Icon(Icons.link, color: Theme.of(context).colorScheme.primary, size: 16),
       const SizedBox(width: 8),
       Expanded(child: Text(widget.serverUrl,
-          style: const TextStyle(color: Colors.cyanAccent, fontSize: 13),
+          style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 13),
           overflow: TextOverflow.ellipsis)),
     ]),
   );
@@ -181,9 +177,9 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
   Widget _stepsPanel() => Container(
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: const Color(0xFF0e0e22),
+      color: Theme.of(context).colorScheme.surfaceContainer,
       borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: const Color(0xFF1e1e38)),
+      border: Border.all(color: Theme.of(context).colorScheme.outline),
     ),
     child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
       // Radar animé (visible pendant l'analyse)
@@ -221,7 +217,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
         animation: _pulse,
         builder: (_, __) => Opacity(
           opacity: _pulse.value,
-          child: const Icon(Icons.radio_button_checked, color: Colors.cyanAccent, size: 20),
+          child: Icon(Icons.radio_button_checked, color: Theme.of(context).colorScheme.primary, size: 20),
         ),
       );
     } else {
@@ -232,13 +228,13 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
       icon,
       const SizedBox(width: 10),
       Expanded(child: Text(label, style: TextStyle(
-        color: done ? Colors.white70 : (active ? Colors.cyanAccent : Colors.white30),
+        color: done ? Colors.white70 : (active ? Theme.of(context).colorScheme.primary : Colors.white30),
         fontSize: 12,
         fontWeight: active ? FontWeight.bold : FontWeight.normal,
       ))),
       if (active)
-        const SizedBox(width: 12, height: 12,
-            child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent)),
+        SizedBox(width: 12, height: 12,
+            child: CircularProgressIndicator(strokeWidth: 1.5, color: Theme.of(context).colorScheme.primary)),
     ]);
   }
 
@@ -263,7 +259,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
     final flag = ServerInfoService.flagEmoji(info.countryCode);
     return _card(
       header: 'RÉSEAU',
-      headerColor: Colors.cyanAccent,
+      headerColor: Theme.of(context).colorScheme.primary,
       child: Column(children: [
         _infoRow('Statut',
           _badge(online ? '● ONLINE' : '● OFFLINE',
@@ -310,7 +306,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
                     : info.detectedType == 'xtream' ? '📡 Xtream / API'
                     : '❓ Inconnu';
     final typeColor = info.detectedType == 'mag'    ? Colors.purpleAccent
-                    : info.detectedType == 'xtream' ? Colors.cyanAccent
+                    : info.detectedType == 'xtream' ? Theme.of(context).colorScheme.primary
                     : Colors.white38;
     return _card(
       header: 'DÉTECTION',
@@ -321,7 +317,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
           _infoRow('Panel', Text(info.panelSoftware, style: _valStyle)),
         if (info.detectedPortalPath.isNotEmpty)
           _infoRow('Portail', Text(info.detectedPortalPath,
-              style: const TextStyle(color: Colors.cyanAccent, fontSize: 11,
+              style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 11,
                   fontFamily: 'monospace'))),
         if (info.portalVersion.isNotEmpty)
           _infoRow(t('probe_version'), Text('v${info.portalVersion}', style: _valStyle)),
@@ -330,6 +326,67 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
         if (info.activeCons != null)
           _infoRow(t('probe_connections'), Text('${info.activeCons} / ${info.maxCons}',
               style: _valStyle)),
+      ]),
+    );
+  }
+
+  Widget _advancedCard() {
+    final info = _info!;
+    // Ne rien afficher si aucune info enrichie
+    final hasAnything = info.isHoneypot || info.hasWaf ||
+        info.contentEndpoint.isNotEmpty || info.liveChannelsSample > 0 ||
+        info.scanTips.isNotEmpty;
+    if (!hasAnything) return const SizedBox.shrink();
+
+    return _card(
+      header: info.isHoneypot ? 'PIÈGE DÉTECTÉ' : 'ANALYSE AVANCÉE',
+      headerColor: info.isHoneypot ? Colors.redAccent : Colors.amberAccent,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (info.isHoneypot) ...[
+          Container(
+            padding: const EdgeInsets.all(8),
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: Colors.red.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Portail honeypot : renvoie un faux token pour tout MAC',
+                   style: TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              Text('Token : ${info.honeypotToken.length > 42 ? info.honeypotToken.substring(0,42)+"…" : info.honeypotToken}',
+                   style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontFamily: 'monospace')),
+            ]),
+          ),
+        ],
+        if (info.hasWaf)
+          _infoRow('WAF / Protection', _badge(info.wafType, Colors.orangeAccent)),
+        if (info.contentEndpoint.isNotEmpty)
+          _infoRow('Endpoint contenu', Text(Uri.parse(info.contentEndpoint).path,
+              style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, fontFamily: 'monospace'))),
+        if (info.liveChannelsSample > 0)
+          _infoRow('Chaînes LIVE détectées',
+              _badge('${info.liveChannelsSample}', Colors.greenAccent)),
+        if (!info.isHoneypot) ...[
+          _infoRow('Threads recommandés',
+              _badge('${info.recommendedThreads}', Colors.cyanAccent)),
+          if (info.recommendedUa.isNotEmpty)
+            _infoRow('UA recommandé',
+                _badge(info.recommendedUa, Colors.greenAccent)),
+          _infoRow('Proxy',
+              _badge(info.recommendedUseProxy ? 'OBLIGATOIRE' : 'Optionnel',
+                     info.recommendedUseProxy ? Colors.orangeAccent : Colors.white54)),
+        ],
+        if (info.scanTips.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          for (final tip in info.scanTips)
+            Padding(
+              padding: const EdgeInsets.only(top: 3, left: 4),
+              child: Text(tip,
+                  style: const TextStyle(color: Colors.white70, fontSize: 11)),
+            ),
+        ],
       ]),
     );
   }
@@ -377,7 +434,7 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
           Expanded(child: _ctaBtn(
             label: '→ Scanner Xtream',
             icon: Icons.api,
-            color: Colors.cyanAccent,
+            color: Theme.of(context).colorScheme.primary,
             onTap: () {
               Navigator.pop(context);
               widget.onUseScan(widget.serverUrl, 'xtream');
@@ -403,9 +460,9 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
     Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF0e0e22),
+        color: Theme.of(context).colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF1e1e38)),
+        border: Border.all(color: Theme.of(context).colorScheme.outline),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(header, style: TextStyle(

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -88,12 +88,6 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
       _posterFutures.putIfAbsent('${isSeries ? 'tv' : 'mv'}:$name',
           () => TmdbService.posterUrl(name, isSeries: isSeries));
 
-  Future<void> _seekBy(int seconds) async {
-    var target = _player.state.position + Duration(seconds: seconds);
-    if (target < Duration.zero) target = Duration.zero;
-    await _player.seek(target);
-  }
-
   Future<void> _openExternal() async {
     final uri = Uri.parse(widget.streamUrl);
     // Essaye d'abord avec un lecteur non-navigateur (VLC, MX Player…)
@@ -130,20 +124,6 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     } catch (_) {
       if (mounted) setState(() => _epgLoading = false);
     }
-  }
-
-  Future<void> _zapPrev() async {
-    final chans = _itvChannels;
-    if (chans.isEmpty || _currentChIdx <= 0) return;
-    _currentChIdx--;
-    await _zapTo(chans[_currentChIdx]);
-  }
-
-  Future<void> _zapNext() async {
-    final chans = _itvChannels;
-    if (chans.isEmpty || _currentChIdx < 0 || _currentChIdx >= chans.length - 1) return;
-    _currentChIdx++;
-    await _zapTo(chans[_currentChIdx]);
   }
 
   // Onglets de contenu : itv (TV), vod (Films), series (Series).
@@ -834,11 +814,6 @@ class _MiniPlayerScreenState extends State<MiniPlayerScreen> {
     );
   }
 
-  String _fmtSleep(int s) {
-    final m = s ~/ 60, sec = s % 60;
-    return m > 0 ? '${m}m${sec.toString().padLeft(2, '0')}' : '${sec}s';
-  }
-
   void _showTmdbDetail(Map<String, String> ch, bool isSeries) {
     showModalBottomSheet(
       context: context,
@@ -1113,7 +1088,7 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
         child: _loading
-            ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))
+            ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
             : _details == null
                 ? _noResult()
                 : _content(scroll),
@@ -1134,8 +1109,8 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
       const SizedBox(height: 20),
       ElevatedButton.icon(
         icon: const Icon(Icons.play_arrow_rounded, color: Colors.black),
-        label: Text(t('mp_watch'), style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-        style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent,
+        label: Text(t('mp_watch'), style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+        style: ElevatedButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.primary,
             minimumSize: const Size(double.infinity, 48),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
         onPressed: widget.onPlay,
@@ -1218,10 +1193,10 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                     decoration: BoxDecoration(
-                      border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.45)),
+                      border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.45)),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Text(g, style: const TextStyle(color: Colors.cyanAccent, fontSize: 9)),
+                    child: Text(g, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 9)),
                   )
                 ).toList()),
               ],
@@ -1287,7 +1262,7 @@ class _TmdbDetailSheetState extends State<_TmdbDetailSheet> {
             label: Text(t('mp_watch'),
                 style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.cyanAccent,
+              backgroundColor: Theme.of(context).colorScheme.primary,
               minimumSize: const Size(double.infinity, 48),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),

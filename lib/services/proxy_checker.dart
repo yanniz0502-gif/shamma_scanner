@@ -1,4 +1,4 @@
-// ignore_for_file: avoid_print
+﻿// ignore_for_file: avoid_print
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -41,6 +41,86 @@ class ProxyChecker {
 
     results.sort((a, b) => a.latency.compareTo(b.latency));
     return results;
+  }
+
+  /// Comme checkAll, mais après le check "vivant" habituel, teste aussi le
+  /// proxy CONTRE le portail cible IPTV (via curl) et garde uniquement ceux
+  /// qui retournent un code HTTP "scannable" (200/301/302/401/403/404/512).
+  ///
+  /// Rejette ceux qui retournent 0/429/502/503/520/522/524 → ils sont soit
+  /// bloqués par le WAF du portail, soit déjà en rate-limit : inutile de les
+  /// mettre dans le pool, chaque MAC testée brûle un slot pour rien.
+  ///
+  /// Beaucoup plus lent (2 x round-trip par proxy) mais le pool final est
+  /// vraiment utilisable : sur 500 proxies gratuits téléchargés, en garder
+  /// 30-50 qui passent réellement le portail > 500 qui rebondissent en WAF.
+  Future<List<CheckedProxy>> checkAllAgainstTarget(
+    List<String> proxies,
+    String targetUrl, {
+    int concurrency = 40,
+    void Function(int done, int total, int active)? onProgress,
+  }) async {
+    _cancelled = false;
+    final results = <CheckedProxy>[];
+    int done = 0;
+
+    for (int i = 0; i < proxies.length; i += concurrency) {
+      if (_cancelled) break;
+      final chunk = proxies.skip(i).take(concurrency).toList();
+      final chunkResults = await Future.wait(chunk.map((p) => _checkOneAgainstTarget(p, targetUrl)));
+      for (final r in chunkResults) {
+        done++;
+        if (r != null) results.add(r);
+      }
+      onProgress?.call(done, proxies.length, results.length);
+    }
+
+    results.sort((a, b) => a.latency.compareTo(b.latency));
+    return results;
+  }
+
+  Future<CheckedProxy?> _checkOneAgainstTarget(String raw, String targetUrl) async {
+    final parsed = _parse(raw);
+    if (parsed == null) return null;
+
+    // Phase 1 : check "vivant" classique (gstatic/socks handshake)
+    final sw = Stopwatch()..start();
+    try {
+      if (parsed.scheme == _ProxyScheme.socks4) {
+        await _checkSocks4(parsed).timeout(_timeout);
+      } else if (parsed.scheme == _ProxyScheme.socks5) {
+        await _checkSocks5(parsed).timeout(_timeout);
+      } else {
+        await _checkHttp(parsed).timeout(_timeout);
+      }
+    } catch (_) { return null; }
+
+    // Phase 2 : test contre le portail cible via curl externe
+    final flag = switch (parsed.scheme) {
+      _ProxyScheme.socks5 => '--socks5-hostname',
+      _ProxyScheme.socks4 => '--socks4',
+      _ => '-x',
+    };
+    final auth = (parsed.user != null && parsed.pass != null) ? '${parsed.user}:${parsed.pass}@' : '';
+    final proxyAddr = '$auth${parsed.host}:${parsed.port}';
+    final nullDev = Platform.isWindows ? 'NUL' : '/dev/null';
+    try {
+      final result = await Process.run('curl', [
+        '-s', '-o', nullDev,
+        '-w', '%{http_code}',
+        '--max-time', '8',
+        flag, proxyAddr,
+        '-H', 'User-Agent: Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG254 stbapp ver: 4 rev: 1412 Mobile Safari/533.3',
+        targetUrl,
+      ]).timeout(const Duration(seconds: 12));
+      final code = int.tryParse(result.stdout.toString().trim()) ?? 0;
+      // Codes "scannable" : portail répond normalement → proxy utilisable
+      const good = {200, 301, 302, 401, 403, 404, 512};
+      if (!good.contains(code)) return null;
+    } catch (_) { return null; }
+
+    sw.stop();
+    return (proxy: raw, latency: sw.elapsedMilliseconds);
   }
 
   Future<CheckedProxy?> _checkOne(String raw) async {

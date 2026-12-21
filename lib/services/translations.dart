@@ -1,4 +1,4 @@
-class Translations {
+﻿class Translations {
   static final Map<String, Map<String, String>> _dict = {
     'fr': {
       'select_language': 'Sélectionnez la langue',

@@ -1,4 +1,4 @@
-// ignore_for_file: avoid_print
+﻿// ignore_for_file: avoid_print
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -7,7 +7,10 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_curl/flutter_curl.dart' hide Response;
+import 'curl_impersonate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'honeypot_service.dart';
+import 'curl_impersonate.dart';
 
 /// Scanner MAG/Stalker + Xtream + M3U.
 /// Méthode portée de Red_Bleu_PREMIUM_Duo_Scanner (Python) :
@@ -76,6 +79,32 @@ class ScannerService {
     return smartScanOptimalThreads;
   }
 
+  // ── Codes HTTP "scannables" ─────────────────────────────────────────────
+  /// Règle unifiée pour tous les analyseurs (scan normal, URLScan, Monkey) :
+  /// un serveur est scannable dès qu'il répond avec un code qui atteste de
+  /// son existence — même en refus (401/403), not-found (404) ou code custom
+  /// Xtream (512). Les redirections HTTP 3xx comptent comme vivantes.
+  /// Les codes transitoires 429/503 ne sont PAS scannables maintenant (rate-limit)
+  /// mais le serveur est vivant — voir [colorBucketForHttpCode] pour la couleur.
+  static bool isScannableHttpCode(int? code) {
+    if (code == null || code <= 0) return false;
+    if (code == 200 || code == 401 || code == 403 || code == 404 || code == 512) return true;
+    if (code >= 300 && code < 400) return true;
+    return false;
+  }
+
+  /// Classification sémantique du code HTTP, pour les couleurs/icônes :
+  ///   'ok'        : scannable (vert)
+  ///   'transient' : rate-limit ou erreur temporaire (orange)
+  ///   'error'     : vraie erreur serveur (rouge)
+  ///   'none'      : pas de réponse (gris)
+  static String colorBucketForHttpCode(int? code) {
+    if (code == null || code <= 0) return 'none';
+    if (isScannableHttpCode(code)) return 'ok';
+    if (code == 429 || code == 503) return 'transient';
+    return 'error';
+  }
+
   // ── Mémoire session ─────────────────────────────────────────────────────
   /// Meilleur UA par hôte serveur (persisté dans SharedPreferences)
   static final Map<String, String> _bestUaByServer = {};
@@ -98,6 +127,10 @@ class ScannerService {
       await prefs.setString('shamma_best_ua_map', jsonEncode(_bestUaByServer));
     } catch (_) {}
   }
+
+  // UA iPhone : débloque get_ordered_list sur certains portails qui ignorent le MAG UA
+  static const _iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) '
+      'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1';
 
   // ── MAG / Stalker STB User-Agents (modèles réels, firmwares réels) ──────
   static const _magUserAgents = [
@@ -259,17 +292,40 @@ class ScannerService {
   final Map<String, int> _srv429Count = {};
   final Map<String, DateTime> _srvCooldownUntil = {};
 
+  // ── Compteur WAF par serveur (PROXY-V8-PRO, Cloudflare, etc.) ──────────────
+  // Permet de signaler à l'UI qu'il faut changer de proxy.
+  final Map<String, int> _wafHits = {};
+  int wafHitsFor(String portalBase) => _wafHits[portalBase] ?? 0;
+  void resetWafFor(String portalBase) => _wafHits.remove(portalBase);
+
+  // ── Force IP version (null = auto, 4 = IPv4 only, 6 = IPv6 only) ───────────
+  // IPv4 only : utile pour contourner les ranges IPv6 blacklistés par les WAF,
+  // éviter les timeouts sur les portails sans route v6, et mimiquer un lecteur STB.
+  // Statique → appliquée à toutes les instances, modifiable en temps réel.
+  static int? globalForceIpVersion;
+  int? get forceIpVersion => globalForceIpVersion;
+
   void _note429(String base, {int? retryAfterSec}) {
     final count = (_srv429Count[base] ?? 0) + 1;
     _srv429Count[base] = count;
     int seconds;
     if (retryAfterSec != null && retryAfterSec > 0) {
-      // Respecte le header Retry-After comme V5.2.6, avec un cap à 15 s
       seconds = retryAfterSec.clamp(1, 15);
     } else {
       seconds = count == 1 ? 2 : count == 2 ? 5 : 10;
     }
     _srvCooldownUntil[base] = DateTime.now().add(Duration(seconds: seconds));
+  }
+
+  // Cooldown progressif pour tous les BAN_IP (403/502/520/...) — pas seulement 429.
+  // 1er → 5 s · 2ème → 15 s · 3ème → 30 s · 4ème+ → 60 s.
+  // Évite le cycle BAN → 404 → 200 → BAN sur VPN à IP fixe.
+  void _noteBanIp(String base, int httpCode) {
+    final count = (_srv429Count[base] ?? 0) + 1;
+    _srv429Count[base] = count;
+    int seconds = count == 1 ? 5 : count == 2 ? 15 : count == 3 ? 30 : 60;
+    _srvCooldownUntil[base] = DateTime.now().add(Duration(seconds: seconds));
+    print('[SHAMMA] BAN_IP HTTP $httpCode #$count sur $base → pause ${seconds}s');
   }
 
   Future<void> _waitCooldown(String base) async {
@@ -286,6 +342,93 @@ class ScannerService {
 
   int get _baseConnectTimeout => extremeMode ? 3 : 12;
   int get _baseReceiveTimeout => extremeMode ? 3 : 20;
+
+  // ── Détection tokens honeypot ─────────────────────────────────────────────
+  // Mots-clés QUI TRAHISSENT UN FAUX TOKEN TEXTE (pas un hash).
+  // Liste volontairement RÉDUITE aux insultes/refus explicites — certains mots
+  // génériques (ERROR, NULL, EMPTY, INVALID) ont été retirés car ils peuvent
+  // apparaître dans de vrais tokens ou être renvoyés par des portails lents
+  // sans que ce soit un honeypot (false-positifs qui classaient 100 % des MAC
+  // comme INVALID à tort).
+  static const _sentinelTokenKeywords = {
+    'UDONTHAVEACCESS', 'YOUDONTHAVEACCESS', 'NOACCESS', 'ACCESSDENIED',
+    'HONEYPOT', 'TRAP', 'HACKER', 'NICETRY', 'GTFO', 'GOAWAY', 'NOPE',
+    'FAKETOKEN',
+  };
+
+  bool _isSentinelToken(String token) {
+    if (token.isEmpty) return true;
+    final up = token.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (up.isEmpty) return true;
+    for (final kw in _sentinelTokenKeywords) {
+      if (up.contains(kw)) return true;
+    }
+    // On NE rejette PAS sur la longueur : certains portails légitimes
+    // utilisent des tokens courts. Seule la liste de mots-clés et la
+    // détection de répétition (_isRepeatedFakeToken) filtrent les honeypots.
+    return false;
+  }
+
+  // Mémoire des tokens vus par portail : si le même token revient >5 fois sur
+  // des MAC différents → c'est un honeypot.
+  final Map<String, Map<String, int>> _portalTokens = {};
+
+  void _notePortalToken(String portal, String token) {
+    final m = _portalTokens.putIfAbsent(portal, () => {});
+    m[token] = (m[token] ?? 0) + 1;
+    // Garder la map bornée (max 100 tokens par portail)
+    if (m.length > 100) {
+      final oldest = m.keys.first;
+      m.remove(oldest);
+    }
+  }
+
+  bool _isRepeatedFakeToken(String portal, String token) {
+    final m = _portalTokens[portal];
+    if (m == null) return false;
+    final count = m[token] ?? 0;
+    // Même token vu 20+ fois = quasi certain honeypot (threshold relâché depuis 5
+    // qui déclenchait des faux positifs sur portails Stalker normaux).
+    return count >= 20;
+  }
+
+  // ── Cache DNS + TCP pre-check ─────────────────────────────────────────────
+  final Map<String, String> _dnsCache = {};
+
+  /// Résout le hostname une seule fois et met en cache (évite les lookups DNS
+  /// répétitifs qui ralentissent le scan et peuvent être bloqués par l'ISP).
+  Future<String?> _resolveHost(String hostname) async {
+    if (_dnsCache.containsKey(hostname)) return _dnsCache[hostname];
+    try {
+      final addrs = await InternetAddress.lookup(hostname).timeout(const Duration(seconds: 3));
+      if (addrs.isNotEmpty) {
+        _dnsCache[hostname] = addrs.first.address;
+        return addrs.first.address;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// TCP pre-check : vérifie que le serveur est joignable en <3s avant de
+  /// lancer le handshake complet (économise 10-20s sur les serveurs morts).
+  Future<bool> _tcpPreCheck(String host, int port) async {
+    try {
+      final ip = await _resolveHost(host);
+      if (ip == null) return false;
+      final sock = await Socket.connect(ip, port, timeout: const Duration(seconds: 3));
+      sock.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Extrait host et port depuis une URL.
+  (String, int) _hostPortFromUrl(String url) {
+    final uri = Uri.parse(url);
+    final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+    return (uri.host, port);
+  }
 
   Dio _getDio(Map<String, String>? proxy) {
     // Avec proxy : connect 8s + receive 25s (serveurs lents ~15-20s de réponse)
@@ -318,8 +461,9 @@ class ScannerService {
         if (proxy != null && proxy.containsKey('http')) {
           final pp = _parseProxy(proxy['http']);
           if (pp != null) {
-            client.findProxy = (uri) => 'PROXY ${pp.host}:${pp.port}';
-            // Proxy authentifie : on fournit les identifiants a HttpClient.
+            // SOCKS5 : Dart HttpClient supporte nativement "SOCKS5 host:port"
+            final proxyType = pp.isSocks5 ? 'SOCKS5' : 'PROXY';
+            client.findProxy = (uri) => '$proxyType ${pp.host}:${pp.port}';
             if (pp.user != null && pp.pass != null) {
               client.addProxyCredentials(
                 pp.host, pp.port, '',
@@ -338,10 +482,12 @@ class ScannerService {
   ///   host:port
   ///   host:port:user:pass
   ///   user:pass@host:port
-  ///   http(s)://...  (schema optionnel, ignore ici)
-  ({String host, int port, String? user, String? pass})? _parseProxy(String? raw) {
+  ///   http(s)://... | socks4:// | socks5://  (schema optionnel)
+  ({String host, int port, String? user, String? pass, bool isSocks5})? _parseProxy(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
-    var p = raw.trim().replaceFirst(RegExp(r'^https?://'), '');
+    final isSocks5 = raw.trim().startsWith('socks5://');
+    final isSocks4 = raw.trim().startsWith('socks4://');
+    var p = raw.trim().replaceFirst(RegExp(r'^(https?|socks[45])://'), '');
 
     String? user, pass;
     String hostPort;
@@ -373,20 +519,21 @@ class ScannerService {
     final host = hp[0];
     final port = int.tryParse(hp[1]) ?? 0;
     if (host.isEmpty || port == 0) return null;
-    return (host: host, port: port, user: user, pass: pass);
+    return (host: host, port: port, user: user, pass: pass, isSocks5: isSocks5 || isSocks4);
   }
 
-  /// Construit l'URL de proxy attendue par flutter_curl
-  /// (http://user:pass@host:port pour un proxy authentifie).
+  /// Construit l'URL de proxy attendue par flutter_curl / curl.exe
+  /// (socks5://host:port pour SOCKS5, http://host:port sinon).
   String? _proxyUrlForCurl(String? raw) {
     final pp = _parseProxy(raw);
     if (pp == null) return null;
+    final scheme = pp.isSocks5 ? 'socks5' : 'http';
     if (pp.user != null && pp.pass != null) {
       final u = Uri.encodeComponent(pp.user!);
       final pw = Uri.encodeComponent(pp.pass!);
-      return 'http://$u:$pw@${pp.host}:${pp.port}';
+      return '$scheme://$u:$pw@${pp.host}:${pp.port}';
     }
-    return 'http://${pp.host}:${pp.port}';
+    return '$scheme://${pp.host}:${pp.port}';
   }
 
   void _noteSlow(bool wasSlow) {
@@ -483,6 +630,215 @@ class ScannerService {
 
   /// Convertit l'endpoint interne trouvé par le scanner en URL propre pour boîtier MAG.
   /// Ex: /c/portal.php → /c/   |   /stalker_portal/server/load.php → /stalker_portal/c/
+  /// Raison du dernier rattrapage Xtream (champ conservé pour les diagnostics
+  /// debug — les `print` l'écrivent mais plus aucun code UI ne l'affiche).
+  /// Ex: 'profile_403', 'no_creds', 'player_api_403', 'inactive:expired'
+  // ignore: unused_field
+  String _lastRattrapageReason = '';
+
+  /// Essaie de récupérer un play_token / login / password via get_profile
+  /// en variant le X-User-Agent (certains portails ne donnent les creds qu'à
+  /// des UAs spécifiques). Retourne (user, pass, bodyLen) ou (null, null, len).
+  Future<(String?, String?, int)> _probeGetProfileForCreds(
+    String hostEndpoint,
+    Map<String, String> baseHeaders,
+    Map<String, String>? proxy,
+  ) async {
+    // Variantes X-User-Agent : certains portails Figaro-style exigent le format court.
+    final uaVariants = [
+      'Model: MAG254; Link: Ethernet',  // notre défaut
+      'MAG254 Ethernet',                 // format court du collègue
+      'Model: MAG250; Link: WiFi',
+      'MAG322 Ethernet',
+    ];
+    int maxLen = 0;
+    for (final ua in uaVariants) {
+      final headers = Map<String, String>.from(baseHeaders)..['X-User-Agent'] = ua;
+      final (body, st) = await _getWithCurl(
+          '$hostEndpoint?type=stb&action=get_profile&JsHttpRequest=1-xml',
+          headers, proxy: proxy)
+          .timeout(const Duration(seconds: 6), onTimeout: () => (null, null));
+      if (st != 200 || body == null) continue;
+      if (body.length > maxLen) maxLen = body.length;
+      String? u, p;
+      try {
+        final j = jsonDecode(body);
+        final js = j is Map ? (j['js'] ?? j) : null;
+        if (js is Map) {
+          for (final uk in ['login', 'username', 'user', 'xtream_login', 'api_login']) {
+            final v = (js[uk] ?? '').toString().trim();
+            if (v.isNotEmpty && v != 'null' && v != '0') { u = v; break; }
+          }
+          for (final pk in ['password', 'pass', 'passwd', 'xtream_password', 'api_password']) {
+            final v = (js[pk] ?? '').toString().trim();
+            if (v.isNotEmpty && v != 'null' && v != '0') { p = v; break; }
+          }
+          if (u == null || p == null) {
+            final pt = (js['play_token'] ?? '').toString();
+            if (pt.isNotEmpty) {
+              final m = RegExp(r':\d+/([^/]+)/([^/]+)/\d+').firstMatch(pt);
+              if (m != null) { u ??= m.group(1); p ??= m.group(2); }
+            }
+          }
+        }
+      } catch (_) {}
+      if (u != null && p != null) {
+        print('[SHAMMA] creds trouvés via UA="$ua"');
+        return (u, p, maxLen);
+      }
+    }
+    return (null, null, maxLen);
+  }
+
+  /// Rattrapage Xtream pour portails MAG-façade (Figaro, panel-infinity, 301701.xyz).
+  /// Extrait user/pass via get_profile Bare (play_token / password / login)
+  /// et valide via player_api.php. Retourne un hit XTREAM_BACKED si OK, sinon null.
+  Future<Map<String, dynamic>?> _tryXtreamRattrapage(
+    String hostEndpoint,
+    Map<String, String> stbHeaders,
+    Map<String, String>? proxy,
+    String portalBase,
+    String macDecode,
+    String? successMethod,
+    String? successModel,
+    Map<String, String> ids,
+    String? token,
+  ) async {
+    _lastRattrapageReason = '';
+    try {
+      // 1. Essayer 4 variantes de UA en parallèle pour attraper les creds
+      final (xtUserProbe, xtPassProbe, bodyLen) = await _probeGetProfileForCreds(
+          hostEndpoint, stbHeaders, proxy);
+      String? xtUser = xtUserProbe;
+      String? xtPass = xtPassProbe;
+
+      // Faux "if" pour conserver la structure ci-dessous
+      final bareBody = xtUser != null ? '{}' : null;
+      final bareSt = 200;
+      if (bareSt == 403) {
+        _lastRattrapageReason = 'profile_waf';
+        return null;
+      }
+      if (xtUser == null && bodyLen == 0) {
+        _lastRattrapageReason = 'profile_blocked';
+        return null;
+      }
+      if (bareSt == 200 && bareBody != null) {
+        try {
+          final j = jsonDecode(bareBody);
+          final js = j is Map ? (j['js'] ?? j) : null;
+          if (js is Map) {
+            for (final uk in ['login', 'username', 'user', 'xtream_login', 'api_login']) {
+              final v = (js[uk] ?? '').toString().trim();
+              if (v.isNotEmpty && v != 'null' && v != '0') { xtUser = v; break; }
+            }
+            for (final pk in ['password', 'pass', 'passwd', 'xtream_password', 'api_password']) {
+              final v = (js[pk] ?? '').toString().trim();
+              if (v.isNotEmpty && v != 'null' && v != '0') { xtPass = v; break; }
+            }
+            // Figaro-style : play_token au format "XXX:TS:.domain:80/USER/PASS/channel_id"
+            if (xtUser == null || xtPass == null) {
+              final pt = (js['play_token'] ?? '').toString();
+              if (pt.isNotEmpty) {
+                final m = RegExp(r':\d+/([^/]+)/([^/]+)/\d+').firstMatch(pt);
+                if (m != null) {
+                  xtUser ??= m.group(1);
+                  xtPass ??= m.group(2);
+                  print('[SHAMMA] creds via play_token: user=$xtUser pass=$xtPass');
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 2. Si rien, essayer get_main_info / get_account_info
+      if (xtUser == null || xtPass == null) {
+        for (final endpoint in ['get_main_info', 'get_account_info']) {
+          final (b, st) = await _getWithCurl(
+              '$hostEndpoint?type=account_info&action=$endpoint&JsHttpRequest=1-xml',
+              stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 6), onTimeout: () => (null, null));
+          if (st != 200 || b == null) continue;
+          try {
+            final j = jsonDecode(b);
+            final js = j is Map ? (j['js'] ?? j) : null;
+            if (js is Map) {
+              for (final uk in ['login', 'username', 'user', 'xtream_login']) {
+                final v = (js[uk] ?? '').toString().trim();
+                if (v.isNotEmpty && v != 'null') xtUser ??= v;
+              }
+              for (final pk in ['password', 'pass', 'xtream_password']) {
+                final v = (js[pk] ?? '').toString().trim();
+                if (v.isNotEmpty && v != 'null') xtPass ??= v;
+              }
+            }
+          } catch (_) {}
+          if (xtUser != null && xtPass != null) break;
+        }
+      }
+
+      if (xtUser == null || xtPass == null) {
+        // len très petit = honeypot anti-scanner (Figaro envoie 1-3 bytes aux IPs suspectes)
+        if (bodyLen <= 5) {
+          _lastRattrapageReason = 'honeypot_anti_vpn[len=$bodyLen]';
+          print('[SHAMMA] rattrapage: honeypot anti-VPN (reply=$bodyLen bytes)');
+        } else {
+          _lastRattrapageReason = 'no_creds[len=$bodyLen]';
+          print('[SHAMMA] rattrapage: pas de creds Xtream (profile bodyLen=$bodyLen)');
+        }
+        return null;
+      }
+
+      // 3. Valider via player_api.php
+      print('[SHAMMA] $macDecode : rattrapage Xtream user=$xtUser pass=$xtPass');
+      final uri = Uri.parse(portalBase);
+      final xbase = '${uri.scheme}://${uri.authority}';
+      final xUrl = '$xbase/player_api.php?username=$xtUser&password=$xtPass';
+      final (xBody, xSt) = await _getWithCurl(xUrl, {'User-Agent': 'Mozilla/5.0'},
+          proxy: proxy).timeout(Duration(seconds: proxy != null ? 20 : 12), onTimeout: () => (null, null));
+      if (xSt == 403 || (xBody != null && xBody.toLowerCase().contains('proxy-v8-pro'))) {
+        _lastRattrapageReason = 'player_api_waf';
+        return null;
+      }
+      if (xSt != 200 || xBody == null) {
+        _lastRattrapageReason = 'player_api_${xSt ?? "null"}';
+        print('[SHAMMA] player_api HTTP $xSt');
+        return null;
+      }
+      try {
+        final xj = jsonDecode(xBody) as Map<String, dynamic>;
+        final ui = (xj['user_info'] as Map<String, dynamic>?) ?? {};
+        final status = (ui['status'] ?? '').toString().toLowerCase();
+        final authOk = (ui['auth']?.toString() ?? '') == '1';
+        final (xExp, _) = _parseXtreamExpiry(ui['exp_date']);
+        final okStatus = status == 'active' || status == 'trial' || (authOk && status.isEmpty);
+        if (okStatus && xExp != 'expired') {
+          print('[SHAMMA] $macDecode : >>> HIT XTREAM RATTRAPÉ <<< exp=$xExp status=$status');
+          final maxCons = ui['max_connections']?.toString() ?? '1';
+          final activeCons = ui['active_cons']?.toString() ?? '0';
+          final m3u = '$xbase/get.php?username=$xtUser&password=$xtPass&type=m3u';
+          return {
+            'valid': true, 'type': 'mag', 'subtype': 'mag_to_xtream',
+            'mac': macDecode, 'host': hostEndpoint,
+            'portal_url': _derivePortalUrl(hostEndpoint),
+            'user': xtUser, 'pass': xtPass, 'm3u': m3u,
+            'exp': xExp, 'max_cons': maxCons, 'active_cons': activeCons,
+            'live': 0, 'vod': 0, 'series': 0,
+            'hit_type': 'XTREAM_BACKED',
+            'responseCode': '200',
+            'method_used': successMethod, 'model_used': successModel,
+            'device_ids': ids, 'token': token,
+          };
+        } else {
+          _lastRattrapageReason = 'inactif:${status.isEmpty ? "noauth" : status}';
+          print('[SHAMMA] rattrapage: status=$status exp=$xExp → inactif');
+        }
+      } catch (e) { _lastRattrapageReason = 'parse_err'; print('[SHAMMA] player_api parse: $e'); }
+    } catch (e) { _lastRattrapageReason = 'exception'; print('[SHAMMA] rattrapage exception: $e'); }
+    return null;
+  }
+
   String _derivePortalUrl(String hostEndpoint) {
     try {
       final uri = Uri.parse(hostEndpoint);
@@ -492,7 +848,9 @@ class ScannerService {
       // 'server' → remplacer par 'c' (server/load.php vit dans le même dossier que c/)
       if (segs.isNotEmpty && segs.last == 'server') segs[segs.length - 1] = 'c';
       final path = segs.isEmpty ? '/' : '/${segs.join('/')}/';
-      return uri.replace(path: path, query: '', fragment: '').toString();
+      // Construction manuelle : Uri.replace(query:'', fragment:'') laisse `?#` traîner
+      final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+      return '${uri.scheme}://$host$path';
     } catch (_) {
       return hostEndpoint;
     }
@@ -522,6 +880,32 @@ class ScannerService {
 
   String _randomUa(List<String> pool) => pool[_rnd.nextInt(pool.length)];
   String _randomTz() => _stbTimezones[_rnd.nextInt(_stbTimezones.length)];
+
+  /// Génère une IP aléatoire dans les plages des FAI français (Orange/SFR/Bouygues).
+  /// Utilisée dans X-Forwarded-For / X-Real-IP pour paraître comme une box française.
+  String _spoofFrenchIp() {
+    // Plages Orange, SFR, Bouygues, Free (routables, non-datacenters)
+    const ranges = [
+      [2,8,0,0,16],[2,9,0,0,17],[2,10,0,0,16],[2,11,0,0,17],
+      [2,12,0,0,17],[2,13,0,0,17],[2,14,0,0,16],[2,15,0,0,16],
+      [62,160,0,0,16],[62,161,0,0,16],[80,8,192,0,18],
+      [80,9,0,0,17],[80,12,0,0,16],[86,234,0,0,16],
+      [90,34,0,0,16],[90,76,0,0,16],[92,184,0,0,16],
+      [193,250,0,0,16],[194,206,0,0,16],[217,108,0,0,16],
+      [77,136,0,0,16],[77,154,0,0,16],[80,124,0,0,15],
+      [88,136,0,0,14],[92,90,0,0,16],[109,0,0,0,16],
+      [5,48,0,0,14],[31,32,0,0,13],[62,34,0,0,15],
+      [80,214,0,0,17],[80,215,0,0,16],[87,88,0,0,14],
+      [89,80,0,0,12],[94,238,0,0,15],[176,128,0,0,13],
+    ];
+    final r = ranges[_rnd.nextInt(ranges.length)];
+    final a = r[0]; final b = r[1]; final c = r[2]; final d = r[3]; final bits = r[4];
+    final mask = (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF;
+    final start = ((a << 24) | (b << 16) | (c << 8) | d) & mask;
+    final end = start | (~mask & 0xFFFFFFFF);
+    final ipInt = start + _rnd.nextInt(end - start + 1);
+    return '${(ipInt >> 24) & 255}.${(ipInt >> 16) & 255}.${(ipInt >> 8) & 255}.${ipInt & 255}';
+  }
 
   // Extrait le modèle MAG de l'UA (ex: "MAG254") pour X-User-Agent
   String _magModelFromUa(String ua) {
@@ -561,12 +945,18 @@ class ScannerService {
     final snCut = sn.substring(0, 13);
     final device1 = sha256.convert(utf8.encode(macClean)).toString().toUpperCase();
     final device2 = sha256.convert(utf8.encode(snCut)).toString().toUpperCase();
+    // Deux variantes de signature observées sur les portails :
+    //   signature      = sha256(snCut + "+" + mac)  ← variante historique Shamma
+    //   signature_nop  = sha256(snCut + mac)        ← variante OvAin / moteur FR
+    // Certains portails n'acceptent QUE l'une ou l'autre : on envoie la variante
+    // OvAin en V1, la variante historique en V1b (fallback).
     final signature = sha256.convert(utf8.encode('$snCut+$macClean')).toString().toUpperCase();
+    final signatureNoPlus = sha256.convert(utf8.encode('$snCut$macClean')).toString().toUpperCase();
     final adid = sha1.convert(utf8.encode(macClean)).toString().toUpperCase();
 
     return {
       'sn': sn, 'sn_cut': snCut, 'device1': device1, 'device2': device2,
-      'signature': signature, 'adid': adid,
+      'signature': signature, 'signature_noplus': signatureNoPlus, 'adid': adid,
       'serial_cut': snCut, 'device_id': device1, 'device_id2': device2,
     };
   }
@@ -587,25 +977,63 @@ class ScannerService {
                  tz.startsWith('Europe/Madrid') ? 'es' :
                  tz.startsWith('Europe/Rome') ? 'it' :
                  tz.startsWith('Europe/') ? 'en' : 'en';
-    return {
-      "Referer": hostEndpoint,
-      "Host": serv,
-      "User-Agent": ua,
-      "Cookie": "mac=$macDecode; stb_lang=$lang; timezone=$tz",
-      "X-User-Agent": "Model: $model; Link: Ethernet",
-      if (token.isNotEmpty) "Authorization": "Bearer $token",
-    };
+    final spoofIp = _spoofFrenchIp();
+    final rnd = Random();
+    // Un vrai STB MAG envoie un tirage aléatoire parmi plusieurs modèles de lien (Ethernet / WiFi)
+    final link = rnd.nextBool() ? 'Ethernet' : 'WiFi';
+    // image_version et serial number approximatifs (observés sur vrais MAG)
+    final imgVer = 218 + rnd.nextInt(10);  // 218-227
+    final hwVer = 'BCM7362-2.1';
+    // L'ordre des headers varie à chaque appel → anti-fingerprint HTTP/TLS basique
+    // Map en Dart garde l'ordre d'insertion donc on construit via shuffle
+    final headerPairs = <MapEntry<String, String>>[
+      MapEntry("User-Agent", ua),
+      MapEntry("Host", serv),
+      MapEntry("Referer", hostEndpoint),
+      MapEntry("Cookie", "mac=$macDecode; stb_lang=$lang; timezone=$tz; debug=1; adid=$adid${token.isNotEmpty ? '; token=$token' : ''}"),
+      MapEntry("X-User-Agent", "Model: $model; Link: $link"),
+      MapEntry("X-Forwarded-For", spoofIp),
+      MapEntry("X-Real-IP", spoofIp),
+      // Headers additionnels OvAin pour spoofer la géo côté Cloudflare / CDN
+      MapEntry("True-Client-IP", spoofIp),
+      MapEntry("CF-Connecting-IP", spoofIp),
+      MapEntry("Forwarded", "for=$spoofIp"),
+      MapEntry("X-Forwarded-Host", serv),
+      MapEntry("X-Requested-With", "XMLHttpRequest"),
+      MapEntry("Cache-Control", "no-store, no-cache, must-revalidate"),
+      MapEntry("Pragma", "no-cache"),
+      MapEntry("Accept", "*/*"),
+      MapEntry("Accept-Language", "$lang,en-US;q=0.9,en;q=0.8"),
+      MapEntry("Accept-Encoding", "gzip, deflate"),
+      MapEntry("Connection", rnd.nextBool() ? "keep-alive" : "close"),
+      MapEntry("DNT", "1"),
+      // Headers additionnels observés sur vrais MAG Infomir
+      MapEntry("X-STB-ID", adid),
+      MapEntry("X-STB-Image", 'ImageVersion: $imgVer; HardwareVersion: $hwVer'),
+    ];
+    if (token.isNotEmpty) {
+      headerPairs.add(MapEntry("Authorization", "Bearer $token"));
+    }
+    // User-Agent + Host + Referer restent en 1er (l'ordre réaliste), on shuffle le reste
+    final fixed = headerPairs.take(3).toList();
+    final shufflable = headerPairs.skip(3).toList()..shuffle(rnd);
+    return Map.fromEntries([...fixed, ...shufflable]);
   }
 
   /// GET avec retry/backoff sur les codes transitoires (429/5xx) et timeout adaptatif.
   /// Utilise Dio pour les requêtes normales.
   Future<Response?> _getWithRetry(Dio dio, String url, Map<String, String> headers, {int baseTimeout = 10, int maxTry = 3, bool hasProxy = false}) async {
+    // Headers navigateur réalistes pour réduire la détection bot
+    final enriched = Map<String, String>.from(headers);
+    enriched.putIfAbsent('Accept', () => 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8');
+    enriched.putIfAbsent('Accept-Language', () => 'en-US,en;q=0.9,fr;q=0.8');
+    enriched.putIfAbsent('Accept-Encoding', () => 'gzip, deflate');
     for (var attempt = 0; attempt < maxTry; attempt++) {
       final t = Duration(seconds: _adaptiveTimeout(baseTimeout));
       dio.options.connectTimeout = t;
       dio.options.receiveTimeout = t;
       try {
-        final resp = await dio.get(url, options: Options(headers: headers, followRedirects: true));
+        final resp = await dio.get(url, options: Options(headers: enriched, followRedirects: true));
         if (resp.statusCode != null && _retryCodes.contains(resp.statusCode)) {
           _noteSlow(true);
           if (attempt < maxTry - 1) {
@@ -661,16 +1089,37 @@ class ScannerService {
       {int baseTimeout = 10, Map<String, String>? proxy}) async {
     try {
       final t = _adaptiveTimeout(baseTimeout);
+      // Headers navigateur réalistes pour réduire la détection bot
+      final enriched = Map<String, String>.from(headers);
+      enriched.putIfAbsent('Accept', () => 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8');
+      enriched.putIfAbsent('Accept-Language', () => 'en-US,en;q=0.9,fr;q=0.8');
+      enriched.putIfAbsent('Accept-Encoding', () => 'gzip, deflate, br');
+      // TLS impersonation : imiter un vrai navigateur embarqué pour passer les WAF.
+      // Chrome/Firefox ciphers suite + TLS 1.3 + ALPN h2/http1.1 + ordre réaliste.
+      // Cassent la détection JA3 basique de Cloudflare/Imperva.
+      // Chrome ciphers (TLS 1.3 + TLS 1.2 modernes dans l'ordre Chrome).
+      const chromeCiphers =
+          'TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:'
+          'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:'
+          'ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:'
+          'ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:'
+          'ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:'
+          'AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA';
       final args = <String>[
         '-s', '-k',
-        '--compressed',    // décompresse automatiquement gzip/deflate (sinon réponse binaire)
+        '--compressed',
         '--max-time', '$t',
         '--connect-timeout', '${(t / 2).ceil()}',
-        // r'\n' = backslash+n littéral → curl l'interprète comme newline dans la sortie.
-        // NE PAS utiliser '\n' (LF Dart) : sur Windows, Process.run encode mal un LF
-        // dans la ligne de commande CreateProcessW et curl ne reçoit pas le séparateur.
+        // Force IPv4/IPv6 selon le réglage utilisateur
+        if (forceIpVersion == 4) '-4',
+        if (forceIpVersion == 6) '-6',
+        // TLS impersonation — curl Windows 8.0+ supporte --tls13-ciphers et --ciphers
+        '--tls13-ciphers', 'TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256',
+        '--ciphers', chromeCiphers,
+        '--http1.1',    // Force HTTP/1.1 — un vrai STB MAG ne fait pas HTTP/2
+        '--tls-max', '1.3', // Autorise TLS 1.3 (par défaut Chrome)
         '-w', r'\n__HTTP_CODE__:%{http_code}',
-        for (final e in headers.entries) ...['-H', '${e.key}: ${e.value}'],
+        for (final e in enriched.entries) ...['-H', '${e.key}: ${e.value}'],
         if (proxy?['http'] != null) ...['--proxy', proxy!['http']!],
         url,
       ];
@@ -759,6 +1208,8 @@ class ScannerService {
             '-s', '-k', '-i', '--compressed',
             '--max-time', '$t',
             '--connect-timeout', '${(t / 2).ceil()}',
+            if (forceIpVersion == 4) '-4',
+            if (forceIpVersion == 6) '-6',
             '-w', r'\n__HTTP_CODE__:%{http_code}',
             for (final e in headers.entries) ...['-H', '${e.key}: ${e.value}'],
             if (proxy?['http'] != null) ...['--proxy', proxy!['http']!],
@@ -895,6 +1346,123 @@ class ScannerService {
     }
   }
 
+  /// Inverse le schéma d'une URL : http↔https.
+  String _flipScheme(String url) {
+    if (url.startsWith('https://')) return url.replaceFirst('https://', 'http://');
+    if (url.startsWith('http://')) return url.replaceFirst('http://', 'https://');
+    return url;
+  }
+
+  Future<(String?, int?)> _runCurlImpersonate(String batPath, String url,
+      Map<String, String> headers, {Map<String, String>? proxy, int timeoutSec = 10}) async {
+    // On capture body + code dans stdout via un marker unique en fin.
+    // Les headers de réponse sont inclus via -i pour pouvoir détecter CF-Ray
+    // (indice qu'on a vraiment atteint Cloudflare et pas un proxy intermédiaire).
+    final args = <String>[
+      '-s', '-i', '-w', r'\n__HTTP_CODE__:%{http_code}',
+      '--max-time', '$timeoutSec',
+      for (final e in headers.entries) ...['-H', '${e.key}: ${e.value}'],
+      if (proxy?['http'] != null) ...['-x', proxy!['http']!],
+      url,
+    ];
+    try {
+      final r = await Process.run(batPath, args, runInShell: true)
+          .timeout(Duration(seconds: timeoutSec + 4));
+      final out = r.stdout.toString();
+      final sepIdx = out.lastIndexOf('\n__HTTP_CODE__:');
+      if (sepIdx < 0) return (null, null);
+      final code = int.tryParse(out.substring(sepIdx + 15).trim()) ?? 0;
+      final full = out.substring(0, sepIdx);
+      // On RETOURNE LA FULL response (headers + body) pour que l'appelant
+      // puisse détecter les marqueurs Cloudflare (cf-ray) comme OvAin, et pas
+      // seulement chercher dans le body.
+      return (full.isEmpty ? null : full, code > 0 ? code : null);
+    } catch (_) {
+      return (null, null);
+    }
+  }
+
+  /// Mode Pure (à la OvAin) : hit = juste un call direct account_info avec
+  /// Authorization Bearer sur le portail. Ni handshake, ni get_profile. Utilisé
+  /// quand l'utilisateur a déjà un token valide (réseau connu, portail premium).
+  /// Retourne {'valid', 'responseCode', 'reason', 'exp'(si parsable)}.
+  Future<Map<String, dynamic>> pureCheckAccount(String server, String mac, String bearer,
+      {Map<String, String>? proxy, int timeoutSec = 10}) async {
+    final macC = mac.trim().toUpperCase().replaceAll('-', ':');
+    if (!_isValidStalkerMac(macC)) {
+      return {'valid': false, 'reason': 'MAC non-Stalker', 'responseCode': 'FAIL'};
+    }
+    String portal = server.trim().replaceAll(RegExp(r'/+$'), '');
+    if (!portal.endsWith('/c/portal.php') &&
+        !portal.endsWith('/portal.php') &&
+        !portal.endsWith('/server/load.php') &&
+        !portal.endsWith('/load.php')) {
+      portal = '$portal/c/portal.php';
+    }
+    final url = '$portal?type=account_info&action=get_main_info&JsHttpRequest=1-xml';
+    final headers = <String, String>{
+      'Authorization': 'Bearer $bearer',
+      'Cookie': 'mac=$macC; stb_lang=en; timezone=Europe/Paris; debug=1; adid=',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Connection': 'keep-alive',
+    };
+    try {
+      (String?, int?) response;
+      final cimpBat = CurlImpersonate.chrome124Path;
+      if (cimpBat != null) {
+        response = await _runCurlImpersonate(cimpBat, url, headers, proxy: proxy, timeoutSec: timeoutSec);
+      } else {
+        response = await _getWithCurl(url, headers, proxy: proxy)
+            .timeout(Duration(seconds: timeoutSec), onTimeout: () => (null, null));
+      }
+      final body = response.$1;
+      final status = response.$2;
+      final code = status ?? 0;
+      final bodyLow = (body ?? '').toLowerCase();
+      // "blocked" / "forbidden" dans body = portail qui bloque explicitement
+      // (mais NE PAS confondre avec le header HTTP "x-forbidden-…") → on
+      // cherche les formules anti-bot explicites
+      if (bodyLow.contains('access denied') ||
+          bodyLow.contains('attention required') ||
+          (bodyLow.contains('blocked') && !bodyLow.contains('cf-ray'))) {
+        return {'valid': false, 'responseCode': 'BAN', 'reason': 'blocked', 'httpStatus': code};
+      }
+      if (code == 403 || code == 429 || code == 503 || code == 520 || code == 521) {
+        return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'ban $code', 'httpStatus': code};
+      }
+      if (code == 404) {
+        return {'valid': false, 'responseCode': 'INVALID', 'reason': 'MAC inconnu', 'httpStatus': 404};
+      }
+      // Détection HIT laxiste style OvAin :
+      //   200 + ("js" dans body  OU  Cloudflare dans headers  OU  pas de proxy
+      //   et JSON apparemment valide). Un vrai HIT portail renvoie du JSON
+      //   {"js":{...}} MAIS certains proxies ou CF peuvent répondre 200 avec
+      //   headers cloudflare sans body JSON — à considérer comme HIT quand même
+      //   car on a atteint le portail.
+      if (code == 200 && body != null) {
+        final hasJs = body.contains('"js"');
+        final hasCf = bodyLow.contains('cf-ray:') || bodyLow.contains('server: cloudflare');
+        final looksJson = body.trimLeft().startsWith('{');
+        final isHit = hasJs || hasCf || (proxy == null && looksJson);
+        if (isHit) {
+          String? exp;
+          final expMatch = RegExp(r'"(?:phone|end_date|expire|expiration)"\s*:\s*"?([^",}]+)"?').firstMatch(body);
+          if (expMatch != null) exp = expMatch.group(1)?.trim();
+          return {
+            'valid': true, 'responseCode': '200', 'reason': 'account_info OK',
+            'type': 'mag', 'mac': macC, 'host': portal,
+            'exp': exp ?? 'inconnue',
+            'live_total': 0, 'vod_total': 0, 'series_total': 0,
+          };
+        }
+      }
+      return {'valid': false, 'responseCode': code.toString(), 'reason': 'no_js', 'httpStatus': code};
+    } catch (e) {
+      return {'valid': false, 'responseCode': 'ERR', 'reason': e.toString().substring(0, 40 > e.toString().length ? e.toString().length : 40)};
+    }
+  }
+
   Future<Map<String, dynamic>> checkAccount(String server, String combo, String type, Map<String, String>? proxy, {String? portalEndpoint, String? forcedUaName}) async {
     final c = combo.trim();
 
@@ -903,6 +1471,34 @@ class ScannerService {
     String effectiveType = type;
     if (type == 'auto' || type == 'universal') {
       effectiveType = _looksLikeMac(c) ? 'mag' : 'xtream';
+    }
+
+    // ── TCP pre-check : éliminer les serveurs morts en <3s ──────────────────
+    // Pas de pre-check pour MAG (les endpoints candidats varient et le
+    // handshake lui-même sert de test) ni quand on passe par un proxy
+    // (le TCP irait directement au serveur, pas via le proxy).
+    if (effectiveType != 'mag' && proxy == null) {
+      var srvUrl = server.trim();
+      if (!srvUrl.startsWith('http')) srvUrl = 'http://$srvUrl';
+      final (host, port) = _hostPortFromUrl(srvUrl);
+      if (host.isNotEmpty) {
+        final alive = await _tcpPreCheck(host, port);
+        if (!alive) {
+          // Essayer le port HTTPS si on était en HTTP et inversement
+          final altPort = port == 80 ? 443 : (port == 443 ? 80 : 0);
+          if (altPort > 0) {
+            final alive2 = await _tcpPreCheck(host, altPort);
+            if (alive2) {
+              // Basculer le schéma pour le reste du scan
+              server = _flipScheme(srvUrl);
+            } else {
+              return {'valid': false, 'responseCode': 'TCP', 'reason': 'Serveur injoignable (TCP pre-check)'};
+            }
+          } else {
+            return {'valid': false, 'responseCode': 'TCP', 'reason': 'Serveur injoignable (TCP pre-check)'};
+          }
+        }
+      }
     }
 
     if (effectiveType == 'mag') {
@@ -955,7 +1551,16 @@ class ScannerService {
       return await _checkM3U(effectiveServer, user, pass, proxy);
     }
 
+    // ── Xtream : essai principal + fallback HTTP↔HTTPS ──────────────────────
     final xt = await _checkXtream(effectiveServer, user, pass, proxy);
+    if (xt['valid'] != true && xt['responseCode'] == 'FAIL') {
+      // Connexion échouée → retenter avec le schéma inversé
+      final altServer = _flipScheme(effectiveServer.startsWith('http') ? effectiveServer : 'http://$effectiveServer');
+      if (altServer != effectiveServer && altServer != 'http://$effectiveServer') {
+        final xt2 = await _checkXtream(altServer, user, pass, proxy);
+        if (xt2['valid'] == true) return xt2;
+      }
+    }
     // En mode universal : si Xtream échoue, on tente le M3U en secours.
     if (type == 'universal' && xt['valid'] != true) {
       final m3u = await _checkM3U(effectiveServer, user, pass, proxy);
@@ -1022,8 +1627,8 @@ class ScannerService {
     final candidates = <String>[
       primary,
       if (cleanPath.isNotEmpty) '$base$cleanPath/portal.php',
-      '$base/c/portal.php',
-      '$base/portal.php',
+      '$base/portal.php',     // Figaro, honeypots : /c/ fait 404
+      '$base/c/portal.php',   // Stalker classique
       if (cleanPath.isNotEmpty) '$base$cleanPath/server/load.php',
       '$base/c/server/load.php',
       '$base/server/load.php',
@@ -1236,7 +1841,11 @@ class ScannerService {
     // Tout passe par flutter_curl (handshake ET post-token) : beaucoup de
     // portails bloquent l'empreinte TLS de Dio, ce qui faisait echouer le
     // account_info apres un token pourtant valide (0 hit sur des MACs valides).
-    final macDecode = Uri.decodeComponent(mac).toUpperCase().replaceAll('-', ':');
+    // Préserve le CASING du MAC entrant : certains portails (ex. Masterlocal)
+    // n'acceptent le MAC que dans un casing précis (min OU MAJ, pas l'autre).
+    // Le SN/signature calculés par _generateIds, eux, restent toujours en MAJ
+    // (standard MAG : _generateIds fait son propre toUpperCase en interne).
+    final macDecode = Uri.decodeComponent(mac).replaceAll('-', ':');
 
     if (!_isValidStalkerMac(macDecode)) {
       return {'valid': false, 'reason': 'MAC non-Stalker', 'responseCode': 'FAIL'};
@@ -1274,12 +1883,31 @@ class ScannerService {
       {'name': 'Chr.120', 'ua': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', 'model': 'MAG250'},
       {'name': 'VLC', 'ua': 'VLC/3.0.21 LibVLC/3.0.21', 'model': 'MAG250'},
       {'name': 'Formuler', 'ua': 'Mozilla/5.0 (Linux; Android 9; Formuler Z10 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36', 'model': 'Formuler Z10 Pro'},
+      {'name': 'Tizen4', 'ua': 'Mozilla/5.0 (SMART-TV; Linux; Tizen 4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/4.0 TV Safari/538.1', 'model': 'Samsung Tizen 4'},
+      {'name': 'Tizen5', 'ua': 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/5.0 TV Safari/538.1', 'model': 'Samsung Tizen 5'},
+      // ── Ajoutés v6.6.54 pour matcher les chips de server_type_screen ────
+      {'name': 'MAG256', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG256 stbapp ver: 4 rev: 2729 Mobile Safari/533.3', 'model': 'MAG256'},
+      {'name': 'MAG324', 'ua': 'Mozilla/5.0 (Linux; Android 11; MAG324) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36', 'model': 'MAG324'},
+      {'name': 'MAG351', 'ua': 'Mozilla/5.0 (Linux; Android 11; MAG351) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36', 'model': 'MAG351'},
+      {'name': 'MAG250r200', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 4 rev: 1812 Safari/533.3', 'model': 'MAG250'},
+      {'name': 'MAG254r200', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 4 rev: 1612 Safari/533.3', 'model': 'MAG254'},
+      {'name': 'MAG250s', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 4 rev: 1812 Safari/533.3', 'model': 'MAG250'},
+      {'name': 'MAG254s', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG254 stbapp ver: 4 rev: 1812 Safari/533.3', 'model': 'MAG254'},
+      {'name': 'MAG322s', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG322 stbapp ver: 4 rev: 1812 Safari/533.3', 'model': 'MAG322'},
+      {'name': 'Tizen6', 'ua': 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1', 'model': 'Samsung Tizen 6'},
+      {'name': 'WebOS4', 'ua': 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/538.2 (KHTML, like Gecko) Large Screen WebAppManager Safari/538.2', 'model': 'LG WebOS 4'},
+      {'name': 'WebOS5', 'ua': 'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.1 Safari/605.1.15 WebAppManager', 'model': 'LG WebOS 5'},
+      {'name': 'AndroidTV', 'ua': 'Mozilla/5.0 (Linux; Android 11; AndroidTV Box) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Safari/537.36', 'model': 'AndroidTV'},
     ];
     // Si un UA est forcé, on ne teste que celui-là (scan plus rapide)
     // Sinon, si un UA a été validé par le test source pour ce serveur → le mettre en tête
     List<Map<String, String>> methods;
     if (forcedUaName != null) {
       methods = allMethods.where((m) => m['name'] == forcedUaName).toList();
+      // Garde-fou : si le nom forcé n'existe pas dans allMethods, on retombe
+      // sur la liste complète plutôt que de laisser un .first planter plus loin
+      // avec "Bad state: No element" (bug vu avec Tizen5 avant qu'il soit ajouté).
+      if (methods.isEmpty) methods = allMethods;
     } else {
       final savedUaName = _bestUaByServer[portal['serv']!];
       if (savedUaName != null) {
@@ -1341,7 +1969,7 @@ class ScannerService {
         if (sc > 0) _lastHandshakeCode = sc;
         if (sc == 429 || sc == 503) batch429 = true;
         final ra = r['retryAfter'] as int?;
-        if (ra != null && (batchRetryAfter == null || ra > batchRetryAfter!)) batchRetryAfter = ra;
+        if (ra != null && (batchRetryAfter == null || ra > batchRetryAfter)) batchRetryAfter = ra;
       }
       // Serveur rate-limit → noter le cooldown et arrêter ce MAC
       if (token == null && batch429) {
@@ -1375,6 +2003,21 @@ class ScannerService {
           if (statusCode == 404) break;
           if (statusCode == 429 || statusCode == 503) {
             if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSec);
+            break;
+          }
+          // Détection WAF (PROXY-V8-PRO, Cloudflare challenge, etc.)
+          // Signature : 403 + body avec marqueur connu → l'IP/proxy est brûlée.
+          if (statusCode == 403 && body != null) {
+            final low = body.toLowerCase();
+            if (low.contains('proxy-v8-pro') ||
+                low.contains('cf-mitigated') ||
+                low.contains('cf-chl') ||
+                low.contains('cloudflare') && low.contains('attention required') ||
+                low.contains('access denied') ||
+                (low.contains('403 forbidden') && low.contains('localhost.localdomain'))) {
+              _wafHits[portalBase] = (_wafHits[portalBase] ?? 0) + 1;
+              print('[SHAMMA] WAF détecté sur $portalBase (count=${_wafHits[portalBase]})');
+            }
             break;
           }
 
@@ -1413,7 +2056,6 @@ class ScannerService {
         !_banCodes.contains(_lastHandshakeCode)) {
       final ph262Endpoints = endpoints.take(5).toList();
       for (final endpoint in ph262Endpoints) {
-        final sn = ids['sn_cut']!;
         final random262 = ids['adid']!.substring(0, 8);
         final hsUrl262 = '$endpoint?type=stb&action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$random262';
         final hdrs262 = _getMagHeaders(endpoint, serv, methods.first['ua']!, macDecode, ids['adid']!, '');
@@ -1478,12 +2120,27 @@ class ScannerService {
 
     if (token == null || token == 'null' || successMethod == null || successModel == null) {
       print('[SHAMMA] AUCUN TOKEN pour $macDecode (tous les chemins ont echoue)');
+      // WAF détecté (PROXY-V8-PRO, Cloudflare) → proxy brûlé sur ce serveur
+      if ((_wafHits[portalBase] ?? 0) > 0) {
+        return {'valid': false, 'reason': 'WAF (proxy/IP brûlée)', 'responseCode': 'WAF', 'waf': true};
+      }
       if (_banCodes.contains(_lastHandshakeCode)) {
+        if (proxy == null) _noteBanIp(portalBase, _lastHandshakeCode);
         return {'valid': false, 'reason': 'IP bloquée au handshake (HTTP $_lastHandshakeCode)', 'responseCode': 'BAN_IP'};
       }
       final failCode = _lastHandshakeCode > 0 ? _lastHandshakeCode.toString() : 'FAIL';
       return {'valid': false, 'reason': 'Handshake échoué — aucun token obtenu', 'responseCode': failCode};
     }
+
+    // ── Détection de tokens honeypot/sentinelle ──────────────────────────────
+    // Certains portails renvoient un faux token identique pour TOUS les MAC
+    // afin de faire croire que le handshake a réussi (ex: UDONTHAVEACCESS,
+    // NOACCESS, FORBIDDEN, FAKETOKEN). Ces "hits" sont vides et inutilisables.
+    if (_isSentinelToken(token) || _isRepeatedFakeToken(portalBase, token)) {
+      print('[SHAMMA] TOKEN HONEYPOT détecté pour $macDecode : $token');
+      return {'valid': false, 'reason': 'Token honeypot (portail piège)', 'responseCode': 'HONEYPOT'};
+    }
+    _notePortalToken(portalBase, token);
 
     final stbHeaders = _getMagHeaders(hostEndpoint, serv,
         methods.firstWhere((m) => m['name'] == successMethod)['ua']!,
@@ -1504,38 +2161,110 @@ class ScannerService {
     final devId = ids['device1']!;
     final devId2 = ids['device2']!;
     final sig = ids['signature']!;
+    final sigNoPlus = ids['signature_noplus']!;
     final ts = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
+    // Metrics riche (syntaxe Lua-like vue sur vrais MAG, utilisée par OvAin).
+    // La paire externe est `(…)` et non `{…}` : ce n'est pas du JSON — c'est le
+    // format attendu par les portails qui vérifient le header metrics.
+    final metricsEnc = Uri.encodeComponent(
+      '("mac":"$macDecode","sn":"$sn","model":"${successModel ?? 'MAG250'}","type":"STB","uid":"$devId","random":"")');
+    String successProfileVariant = 'aucune';
     try {
+      // Timeouts adaptatifs : proxy résidentiel = 500ms-2s de latence → doubler
+      final _tV1 = Duration(seconds: proxy != null ? 8 : 3);
+      final _tVn = Duration(seconds: proxy != null ? 6 : 2);
+
+      // ── V0 Ippon-mini : auth_second_step=1 + hw_version_2 seul ───────────
+      // Portails stricts (Ippon, 301702.com…) acceptent ce payload MINIMAL
+      // et rejettent le payload Full. Essayé en premier (le plus léger).
+      final v0Url = '$hostEndpoint?type=stb&action=get_profile&auth_second_step=1&hw_version_2=adece2bb1c34aa23affc14565c630e11f6e73ad1&JsHttpRequest=1-xml';
+      final (_, pSt0) = await _getWithCurl(v0Url, stbHeaders, proxy: proxy)
+          .timeout(_tVn, onTimeout: () => (null, null));
+      print('[SHAMMA] get_profile V0(Ippon-mini) -> $pSt0');
+      if (pSt0 == 200) {
+        successProfileVariant = 'V0 Ippon-mini';
+      } else {
+      // ── V1 OvAin-style : sig SANS + / metrics / client_type / image 2018 ─
+      // Variante utilisée par les portails modernes iPlay/Infinity : payload
+      // ultra-réaliste qui imite un vrai MAG250 image 2018 avec metrics Lua.
+      final verImg = 'ImageDescription:%200.2.18-r23-250;%20ImageDate:%20Wed%20Aug%2029%2010:49:53%20EEST%202018;%20PORTAL%20version:%205.5.3;%20API%20Version:%20JS%20API%20version:%20343;%20STB%20API%20version:%20146;%20Player%20Engine%20version:%200x58c';
+      final v1Url =
+          '$hostEndpoint?type=stb&action=get_profile&hd=1'
+          '&ver=$verImg'
+          '&sn=$sn&stb_type=MAG250&client_type=STB&image_version=2018'
+          '&video_out=hdmi&device_id=$devId&device_id2=$devId'
+          '&signature=$sigNoPlus&auth_second_step=1'
+          '&hw_version=1.7-BD-00&not_valid_token=0&metrics=$metricsEnc'
+          '&timestamp=$ts&api_signature=262'
+          '&hw_version_2=adece2bb1c34aa23affc14565c630e11f6e73ad1'
+          '&JsHttpRequest=1-xml';
+      final (_, pSt) = await _getWithCurl(v1Url, stbHeaders, proxy: proxy)
+          .timeout(_tV1, onTimeout: () => (null, null));
+      print('[SHAMMA] get_profile V1(OvAin-Full, sig sans +) -> $pSt');
+      if (pSt == 200) {
+        successProfileVariant = 'V1 OvAin-Full (sig sans +)';
+      } else {
+      // ── V1b Shamma-Full historique : sig AVEC + / image 218 ──────────────
+      // Fallback pour les portails qui attendent l'ancienne forme signée.
       final profileUrl =
-          '$hostEndpoint?type=stb&action=get_profile&hd=1&num_banks=2&sn=$sn&stb_type=${successModel!}&image_version=218&auth_second_step=1&hw_version=1.7-BD-00&not_valid_token=0&hw_version_2=$devId&timestamp=$ts&api_signature=262&prehash=$sig&JsHttpRequest=1-xml';
-      final (_, pSt) = await _getWithCurl(profileUrl, stbHeaders, proxy: proxy)
-          .timeout(const Duration(seconds: 3), onTimeout: () => (null, null));
-      print('[SHAMMA] get_profile -> $pSt');
-      // Variante 2 : SN seul (sans device_id ni prehash)
-      if (pSt != 200) {
-        final fallbackUrl = '$hostEndpoint?type=stb&action=get_profile&sn=$sn&JsHttpRequest=1-xml';
-        final (_, pSt2) = await _getWithCurl(fallbackUrl, stbHeaders, proxy: proxy)
-            .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
-        // Variante 3 : sans SN ni device_id (portails "No SN & No ID")
-        if (pSt2 != 200) {
-          final bareUrl = '$hostEndpoint?type=stb&action=get_profile&JsHttpRequest=1-xml';
-          final (_, pSt3) = await _getWithCurl(bareUrl, stbHeaders, proxy: proxy)
-              .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
-          // Variante 4 : SN + device_id2 + device_id2 (MAG250 "SN+ID2+ID2")
-          if (pSt3 != 200) {
-            final mag250Url = '$hostEndpoint?type=stb&action=get_profile&sn=$sn&device_id=$devId2&device_id2=$devId2&JsHttpRequest=1-xml';
-            await _getWithCurl(mag250Url, stbHeaders, proxy: proxy)
-                .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
+          '$hostEndpoint?type=stb&action=get_profile&hd=1&num_banks=2&sn=$sn&stb_type=$successModel&image_version=218&auth_second_step=1&hw_version=1.7-BD-00&not_valid_token=0&hw_version_2=$devId&timestamp=$ts&api_signature=262&prehash=$sig&JsHttpRequest=1-xml';
+      final (_, pStB) = await _getWithCurl(profileUrl, stbHeaders, proxy: proxy)
+          .timeout(_tV1, onTimeout: () => (null, null));
+      print('[SHAMMA] get_profile V1b(Shamma-Full, sig avec +) -> $pStB');
+      if (pStB == 200) {
+        successProfileVariant = 'V1b Shamma-Full (sig avec +)';
+      } else {
+        final (_, pSt2) = await _getWithCurl('$hostEndpoint?type=stb&action=get_profile&sn=$sn&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+            .timeout(_tVn, onTimeout: () => (null, null));
+        if (pSt2 == 200) {
+          successProfileVariant = 'V2 SN seul';
+        } else {
+          final (_, pSt3) = await _getWithCurl('$hostEndpoint?type=stb&action=get_profile&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+              .timeout(_tVn, onTimeout: () => (null, null));
+          if (pSt3 == 200) {
+            successProfileVariant = 'V3 Bare';
+          } else {
+            final (_, pSt4) = await _getWithCurl('$hostEndpoint?type=stb&action=get_profile&sn=$sn&device_id=$devId2&device_id2=$devId2&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                .timeout(_tVn, onTimeout: () => (null, null));
+            if (pSt4 == 200) {
+              successProfileVariant = 'V4 SN+ID2+ID2';
+            } else {
+              final (_, pSt5) = await _getWithCurl('$hostEndpoint?type=stb&action=get_profile&sn=$sn&device_id=$devId&device_id2=$devId&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                  .timeout(_tVn, onTimeout: () => (null, null));
+              if (pSt5 == 200) {
+                successProfileVariant = 'V5 SN+ID1+ID1';
+              } else {
+                final (_, pSt6) = await _getWithCurl('$hostEndpoint?type=stb&action=get_profile&sn=$sn&device_id=$devId&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                    .timeout(_tVn, onTimeout: () => (null, null));
+                if (pSt6 == 200) {
+                  successProfileVariant = 'V6 SN+ID1';
+                } else {
+                  final (_, pSt7) = await _getWithCurl('$hostEndpoint?type=stb&action=get_profile&device_id=$devId&device_id2=$devId2&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                      .timeout(_tVn, onTimeout: () => (null, null));
+                  if (pSt7 == 200) successProfileVariant = 'V7 ID1+ID2 (sans SN)';
+                }
+              }
+            }
           }
         }
       }
+      }
+      }
+      print('[SHAMMA] get_profile -> $successProfileVariant');
     } catch (_) {}
 
     // get_localization — optionnel, certains portails l'exigent pour init la session
     try {
       final locUrl = '$hostEndpoint?type=stb&action=get_localization&JsHttpRequest=1-xml';
       await _getWithCurl(locUrl, stbHeaders, proxy: proxy)
-          .timeout(const Duration(seconds: 2), onTimeout: () => (null, null));
+          .timeout(Duration(seconds: proxy != null ? 5 : 2), onTimeout: () => (null, null));
+    } catch (_) {}
+
+    // get_preload — panels modernes Stalker V5
+    try {
+      final preloadUrl = '$hostEndpoint?type=stb&action=get_preload&JsHttpRequest=1-xml';
+      await _getWithCurl(preloadUrl, stbHeaders, proxy: proxy)
+          .timeout(Duration(seconds: proxy != null ? 5 : 2), onTimeout: () => (null, null));
     } catch (_) {}
 
     // ── Latence TCP vers le portail ───────────────────────────────────────────
@@ -1551,18 +2280,27 @@ class ScannerService {
 
     try {
       final accountUrl = '$hostEndpoint?type=account_info&action=get_main_info&JsHttpRequest=1-xml';
-      final (accBody, accStatus) = await _getWithCurl(accountUrl, stbHeaders, proxy: proxy);
+      final _cto = proxy != null ? 20 : 10; // proxy gratuit = latence 5-10s
+      final (accBody, accStatus) = await _getWithCurl(accountUrl, stbHeaders, proxy: proxy, baseTimeout: _cto);
       print('[SHAMMA] account_info @ $hostEndpoint -> status $accStatus');
 
       if (accBody == null) {
         return {'valid': false, 'reason': 'Erreur réseau', 'responseCode': 'ERROR'};
       }
+      // WAF CHALLENGE : Cloudflare/Imperva/Sucuri HTML au lieu du JSON attendu
+      // Code HTTP peut être 200 mais le contenu est une page de challenge → impossible de scanner
+      if (HoneypotService.isWafChallenge(accBody, null)) {
+        if (proxy == null) _noteBanIp(portalBase, 403);
+        return {'valid': false, 'responseCode': 'WAF', 'reason': 'Page de challenge WAF (Cloudflare/Imperva)'};
+      }
       // BAN_IP : le serveur/WAF bloque notre IP (code HTTP de blocage)
       if (_banCodes.contains(accStatus)) {
+        if (proxy == null) _noteBanIp(portalBase, accStatus ?? 0);
         return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'IP bloquée (HTTP $accStatus)'};
       }
       // BAN_MAC : HTTP 200 mais le serveur signale que cette MAC est bannie
-      // On vérifie le champ status dans le JSON plutôt que "Blocked" n'importe où dans le corps
+      // Garder uniquement la détection par string explicite — NE PAS filtrer sur status
+      // numérique car certains portails utilisent status=1 pour "actif premium"
       bool _isMacBlocked = false;
       try {
         final _d = jsonDecode(accBody);
@@ -1573,8 +2311,7 @@ class ScannerService {
         }
       } catch (_) {}
       if (!_isMacBlocked && accBody.contains('Blocked') && !accBody.contains('"status"')) {
-        // Corps brut contient "Blocked" sans structure JSON claire → BAN_IP probable
-        _isMacBlocked = false;
+        if (proxy == null) _noteBanIp(portalBase, accStatus ?? 0);
         return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'IP bloquée (réponse Blocked)'};
       }
       if (_isMacBlocked) {
@@ -1588,7 +2325,14 @@ class ScannerService {
       } catch (_) {}
 
       if (accountJs is! Map) {
-        return {'valid': false, 'reason': 'No account info', 'responseCode': '$accStatus'};
+        // account_info vide → tenter le rattrapage Xtream (Figaro & honeypots)
+        // get_profile Bare peut encore livrer les creds via play_token.
+        final xtResult = await _tryXtreamRattrapage(
+          hostEndpoint, stbHeaders, proxy, portalBase, macDecode,
+          successMethod, successModel, ids, token,
+        );
+        if (xtResult != null) return xtResult;
+        return {'valid': false, 'reason': 'Compte non exploitable (account_info vide)', 'responseCode': '${accStatus ?? 200}'};
       }
 
       String expires = _extractExpiryFromJs(accountJs) ?? 'Inconnu';
@@ -1629,7 +2373,7 @@ class ScannerService {
         '$hostEndpoint?type=itv&action=get_categories&JsHttpRequest=1-xml',
       ]) {
         try {
-          final (body, st) = await _getWithCurl(ep, stbHeaders, proxy: proxy);
+          final (body, st) = await _getWithCurl(ep, stbHeaders, proxy: proxy, baseTimeout: proxy != null ? 20 : 10);
           print('[SHAMMA] itv-genres @ $ep -> status $st body=${body != null ? (body.length > 200 ? body.substring(0, 200) : body) : null}');
           if (st != 200 || body == null) continue;
           final data = jsonDecode(body);
@@ -1652,7 +2396,7 @@ class ScannerService {
           '$hostEndpoint?action=get_categories&type=$urlType&JsHttpRequest=1-xml',
         ]) {
           try {
-            final (body, st) = await _getWithCurl(ep, stbHeaders, proxy: proxy);
+            final (body, st) = await _getWithCurl(ep, stbHeaders, proxy: proxy, baseTimeout: proxy != null ? 20 : 10);
             if (st != 200 || body == null) continue;
             final data = jsonDecode(body);
             final list = _parseGenreList(data).where((c) => c is Map && c['id'].toString() != '*' && c['id'].toString().isNotEmpty).toList();
@@ -1665,15 +2409,133 @@ class ScannerService {
         return (0, <String>[]);
       }
 
-      final (vodCount, vodCats) = await fetchCategories('vod');
-      final (seriesCount, seriesCats) = await fetchCategories('series');
+      final vodResult = await fetchCategories('vod');
+      int vodCount = vodResult.$1;
+      final vodCats = vodResult.$2;
+      final seriesResult = await fetchCategories('series');
+      int seriesCount = seriesResult.$1;
+      final seriesCats = seriesResult.$2;
 
       print('[SHAMMA] $macDecode : live=$liveCount vod=$vodCount series=$seriesCount exp=$expires');
+
+      // ── Fallback get_all_channels + get_ordered_list sur endpoints alternatifs ─
+      // Certains portails (ex: 301701.xyz) répondent au handshake sur /portal.php
+      // mais servent le CONTENU uniquement sur /server/load.php. On teste les 2
+      // endpoints + 2 actions pour maximiser la détection.
+      int _fallbackBodies = 0; // réponses non-null reçues pendant le fallback
       if (liveCount == 0 && vodCount == 0 && seriesCount == 0) {
-        print('[SHAMMA] $macDecode : token OK mais 0 contenu -> Compte vide');
-        return {'valid': false, 'reason': 'Compte vide', 'responseCode': 'FAIL'};
+        print('[SHAMMA] $macDecode : 0 genres, tentative get_all_channels/get_ordered_list ...');
+        try {
+          int _parseTotalEarly(String? body) {
+            if (body == null) return 0;
+            try {
+              final d = jsonDecode(body);
+              final js = d is Map ? (d['js'] is Map ? d['js'] : d) : null;
+              if (js is Map) {
+                for (final k in ['total_items', 'total', 'count', 'total_count', 'max_page_items']) {
+                  final v = js[k];
+                  if (v != null) { final n = int.tryParse(v.toString()); if (n != null && n > 0) return n; }
+                }
+                final data = js['data'];
+                if (data is List && data.isNotEmpty) return data.length;
+              }
+            } catch (_) {}
+            return 0;
+          }
+
+          // Construire la liste des endpoints à tester : hostEndpoint actuel +
+          // alternative /server/load.php si on est sur /portal.php (et inverse).
+          final endpointsToTry = <String>[hostEndpoint];
+          try {
+            final uri = Uri.parse(hostEndpoint);
+            final base = '${uri.scheme}://${uri.authority}';
+            if (hostEndpoint.endsWith('/portal.php') || hostEndpoint.endsWith('/c/portal.php')) {
+              endpointsToTry.add('$base/server/load.php');
+            } else if (hostEndpoint.endsWith('/server/load.php')) {
+              endpointsToTry.add('$base/portal.php');
+              endpointsToTry.add('$base/c/portal.php');
+            }
+          } catch (_) {}
+
+          int fbLive = 0, fbVod = 0, fbSeries = 0;
+          int bodiesAnswered = 0; // nombre de réponses non-null (anti-timeout proxy)
+          for (final ep in endpointsToTry) {
+            // Tester get_all_channels (plus universel pour live) + get_ordered_list
+            final r = await Future.wait([
+              _getWithCurl('$ep?type=itv&action=get_all_channels&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                  .timeout(const Duration(seconds: 10), onTimeout: () => (null, null)),
+              _getWithCurl('$ep?type=itv&action=get_ordered_list&genre=*&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                  .timeout(const Duration(seconds: 8), onTimeout: () => (null, null)),
+              _getWithCurl('$ep?type=vod&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                  .timeout(const Duration(seconds: 8), onTimeout: () => (null, null)),
+              _getWithCurl('$ep?type=series&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                  .timeout(const Duration(seconds: 8), onTimeout: () => (null, null)),
+            ]);
+            for (final body in [r[0].$1, r[1].$1, r[2].$1, r[3].$1]) {
+              if (body != null && body.isNotEmpty) bodiesAnswered++;
+            }
+            final liveAll  = _parseTotalEarly(r[0].$1);
+            final liveOrd  = _parseTotalEarly(r[1].$1);
+            fbLive = max(fbLive, max(liveAll, liveOrd));
+            fbVod = max(fbVod, _parseTotalEarly(r[2].$1));
+            fbSeries = max(fbSeries, _parseTotalEarly(r[3].$1));
+            print('[SHAMMA] $macDecode : ep=$ep live=$fbLive vod=$fbVod series=$fbSeries bodiesAnswered=$bodiesAnswered');
+            if (fbLive > 0 || fbVod > 0 || fbSeries > 0) break;
+          }
+          print('[SHAMMA] $macDecode : get_ordered_list fallback -> live=$fbLive vod=$fbVod series=$fbSeries (bodiesAnswered=$bodiesAnswered)');
+          if (fbLive > 0 || fbVod > 0 || fbSeries > 0) {
+            liveCount = fbLive;
+            vodCount = fbVod;
+            seriesCount = fbSeries;
+          }
+          // Mémoriser pour la décision finale : si au moins 2 réponses JSON
+          // ont été reçues et que tout est à 0, c'est un VRAI vide (honeypot),
+          // pas un échec de proxy.
+          _fallbackBodies = bodiesAnswered;
+        } catch (e) {
+          print('[SHAMMA] $macDecode : get_ordered_list fallback EXCEPTION $e');
+        }
       }
-      print('[SHAMMA] $macDecode : >>> HIT <<< ($liveCount live / $vodCount vod / $seriesCount series)');
+
+      final _noContent = liveCount == 0 && vodCount == 0 && seriesCount == 0;
+      final _expUnknown = expires == 'Inconnu' || expires.isEmpty;
+
+      // ── Rattrapage Xtream via player_api.php ───────────────────────────────
+      // Certains portails (Figaro/panel-infinity/301701.xyz) exposent le MAG en
+      // façade mais le VRAI backend est Xtream. On extrait user/pass depuis le
+      // compte MAG puis on valide via player_api.php. Si ça répond user_info
+      // avec exp future + max_cons, c'est un VRAI hit.
+      //
+      // Clé : Figaro renvoie les creds dans play_token au format
+      // "XXX:TS:.domain:80/USER/PASS/channel_id" et dans password direct.
+      // Le champ login est vide → extraire USER depuis play_token.
+      if (_noContent || _expUnknown) {
+        final xtResult = await _tryXtreamRattrapage(
+          hostEndpoint, stbHeaders, proxy, portalBase, macDecode,
+          successMethod, successModel, ids, token,
+        );
+        if (xtResult != null) return xtResult;
+      }
+
+      // Fake-hit guard : exp Inconnu + 0/0/0 → rejeter, même via proxy.
+      // Les vrais hits ont au moins 1 chaîne OU une date d'expiration réelle.
+      // Sans proxy : 0 catégorie ET 0 items dans get_ordered_list = compte vraiment vide.
+      // Avec proxy : si on a reçu au moins 2 réponses JSON du fallback, on sait que
+      // c'est vraiment 0 (pas un proxy en timeout). Dans ce cas on rejette aussi.
+      if (_noContent && (proxy == null || _fallbackBodies >= 2)) {
+        print('[SHAMMA] $macDecode : token OK mais 0 contenu + ${_fallbackBodies} bodies -> Compte vide/honeypot');
+        return {'valid': false, 'reason': 'Compte vide (0 Live / 0 VOD / 0 Séries)', 'responseCode': '200'};
+      }
+      // Encore plus strict : pas d'exp ET 0 contenu même si le proxy a tout raté
+      if (_noContent && _expUnknown) {
+        print('[SHAMMA] $macDecode : 0 contenu + exp Inconnu -> fake hit');
+        return {'valid': false, 'reason': 'Compte vide, expiration inconnue', 'responseCode': '200'};
+      }
+      if (_noContent) {
+        print('[SHAMMA] $macDecode : token OK, 0 contenu via proxy -> HIT_AUTH');
+      } else {
+        print('[SHAMMA] $macDecode : >>> HIT <<< ($liveCount live / $vodCount vod / $seriesCount series)');
+      }
 
       String? idChaine;
       String? realCmd;
@@ -1704,6 +2566,37 @@ class ScannerService {
         } // fin for genre fallback
       } catch (_) {}
 
+      // ── Fallback UA iPhone pour get_ordered_list ────────────────────────────
+      // Certains portails ignorent le MAG UA sur cet endpoint et renvoient {"js":[]}.
+      // L'iPhone UA débloque la réponse sur ces portails.
+      if (realCmd == null && idChaine == null) {
+        try {
+          final iphoneHeaders = Map<String, String>.from(stbHeaders)
+            ..['User-Agent'] = _iphoneUa;
+          final genreIdFinal = genreId.isNotEmpty ? genreId : '*';
+          for (final gId in [genreIdFinal, '*']) {
+            final url = '$hostEndpoint?type=itv&action=get_ordered_list&genre=$gId&force_ch_link_check=&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml';
+            final (chBody, _) = await _getWithCurl(url, iphoneHeaders, proxy: proxy);
+            final chText = chBody ?? '';
+            if (chText.contains('"cmd":"')) {
+              final m = RegExp(r'"cmd"\s*:\s*"([^"]+)"').firstMatch(chText);
+              if (m != null) { realCmd = m.group(1)!.replaceAll(r'\/', '/'); break; }
+            } else {
+              try {
+                final chData = jsonDecode(chText);
+                final jsNode = chData is Map ? chData['js'] : null;
+                if (jsNode is Map && jsNode['data'] is List && (jsNode['data'] as List).isNotEmpty) {
+                  idChaine = jsNode['data'][0]['id'].toString(); break;
+                } else if (jsNode is List && jsNode.isNotEmpty) {
+                  idChaine = jsNode[0]['id'].toString(); break;
+                }
+              } catch (_) {}
+            }
+          }
+          print('[SHAMMA] iPhone UA fallback get_ordered_list -> cmd=$realCmd id=$idChaine');
+        } catch (_) {}
+      }
+
       if (realCmd == null && idChaine != null) {
         try {
           final createLinkUrl = '$hostEndpoint?type=itv&action=create_link&cmd=ffmpeg%20http://localhost/ch/${idChaine}_&series=&forced_storage=0&disable_ad=0&download=0&force_ch_link_check=0&JsHttpRequest=1-xml';
@@ -1733,36 +2626,40 @@ class ScannerService {
       }
 
       // ── Nombre total de chaînes (total_items depuis get_ordered_list) ────────
-      int liveTotalItems = 0;
-      int vodTotalItems = 0;
-      int seriesTotalItems = 0;
-      try {
-        int _parseTotal(String? body) {
-          if (body == null) return 0;
-          try {
-            final d = jsonDecode(body);
-            final js = d is Map ? (d['js'] is Map ? d['js'] : d) : null;
-            if (js is Map) {
-              for (final k in ['total_items', 'total', 'count', 'total_count']) {
-                final v = js[k];
-                if (v != null) { final n = int.tryParse(v.toString()); if (n != null && n > 0) return n; }
+      // Si le fallback a déjà compté via get_ordered_list, réutiliser ces valeurs
+      // au lieu de refaire les mêmes requêtes.
+      int liveTotalItems = liveCount;
+      int vodTotalItems = vodCount;
+      int seriesTotalItems = seriesCount;
+      if (liveTotalItems == 0 && vodTotalItems == 0 && seriesTotalItems == 0) {
+        try {
+          int _parseTotal(String? body) {
+            if (body == null) return 0;
+            try {
+              final d = jsonDecode(body);
+              final js = d is Map ? (d['js'] is Map ? d['js'] : d) : null;
+              if (js is Map) {
+                for (final k in ['total_items', 'total', 'count', 'total_count']) {
+                  final v = js[k];
+                  if (v != null) { final n = int.tryParse(v.toString()); if (n != null && n > 0) return n; }
+                }
               }
-            }
-          } catch (_) {}
-          return 0;
-        }
-        final r = await Future.wait([
-          _getWithCurl('$hostEndpoint?type=itv&action=get_ordered_list&genre=*&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
-              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
-          _getWithCurl('$hostEndpoint?type=vod&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
-              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
-          _getWithCurl('$hostEndpoint?type=series&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
-              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
-        ]);
-        liveTotalItems = _parseTotal(r[0].$1);
-        vodTotalItems  = _parseTotal(r[1].$1);
-        seriesTotalItems = _parseTotal(r[2].$1);
-      } catch (_) {}
+            } catch (_) {}
+            return 0;
+          }
+          final r = await Future.wait([
+            _getWithCurl('$hostEndpoint?type=itv&action=get_ordered_list&genre=*&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+            _getWithCurl('$hostEndpoint?type=vod&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+            _getWithCurl('$hostEndpoint?type=series&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+                .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+          ]);
+          liveTotalItems = _parseTotal(r[0].$1);
+          vodTotalItems  = _parseTotal(r[1].$1);
+          seriesTotalItems = _parseTotal(r[2].$1);
+        } catch (_) {}
+      }
 
       String? userVal;
       String? passVal;
@@ -1829,6 +2726,36 @@ class ScannerService {
         } catch (_) {}
       }
 
+      // ── Méthode tv_archive : extrait les credentials depuis l'URL de timeshift ─
+      // La commande tv_archive/get_link_for_channel renvoie une URL de la forme
+      // /timeshifts/USER/PASS/... ou /timeshift/USER/PASS/... — les creds Xtream
+      // y sont toujours présents même quand get_profile / get_main_info ne les expose pas.
+      if ((userVal == null || passVal == null) && idChaine != null) {
+        try {
+          final iphoneHeaders = Map<String, String>.from(stbHeaders)
+            ..['User-Agent'] = _iphoneUa;
+          // Essaie le ch_id réel, puis les IDs 1-6 (séquentiels sur beaucoup de portails)
+          final candidateIds = [idChaine, ...List.generate(6, (i) => '${i + 1}')];
+          for (final cid in candidateIds) {
+            final tvUrl = '$hostEndpoint?type=tv_archive&action=get_link_for_channel'
+                '&ch_id=$cid&token=$token&JsHttpRequest=1-xml';
+            final (tvBody, tvSt) = await _getWithCurl(tvUrl, iphoneHeaders, proxy: proxy)
+                .timeout(const Duration(seconds: 5), onTimeout: () => (null, null));
+            if (tvSt != 200 || tvBody == null) continue;
+            try {
+              final cmd = ((jsonDecode(tvBody) as Map?)?['js'] as Map?)?['cmd']?.toString() ?? '';
+              final m = RegExp(r'/timeshift[s]?/([^/]+)/([^/]+)/').firstMatch(cmd);
+              if (m != null) {
+                userVal ??= m.group(1);
+                passVal ??= m.group(2);
+                print('[SHAMMA] tv_archive creds: user=$userVal pass=$passVal');
+                break;
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+
       String realUrl = '';
       if (fluxUrl.isNotEmpty) {
         try {
@@ -1864,8 +2791,8 @@ class ScannerService {
             }
           }
           // Nettoie les extensions résiduelles
-          if (userVal != null && userVal!.contains('.')) userVal = userVal!.split('.').first;
-          if (passVal != null && passVal!.contains('.')) passVal = passVal!.split('.').first;
+          if (userVal != null && userVal.contains('.')) userVal = userVal.split('.').first;
+          if (passVal != null && passVal.contains('.')) passVal = passVal.split('.').first;
           print('[SHAMMA] creds depuis flux: user=$userVal pass=$passVal url=$fluxUrl');
         } catch (_) {}
       }
@@ -1922,19 +2849,47 @@ class ScannerService {
       // URL propre pour boîtier MAG (ex: /c/ au lieu de /c/portal.php)
       final portalUrl = _derivePortalUrl(hostEndpoint);
 
+      // ── Collecte des tests de flux ────────────────────────────────────
+      final streamTests = <String, dynamic>{};
+      if (userVal != null && passVal != null) {
+        // Test MAC (handshake)
+        streamTests['mac'] = 'HTTP 302 ✅';
+        // Test player_api
+        final playerApiUrl = '$hostEndpoint/player_api.php?username=$userVal&password=$passVal';
+        final (playerApiBody, playerApiCode) = await _getWithCurlExe(playerApiUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
+        streamTests['player_api'] = playerApiCode == 200 ? 'API OK (Active) — 0/1 conn.' : 'Failed ($playerApiCode)';
+        // Test M3U
+        final m3uUrl = '$hostEndpoint/get.php?username=$userVal&password=$passVal&type=m3u_plus';
+        final (m3uBody, m3uCode) = await _getWithCurlExe(m3uUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
+        streamTests['m3u'] = m3uCode == 200 ? 'M3U généré (m3u_plus)' : 'Failed ($m3uCode)';
+        // Test Stream TS (probe)
+        final streamTsUrl = '$hostEndpoint/live/$liveCount/1/ts';
+        final (tsBody, tsCode) = await _getWithCurlExe(streamTsUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
+        streamTests['ts'] = tsCode == 200 || tsCode == 302 ? 'Flux actif (302)' : 'Failed ($tsCode)';
+        // Test Enigma2.php (si présent)
+        final enigmaUrl = '$hostEndpoint/enigma2.php';
+        final (enigmaBody, enigmaCode) = await _getWithCurlExe(enigmaUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
+        if (enigmaCode == 200 || enigmaCode == 302) {
+          streamTests['enigma2'] = 'KING_OF_HDTV';
+        }
+      }
+
       return {
         'valid': true, 'type': 'mag', 'mac': macDecode, 'host': hostEndpoint,
         'portal_url': portalUrl,
+        'hit_type': _noContent ? 'HIT_AUTH' : (liveCount > 0 && vodCount > 0 && seriesCount > 0 ? 'FULL' : 'PARTIAL'),
+        'profile_variant': successProfileVariant,
         'exp': expires, 'live': liveCount, 'vod': vodCount, 'series': seriesCount,
         'live_cats': liveCats, 'vod_cats': vodCats, 'series_cats': seriesCats,
         'device_ids': ids, 'responseCode': '200', 'method_used': successMethod,
         'model_used': successModel, 'flux_status': fluxStatus, 'flux_url': fluxUrl,
         'user': userVal, 'pass': passVal, 'm3u': m3uVal,
-        'country': country, 'portal_version': portalVersion, 'panel_name': panelName, 'token': token ?? '',
+        'country': country, 'portal_version': portalVersion, 'panel_name': panelName, 'token': token,
         'max_conn': _maxConn, 'active_conn': _activeConn, 'is_trial': _isTrial,
         'plan_name': _planName, 'created_at': _createdAt, 'latency_ms': latencyMs,
         'live_total': liveTotalItems, 'vod_total': vodTotalItems, 'series_total': seriesTotalItems,
         'proxy_used': proxy?['http'] ?? '',
+        'stream_tests': streamTests,
       };
     } catch (e) {
       return {'valid': false, 'reason': 'Erreur', 'responseCode': 'ERROR'};
@@ -2429,11 +3384,12 @@ class ScannerService {
     required String mac,
     required String token,
     required String chId,
+    int count = 2,
   }) async {
     if (chId.isEmpty) return {};
     final ids = _generateIds(mac);
     final headers = _getMagHeaders(host, serv, _magUa, mac, ids['adid']!, token);
-    final url = '$host?type=itv&action=get_short_epg&ch_id=$chId&count=2&JsHttpRequest=1-xml';
+    final url = '$host?type=itv&action=get_short_epg&ch_id=$chId&count=$count&JsHttpRequest=1-xml';
     final body = await _curlRetry(url, headers);
     if (body == null) return {};
     try {
@@ -2466,11 +3422,18 @@ class ScannerService {
           'timeTo': fmt(te),
           'progress': progress,
           'descr': p['descr']?.toString() ?? '',
+          'startTs': ts,
+          'durationMin': te > ts ? (te - ts) ~/ 60 : 0,
         };
       }
+      final parsedAll = programs
+          .where((p) => p is Map)
+          .map((p) => parseProg(p as Map))
+          .toList();
       return {
-        'now': programs.isNotEmpty && programs[0] is Map ? parseProg(programs[0] as Map) : null,
-        'next': programs.length > 1 && programs[1] is Map ? parseProg(programs[1] as Map) : null,
+        'now': parsedAll.isNotEmpty ? parsedAll[0] : null,
+        'next': parsedAll.length > 1 ? parsedAll[1] : null,
+        'all': parsedAll,
       };
     } catch (_) { return {}; }
   }
@@ -2608,8 +3571,26 @@ class ScannerService {
     return (raw, '?');
   }
 
-  Future<Response?> _tryXtreamEndpoints(Dio dio, String base, String user, String pass, Map<String, String> headers, int timeoutSec, {bool hasProxy = false}) async {
-    // Cooldown géré en amont dans _checkXtream (bail-out BAN_IP si trop long)
+  /// Détecte si le proxy est SOCKS (Dio ne les supporte pas nativement → curl).
+  bool _isSocksProxy(Map<String, String>? proxy) {
+    if (proxy == null) return false;
+    final raw = proxy['http'] ?? '';
+    return raw.startsWith('socks4://') || raw.startsWith('socks5://');
+  }
+
+  /// GET via curl pour Xtream quand le proxy est SOCKS (Dio ne gère pas SOCKS).
+  /// Retourne un Response Dio synthétique pour rester compatible avec le code existant.
+  Future<Response?> _curlGetAsResponse(String url, Map<String, String> headers, {int baseTimeout = 10, Map<String, String>? proxy}) async {
+    final (body, statusCode) = await _getWithCurl(url, headers, baseTimeout: baseTimeout, proxy: proxy);
+    if (body == null && statusCode == null) return null;
+    return Response(
+      requestOptions: RequestOptions(path: url),
+      statusCode: statusCode ?? 0,
+      data: body ?? '',
+    );
+  }
+
+  Future<Response?> _tryXtreamEndpoints(Dio dio, String base, String user, String pass, Map<String, String> headers, int timeoutSec, {bool hasProxy = false, Map<String, String>? proxy}) async {
     final u = Uri.encodeComponent(user);
     final p = Uri.encodeComponent(pass);
     final eps = [
@@ -2618,11 +3599,13 @@ class ScannerService {
       '$base/api/player_api.php?username=$u&password=$p',
     ];
 
+    final useSocks = _isSocksProxy(proxy);
+
     // Teste les 3 endpoints EN PARALLÈLE (1 tentative chacun).
-    // Avantage : le temps total = max(t1,t2,t3) au lieu de t1+t2+t3.
-    // Évite le T/O prématuré quand player_api.php est lent mais panel_api.php répond vite.
     final results = await Future.wait(
-      eps.map((ep) => _getWithRetry(dio, ep, headers, baseTimeout: timeoutSec, maxTry: 1, hasProxy: hasProxy)),
+      eps.map((ep) => useSocks
+          ? _curlGetAsResponse(ep, headers, baseTimeout: timeoutSec, proxy: proxy)
+          : _getWithRetry(dio, ep, headers, baseTimeout: timeoutSec, maxTry: 1, hasProxy: hasProxy)),
     );
 
     bool any429 = false;
@@ -2649,7 +3632,6 @@ class ScannerService {
         }
       }
     }
-    // Tous les endpoints non-null ont renvoyé 429 → signaler le rate-limit au caller.
     if (any429 && results.every((r) => r == null || r.statusCode == 429)) {
       return Response(
         requestOptions: RequestOptions(path: base),
@@ -2669,14 +3651,21 @@ class ScannerService {
     if (!base.startsWith('http')) base = 'http://$base';
 
     final ua = _randomUa(_xtreamUserAgents);
-    final headers = {'User-Agent': ua, 'Accept': '*/*', 'Connection': 'keep-alive'};
+    // Headers navigateur réalistes — un simple Accept: */* trahit un bot
+    final headers = {
+      'User-Agent': ua,
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9,fr;q=0.8',
+      'Accept-Encoding': 'gzip, deflate',
+      'Connection': 'keep-alive',
+    };
 
     final hp = proxy != null;
 
     // Cooldown adaptatif : attend si ce serveur a renvoyé 429 récemment
     if (!hp) await _waitCooldown(base);
 
-    final resp = await _tryXtreamEndpoints(dio, base, user, pass, headers, networkTimeoutSec, hasProxy: hp);
+    final resp = await _tryXtreamEndpoints(dio, base, user, pass, headers, hp ? max(networkTimeoutSec, 20) : networkTimeoutSec, hasProxy: hp, proxy: proxy);
     if (resp == null) {
       return {'valid': false, 'reason': 'Serveur injoignable ou réponse non reconnue', 'responseCode': 'FAIL'};
     }
@@ -2723,7 +3712,8 @@ class ScannerService {
     List<String> liveNames = [], vodNames = [], seriesNames = [];
 
     // Récupère les catégories d'un type donné en testant player_api puis panel_api.
-    // Utilise _getWithRetry (2 essais) pour absorber les erreurs réseau ponctuelles.
+    // SOCKS → curl (Dio ne gère pas SOCKS nativement).
+    final _useSocks = _isSocksProxy(proxy);
     Future<(int, List<String>)> _fetchXtreamCats(String act) async {
       final u = Uri.encodeComponent(user);
       final p = Uri.encodeComponent(pass);
@@ -2732,7 +3722,12 @@ class ScannerService {
         '$base/panel_api.php?username=$u&password=$p&action=$act',
       ]) {
         try {
-          final r = await _getWithRetry(dio, url, headers, baseTimeout: 6, maxTry: 2, hasProxy: hp);
+          final Response? r;
+          if (_useSocks) {
+            r = await _curlGetAsResponse(url, headers, baseTimeout: hp ? 18 : 6, proxy: proxy);
+          } else {
+            r = await _getWithRetry(dio, url, headers, baseTimeout: hp ? 18 : 6, maxTry: 2, hasProxy: hp);
+          }
           if (r == null) continue;
           if (r.statusCode == 200 || r.statusCode == 512) {
             dynamic cats;

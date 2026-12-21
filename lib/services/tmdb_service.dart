@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class TmdbDetails {
@@ -181,6 +181,7 @@ class TmdbService {
         genres: genres,
         cast: castList,
         director: director,
+        runtime: runtime,
       );
     } catch (_) {
       return _fullCache[key] = null;

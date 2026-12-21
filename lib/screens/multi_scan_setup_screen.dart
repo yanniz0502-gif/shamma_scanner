@@ -1,4 +1,4 @@
-import 'dart:collection';
+﻿import 'dart:collection';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +10,7 @@ import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import 'multi_dashboard_screen.dart';
+import 'settings_screen.dart';
 
 class MultiScanSetupScreen extends StatefulWidget {
   final String language;
@@ -58,6 +59,13 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
     super.initState();
     _loadFromUrlScan();
     _restoreCombo();
+    _loadExtremeSetting();
+  }
+
+  Future<void> _loadExtremeSetting() async {
+    final s = await ShammaSettings.load();
+    if (!mounted) return;
+    setState(() => _extremeMode = s[ShammaSettings.kExtreme] ?? false);
   }
 
   Future<void> _restoreCombo() async {
@@ -178,15 +186,13 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
   Widget build(BuildContext context) {
     final canLaunch = _selectedCount > 0 && _combos.isNotEmpty;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0d0d1f),
+    return Scaffold(      appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
         iconTheme: const IconThemeData(color: Colors.white70),
         title: Row(children: [
-          const Icon(Icons.blur_on, color: Colors.cyanAccent, size: 20),
-          const SizedBox(width: 8),
-          Text(t('multi_scan_title'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+          Icon(Icons.blur_on, color: Theme.of(context).colorScheme.primary, size: 20),
+          SizedBox(width: 8),
+          Text(t('multi_scan_title'), style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
       ),
       body: LayoutBuilder(builder: (ctx, c) {
@@ -196,7 +202,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
           color: const Color(0xFF0A1520),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: Row(children: [
-            _chip(t('ms_servers_chip').replaceAll('%n', '$_selectedCount'), Colors.cyanAccent),
+            _chip(t('ms_servers_chip').replaceAll('%n', '$_selectedCount'), Theme.of(context).colorScheme.primary),
             const SizedBox(width: 8),
             _chip(t('ms_combos_chip').replaceAll('%n', '${_combos.length}'), Colors.greenAccent),
             const SizedBox(width: 8),
@@ -272,11 +278,11 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
                             margin: const EdgeInsets.only(right: 6),
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: (_comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Colors.cyanAccent : Colors.purpleAccent).withValues(alpha: 0.15),
-                              border: Border.all(color: (_comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Colors.cyanAccent : Colors.purpleAccent).withValues(alpha: 0.6), width: 0.5),
+                              color: (_comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Theme.of(context).colorScheme.primary : Colors.purpleAccent).withValues(alpha: 0.15),
+                              border: Border.all(color: (_comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Theme.of(context).colorScheme.primary : Colors.purpleAccent).withValues(alpha: 0.6), width: 0.5),
                               borderRadius: BorderRadius.circular(4),
                             ),
-                            child: Text(_comboType, style: TextStyle(color: _comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Colors.cyanAccent : Colors.purpleAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+                            child: Text(_comboType, style: TextStyle(color: _comboType == 'MAC' ? Colors.orangeAccent : _comboType == 'Xtream' ? Theme.of(context).colorScheme.primary : Colors.purpleAccent, fontSize: 9, fontWeight: FontWeight.bold)),
                           ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -321,9 +327,9 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
               OutlinedButton(
                 onPressed: _addManual,
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.cyanAccent,
-                  side: BorderSide(color: Colors.cyanAccent.withValues(alpha: 0.6), width: 0.8),
-                  backgroundColor: Colors.cyanAccent.withValues(alpha: 0.07),
+                  foregroundColor: Theme.of(context).colorScheme.primary,
+                  side: BorderSide(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.6), width: 0.8),
+                  backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.07),
                   padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
@@ -375,20 +381,20 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
               const Icon(Icons.tune, size: 14, color: Colors.white54),
               const SizedBox(width: 6),
               Text(t('ms_threads_per'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              const Spacer(),
-              Text('$_threads', style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+              Spacer(),
+              Text('$_threads', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold)),
             ]),
             Slider(
               value: _threads.toDouble(),
               min: 10, max: 200, divisions: 19,
-              activeColor: Colors.cyanAccent,
+              activeColor: Theme.of(context).colorScheme.primary,
               onChanged: _extremeMode ? null : (v) => setState(() => _threads = v.round()),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(t('ms_use_proxies'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
               value: _useProxies && !_extremeMode,
-              activeColor: Colors.cyanAccent,
+              activeColor: Theme.of(context).colorScheme.primary,
               onChanged: _extremeMode ? null : (v) => setState(() => _useProxies = v),
             ),
             SwitchListTile(
@@ -400,7 +406,11 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
               ]),
               value: _extremeMode,
               activeColor: Colors.redAccent,
-              onChanged: (v) => setState(() => _extremeMode = v),
+              onChanged: (v) async {
+                setState(() => _extremeMode = v);
+                final p = await SharedPreferences.getInstance();
+                await p.setBool(ShammaSettings.kExtreme, v);
+              },
             ),
           ]),
         );
@@ -425,7 +435,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
         color: s.selected ? const Color(0xFF0D1A26) : const Color(0xFF0A0F14),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
-          color: s.selected ? (s.hasSlashC ? Colors.greenAccent.withValues(alpha: 0.4) : Colors.cyanAccent.withValues(alpha: 0.2)) : Colors.white10,
+          color: s.selected ? (s.hasSlashC ? Colors.greenAccent.withValues(alpha: 0.4) : Theme.of(context).colorScheme.primary.withValues(alpha: 0.2)) : Colors.white10,
           width: 0.6,
         ),
       ),
@@ -434,7 +444,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
           width: narrow ? 32 : 40,
           child: Checkbox(
             value: s.selected,
-            activeColor: Colors.cyanAccent,
+            activeColor: Theme.of(context).colorScheme.primary,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: (v) => setState(() => s.selected = v ?? false),
           ),
@@ -475,8 +485,8 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
   }
 
   Widget _sectionTitle(String text) => Row(children: [
-    Container(width: 2, height: 13, color: Colors.cyanAccent, margin: const EdgeInsets.only(right: 7)),
-    Text(text, style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold,
+    Container(width: 2, height: 13, color: Theme.of(context).colorScheme.primary, margin: EdgeInsets.only(right: 7)),
+    Text(text, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold,
         fontSize: 11, letterSpacing: 0.8, fontFamily: 'monospace')),
   ]);
 

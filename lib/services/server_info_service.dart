@@ -1,7 +1,8 @@
-// ignore_for_file: avoid_print
+﻿// ignore_for_file: avoid_print
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'proxy_manager.dart';
 
 class ServerInfo {
   // Réseau
@@ -49,6 +50,27 @@ class ServerInfo {
   // Chaîne de redirections HTTP suivies (CDN layer)
   final List<String> redirectChain;
 
+  // ── Nouvelles détections (v6.6.95) ──────────────────────────────────────
+  // Honeypot : portail qui renvoie un faux token pour tout MAC
+  final bool isHoneypot;
+  final String honeypotToken;
+  // WAF / protection (Cloudflare, Sucuri, Imperva, etc.)
+  final bool hasWaf;
+  final String wafType;
+  // Endpoint qui sert vraiment le contenu (peut différer du portail de handshake)
+  final String contentEndpoint;
+  // Nombre total de chaînes LIVE détectées (via get_all_channels sans MAC)
+  final int liveChannelsSample;
+  // Recommandations de scan calculées depuis les sondes
+  final int recommendedThreads;
+  final String recommendedUa;
+  final bool recommendedUseProxy;
+  final List<String> scanTips;
+
+  // Serveur injoignable en direct, décroché via un proxy du pool
+  final bool reachedViaProxy;
+  final String? proxyUsed;
+
   /// Type à pré-sélectionner dans ServerTypeScreen.
   /// Combine detectedType ET panelSoftware pour les cas où les probes
   /// ont échoué mais la page d'accueil a révélé le panel (PPH, XUI, etc.).
@@ -94,6 +116,18 @@ class ServerInfo {
     this.isVpn = false,
     this.isHosting = false,
     this.redirectChain = const [],
+    this.isHoneypot = false,
+    this.honeypotToken = '',
+    this.hasWaf = false,
+    this.wafType = '',
+    this.contentEndpoint = '',
+    this.liveChannelsSample = 0,
+    this.recommendedThreads = 50,
+    this.recommendedUa = '',
+    this.recommendedUseProxy = false,
+    this.scanTips = const [],
+    this.reachedViaProxy = false,
+    this.proxyUsed,
   });
 }
 
@@ -206,6 +240,8 @@ class ServerInfoService {
     int latencyMs = -1;
     String serverSoftware = '?';
     int httpStatus = 0;
+    bool reachedViaProxy = false;
+    String? proxyUsed;
     final sw = Stopwatch()..start();
     try {
       final headRes = await http
@@ -228,6 +264,31 @@ class ServerInfoService {
       } catch (_) {
         sw.stop();
         latencyMs = sw.elapsedMilliseconds;
+      }
+    }
+
+    // Fallback via proxy : serveur injoignable en direct (code 0),
+    // on retente via le pool partagé si l'utilisateur a chargé ses proxies.
+    // Cas typique : serveur filtrant les IP résidentielles (Foxx, Infinity, etc.).
+    if (httpStatus == 0) {
+      final pool = ProxyManager.shared;
+      if (pool != null && pool.enabled) {
+        for (int attempt = 0; attempt < 5; attempt++) {
+          final map = pool.getProxy();
+          final p = map?['http'];
+          if (p == null || p.isEmpty) break;
+          final code = await _probeViaCurlProxy(serverUrl, p);
+          if (code > 0) {
+            httpStatus = code;
+            reachedViaProxy = true;
+            proxyUsed = p;
+            pool.reportSuccess(p);
+            print('[SERVER-INFO] reached $host via proxy $p → HTTP $code');
+            break;
+          } else {
+            pool.reportFailure(p);
+          }
+        }
       }
     }
 
@@ -552,6 +613,176 @@ class ServerInfoService {
     final urlscanUas = await urlscanFuture;
     final redirectChain = await redirectFuture;
 
+    // ── 7. WAF detection (Cloudflare, Sucuri, Imperva, Incapsula) ────────────
+    bool hasWaf = false;
+    String wafType = '';
+    for (final h in [serverSoftware.toLowerCase(), (homepageHeaders['server'] ?? '').toLowerCase(), (homepageHeaders['cf-ray'] ?? '').isNotEmpty ? 'cloudflare' : '', (homepageHeaders['x-sucuri-id'] ?? '').isNotEmpty ? 'sucuri' : '', (homepageHeaders['x-cdn'] ?? '').toLowerCase(), (homepageHeaders['x-iinfo'] ?? '').isNotEmpty ? 'imperva' : '']) {
+      if (h.contains('cloudflare')) { hasWaf = true; wafType = 'Cloudflare'; break; }
+      if (h.contains('sucuri')) { hasWaf = true; wafType = 'Sucuri'; break; }
+      if (h.contains('imperva') || h.contains('incapsula')) { hasWaf = true; wafType = 'Imperva/Incapsula'; break; }
+      if (h.contains('akamai')) { hasWaf = true; wafType = 'Akamai'; break; }
+      if (h.contains('fastly')) { hasWaf = true; wafType = 'Fastly'; break; }
+    }
+
+    // ── 8. Détection honeypot : handshake avec MAC bidon ─────────────────────
+    // Un vrai portail refuse ou ne reconnaît pas un MAC invalide. Un honeypot
+    // renvoie TOUJOURS un token (souvent le même, ou contenant des sentinelles).
+    bool isHoneypot = false;
+    String honeypotToken = '';
+    String contentEndpoint = '';
+    int liveChannelsSample = 0;
+    if (isStalkerCompat && activePortalPath.isNotEmpty) {
+      final portalBase = serverUrl;
+      final fullEp = activePortalPath.startsWith('http') ? activePortalPath : '$portalBase$activePortalPath';
+      // 2 MAC bidons différents pour comparer les tokens
+      final fakeMacs = ['00:00:00:00:00:01', '00:00:00:00:00:02'];
+      final tokens = <String>[];
+      for (final fm in fakeMacs) {
+        try {
+          final r = await http.get(
+            Uri.parse('$fullEp?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml'),
+            headers: {
+              'User-Agent': magUas['MAG254']!,
+              'Cookie': 'mac=$fm; stb_lang=en; timezone=Europe/Paris',
+            },
+          ).timeout(const Duration(seconds: 5));
+          if (r.statusCode == 200) {
+            try {
+              final j = jsonDecode(r.body) as Map<String, dynamic>? ?? {};
+              final js = j['js'] as Map<String, dynamic>? ?? {};
+              final tok = js['token']?.toString() ?? '';
+              if (tok.isNotEmpty) tokens.add(tok);
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+      // Honeypot si :
+      // - les 2 MAC bidons retournent le MÊME token (probabilité ~0 sinon)
+      // - OU le token contient un mot-clé sentinelle
+      const sentinelKeywords = ['UDONTHAVEACCESS', 'NOACCESS', 'DENIED', 'FORBIDDEN', 'FAKE', 'NICETRY', 'GTFO'];
+      if (tokens.length == 2 && tokens[0] == tokens[1]) {
+        isHoneypot = true;
+        honeypotToken = tokens[0];
+      }
+      for (final tok in tokens) {
+        final up = tok.toUpperCase();
+        for (final kw in sentinelKeywords) {
+          if (up.contains(kw)) { isHoneypot = true; honeypotToken = tok; break; }
+        }
+      }
+
+      // ── Détection endpoint contenu (portail vs server/load.php) ─────────────
+      if (!isHoneypot && tokens.isNotEmpty) {
+        try {
+          final uri2 = Uri.parse(portalBase);
+          final base = '${uri2.scheme}://${uri2.authority}';
+          final epsToTest = [fullEp];
+          if (activePortalPath.endsWith('/portal.php') || activePortalPath.endsWith('/c/portal.php')) {
+            epsToTest.add('$base/server/load.php');
+          } else if (activePortalPath.endsWith('/server/load.php')) {
+            epsToTest.add('$base/portal.php');
+          }
+          for (final ep in epsToTest) {
+            try {
+              final r = await http.get(
+                Uri.parse('$ep?type=itv&action=get_all_channels&JsHttpRequest=1-xml'),
+                headers: {
+                  'User-Agent': magUas['MAG254']!,
+                  'Cookie': 'mac=00:00:00:00:00:01; stb_lang=en; timezone=Europe/Paris',
+                },
+              ).timeout(const Duration(seconds: 6));
+              if (r.statusCode == 200) {
+                try {
+                  final j = jsonDecode(r.body) as Map<String, dynamic>? ?? {};
+                  final js = j['js'] as Map<String, dynamic>? ?? {};
+                  final total = int.tryParse(js['total_items']?.toString() ?? '0') ?? 0;
+                  if (total > liveChannelsSample) {
+                    liveChannelsSample = total;
+                    contentEndpoint = ep;
+                  }
+                } catch (_) {}
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+    }
+
+    // ── 9. Recommandations de scan ───────────────────────────────────────────
+    final scanTips = <String>[];
+    int recommendedThreads = 50;
+    String recommendedUa = '';
+    bool recommendedUseProxy = false;
+
+    // Choisir le meilleur UA (celui qui a répondu 200 avec la plus petite latence)
+    if (uaCompat.isNotEmpty) {
+      final ok = uaCompat.entries.where((e) => e.value == 200).toList();
+      if (ok.isNotEmpty) {
+        ok.sort((a, b) => (uaLatency[a.key] ?? 99999).compareTo(uaLatency[b.key] ?? 99999));
+        recommendedUa = ok.first.key;
+      }
+    }
+
+    // Calcul threads selon latence et saturation
+    if (latencyMs > 0) {
+      if (latencyMs < 100) {
+        recommendedThreads = 100;
+      } else if (latencyMs < 300) {
+        recommendedThreads = 50;
+      } else if (latencyMs < 800) {
+        recommendedThreads = 25;
+      } else {
+        recommendedThreads = 10;
+      }
+    }
+
+    // Saturation serveur (Xtream)
+    if (activeCons != null && maxCons != null && maxCons! > 0) {
+      final ratio = activeCons! / maxCons!;
+      if (ratio > 0.8) {
+        recommendedThreads = (recommendedThreads / 2).ceil();
+        scanTips.add('⚠ Serveur saturé (${(ratio * 100).toStringAsFixed(0)}% conn.) — threads réduits');
+      }
+    }
+
+    // WAF → forcément proxy
+    if (hasWaf) {
+      recommendedUseProxy = true;
+      scanTips.add('🛡 $wafType détecté — proxy résidentiel OBLIGATOIRE pour éviter ban IP');
+    }
+
+    // Honeypot → warning rouge
+    if (isHoneypot) {
+      scanTips.add('🚨 HONEYPOT DÉTECTÉ — serveur piège, ne pas scanner');
+      recommendedThreads = 0;
+    }
+
+    // Serveur sur VPN/datacenter souvent plus agressif sur les bans
+    if (isHosting) {
+      scanTips.add('☁ Datacenter — ban IP rapide possible, proxys recommandés');
+      recommendedUseProxy = true;
+    }
+
+    // Content endpoint différent du handshake endpoint
+    if (contentEndpoint.isNotEmpty && contentEndpoint != (activePortalPath.startsWith('http') ? activePortalPath : '$serverUrl$activePortalPath')) {
+      scanTips.add('ℹ Contenu servi sur ${Uri.parse(contentEndpoint).path} (différent du handshake)');
+    }
+
+    // Live sample
+    if (liveChannelsSample > 0) {
+      scanTips.add('📺 $liveChannelsSample chaînes LIVE détectées sur le portail');
+    }
+
+    // Portail Stalker pur
+    if (isStalkerCompat && !isXtreamCompat) {
+      scanTips.add('🔑 Stalker pur — scanner avec combos MAC');
+      if (recommendedUa.isEmpty) recommendedUa = 'MAG254';
+    } else if (isXtreamCompat && !isStalkerCompat) {
+      scanTips.add('🔐 Xtream pur — scanner avec combos user:pass');
+    } else if (isStalkerCompat && isXtreamCompat) {
+      scanTips.add('🔀 Dual Xtream + Stalker — scanner les 2 types de combos');
+    }
+
     final result = ServerInfo(
       ip: ip,
       latencyMs: latencyMs,
@@ -582,11 +813,48 @@ class ServerInfoService {
       isVpn: isVpn,
       isHosting: isHosting,
       redirectChain: redirectChain,
+      isHoneypot: isHoneypot,
+      honeypotToken: honeypotToken,
+      hasWaf: hasWaf,
+      wafType: wafType,
+      contentEndpoint: contentEndpoint,
+      liveChannelsSample: liveChannelsSample,
+      recommendedThreads: recommendedThreads,
+      recommendedUa: recommendedUa,
+      recommendedUseProxy: recommendedUseProxy,
+      scanTips: scanTips,
+      reachedViaProxy: reachedViaProxy,
+      proxyUsed: proxyUsed,
     );
     // Stocker en cache 1 heure
     _cache[serverUrl] = result;
     _cacheExpiry[serverUrl] = DateTime.now().add(const Duration(hours: 1));
     return result;
+  }
+
+  /// Sonde HEAD via curl avec un proxy HTTP/SOCKS. Retourne le code HTTP
+  /// (0 = pas de réponse, timeout, ou curl indispo).
+  /// Utilisé en fallback quand la sonde directe échoue (serveur filtrant les IP).
+  static Future<int> _probeViaCurlProxy(String url, String proxy) async {
+    final args = <String>['-s', '-I', '-k', '-m', '8', '-o', '/dev/null',
+                          '-w', '%{http_code}', '-H', 'User-Agent: $_kBrowserUa'];
+    if (proxy.startsWith('socks5://') || proxy.startsWith('socks5h://')) {
+      args..add('--socks5-hostname')
+          ..add(proxy.replaceFirst(RegExp(r'^socks5h?://'), ''));
+    } else if (proxy.startsWith('socks4://')) {
+      args..add('--socks4')..add(proxy.replaceFirst('socks4://', ''));
+    } else {
+      args..add('-x')..add(proxy);
+    }
+    args.add(url);
+    try {
+      final r = await Process.run('curl', args)
+          .timeout(const Duration(seconds: 10));
+      final code = int.tryParse(r.stdout.toString().trim()) ?? 0;
+      return code;
+    } catch (_) {
+      return 0;
+    }
   }
 
   /// Approche PROTO/ScannerV5 : version.js + xpcom.common.js en parallèle sur
@@ -705,10 +973,13 @@ class ServerInfoService {
     }
 
     // ── 2. Repli : handshake MAG sur chemins communs (parallèle) ──────────
+    // Priorité renforcée sur /c/portal.php : certains portails (Figaro, honeypots)
+    // bloquent version.js/xpcom.common.js mais répondent au handshake stb.
+    // Teste plusieurs UAs : MAG254 passe là où MAG250 est filtré.
     final fallbackPaths = <String>[
       if (portalHint.isNotEmpty) portalHint,
-      '/portal.php',
-      '/c/portal.php',
+      '/portal.php',       // Figaro et honeypots : /c/portal.php fait 404, /portal.php marche
+      '/c/portal.php',     // Portails Stalker classiques
       '/stalker_portal/server/load.php',
       '/stalker_portal/load.php',
       '/c/server/load.php',
@@ -718,27 +989,40 @@ class ServerInfoService {
       '/emu/server/load.php',
       '/korisnici/server/load.php',
     ];
+    // UAs à tester dans le fallback (les plus discriminants d'abord)
+    final fallbackUas = <Map<String, String>>[
+      {'User-Agent': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG254 stbapp ver: 4 rev: 1412 Mobile Safari/533.3', 'Accept': '*/*', 'Connection': 'keep-alive'},
+      hdr, // MAG250
+      {'User-Agent': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG322 stbapp ver: 4 rev: 1721 Mobile Safari/533.3', 'Accept': '*/*', 'Connection': 'keep-alive'},
+    ];
     final ts = DateTime.now().millisecondsSinceEpoch;
     final fallbackResults = await Future.wait<String?>(
       fallbackPaths.map((path) async {
-        try {
-          final handshakes = await Future.wait([
-            http.get(Uri.parse('$origin$path?action=handshake&type=stb&token=&JsHttpRequest=1-xml'),
-                    headers: hdr)
-                .timeout(const Duration(seconds: 3))
-                .catchError((_) => http.Response('', 0)),
-            http.get(Uri.parse('$origin$path?action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$ts'),
-                    headers: hdr)
-                .timeout(const Duration(seconds: 3))
-                .catchError((_) => http.Response('', 0)),
-          ]);
-          for (final r in handshakes) {
-            if ((r.statusCode == 200 || r.statusCode == 512) &&
-                (r.body.contains('"token"') || r.body.contains('"js"'))) {
-              return path;
+        for (final headers in fallbackUas) {
+          try {
+            final handshakes = await Future.wait([
+              http.get(Uri.parse('$origin$path?action=handshake&type=stb&token=&JsHttpRequest=1-xml'),
+                      headers: headers)
+                  .timeout(const Duration(seconds: 3))
+                  .catchError((_) => http.Response('', 0)),
+              http.get(Uri.parse('$origin$path?action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$ts'),
+                      headers: headers)
+                  .timeout(const Duration(seconds: 3))
+                  .catchError((_) => http.Response('', 0)),
+            ]);
+            for (final r in handshakes) {
+              // Preuve d'un vrai portail Stalker :
+              // - 200 + token/js dans le body (cas standard)
+              // - 512 (erreur Stalker type "Connection failed") → portail vivant
+              // - body JSON avec clés "js" / "error" propres à Stalker
+              if ((r.statusCode == 200 || r.statusCode == 512) &&
+                  (r.body.contains('"token"') || r.body.contains('"js"') ||
+                   r.body.contains('"random"') || r.body.contains('handshake'))) {
+                return path;
+              }
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
         return null;
       }).toList(),
     );

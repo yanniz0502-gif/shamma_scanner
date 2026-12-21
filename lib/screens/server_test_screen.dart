@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -190,7 +190,6 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     final channels = (res['channels'] as List)
         .map((e) => Map<String, String>.from(e as Map))
         .toList();
-    final categories = (res['categories'] as List?)?.map((e) => e.toString()).toList();
 
     // IMPORTANT : le nouveau handshake (getMagChannelList) a cree une nouvelle
     // session, ce qui invalide l'URL du test (ancienne session). On regenere
@@ -211,19 +210,20 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     }
     if (!mounted) return;
 
+    // v6.7.7 : ouvrir le lecteur COMPLET (PlayerScreen) avec tabs Live/Films/Séries/Favoris
+    // au lieu du MiniPlayerScreen limité. On a toutes les infos nécessaires.
+    final hit = <String, dynamic>{
+      'type': 'mag',
+      'host': res['host']?.toString() ?? '',
+      'server': res['host']?.toString() ?? '',
+      'serv': res['serv']?.toString() ?? '',
+      'mac': res['mac']?.toString() ?? '',
+      'token': res['token']?.toString() ?? '',
+      'stream_url': startUrl,
+      'channel': startTitle,
+    };
     Navigator.push(context, MaterialPageRoute(
-      builder: (_) => MiniPlayerScreen(
-        streamUrl: startUrl,
-        language: widget.language,
-        title: startTitle,
-        scanner: _scanner,
-        host: res['host']?.toString(),
-        serv: res['serv']?.toString(),
-        mac: res['mac']?.toString(),
-        token: res['token']?.toString(),
-        channels: channels,
-        categories: categories,
-      ),
+      builder: (_) => PlayerScreen(hit: hit, language: widget.language),
     ));
   }
 
@@ -317,7 +317,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
-        borderSide: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+        borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.2),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       isDense: true,
@@ -325,17 +325,15 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
 
     return GestureDetector(
       onTap: () => FocusScope.of(context).requestFocus(FocusNode()),
-      child: Scaffold(
-        backgroundColor: const Color(0xFF0A0A1A),
-        resizeToAvoidBottomInset: true,
+      child: Scaffold(        resizeToAvoidBottomInset: true,
         appBar: AppBar(
-          backgroundColor: const Color(0xFF0d0d1f),
+          backgroundColor: Theme.of(context).colorScheme.surface,
           iconTheme: const IconThemeData(color: Colors.white70),
           title: Row(children: [
-            const Icon(Icons.manage_search, color: Colors.cyanAccent, size: 20),
+            Icon(Icons.manage_search, color: Theme.of(context).colorScheme.primary, size: 20),
             const SizedBox(width: 8),
             Text(t('test_server'),
-                style: const TextStyle(color: Colors.cyanAccent,
+                style: TextStyle(color: Theme.of(context).colorScheme.primary,
                     fontWeight: FontWeight.bold, fontSize: 16)),
           ]),
         ),
@@ -364,10 +362,10 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                           borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
                         ),
                         child: Row(children: [
-                          Container(width: 3, height: 14, color: Colors.cyanAccent,
+                          Container(width: 3, height: 14, color: Theme.of(context).colorScheme.primary,
                             margin: const EdgeInsets.only(right: 8)),
-                          const Text('TARGET // SERVER',
-                            style: TextStyle(color: Colors.cyanAccent, fontSize: 11,
+                          Text('TARGET // SERVER',
+                            style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 11,
                               fontWeight: FontWeight.bold, letterSpacing: 1.0, fontFamily: 'monospace')),
                         ]),
                       ),
@@ -383,7 +381,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                               decoration: inputDecBase.copyWith(
                                 hintText: 'http://host:port/c/',
                                 labelText: t('enter_server'),
-                                prefixIcon: const Icon(Icons.dns_outlined, color: Colors.cyanAccent, size: 18),
+                                prefixIcon: Icon(Icons.dns_outlined, color: Theme.of(context).colorScheme.primary, size: 18),
                               ),
                             ),
                             const SizedBox(height: 10),
@@ -461,22 +459,22 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
                     child: OutlinedButton.icon(
                       onPressed: _loading ? null : _check,
                       icon: _loading
-                          ? const SizedBox(width: 15, height: 15,
-                              child: CircularProgressIndicator(strokeWidth: 1.8, color: Colors.cyanAccent))
+                          ? SizedBox(width: 15, height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 1.8, color: Theme.of(context).colorScheme.primary))
                           : const Icon(Icons.search, size: 16),
                       label: Text(_loading ? t('ts_checking') : t('ts_check'),
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: _loading ? Colors.white38 : Colors.cyanAccent,
+                        foregroundColor: _loading ? Colors.white38 : Theme.of(context).colorScheme.primary,
                         side: BorderSide(
                           color: _loading
                               ? Colors.white12
-                              : Colors.cyanAccent.withValues(alpha: 0.7),
+                              : Theme.of(context).colorScheme.primary.withValues(alpha: 0.7),
                           width: 1,
                         ),
                         backgroundColor: _loading
                             ? Colors.transparent
-                            : Colors.cyanAccent.withValues(alpha: 0.08),
+                            : Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
@@ -550,7 +548,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
     Color typeColor;
     switch (type.toLowerCase()) {
       case 'mag': typeColor = Colors.amberAccent; break;
-      case 'xtream': typeColor = Colors.cyanAccent; break;
+      case 'xtream': typeColor = Theme.of(context).colorScheme.primary; break;
       case 'm3u': typeColor = Colors.tealAccent; break;
       default: typeColor = Colors.white38;
     }
@@ -569,9 +567,9 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
           // Ligne 1 : play + host + badge type + suppr
           Row(children: [
             _channelsLoading
-                ? const SizedBox(width: 16, height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent))
-                : const Icon(Icons.play_circle_outline, color: Colors.cyanAccent, size: 18),
+                ? SizedBox(width: 16, height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.primary))
+                : Icon(Icons.play_circle_outline, color: Theme.of(context).colorScheme.primary, size: 18),
             const SizedBox(width: 8),
             Expanded(child: Text(host,
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
@@ -592,10 +590,10 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
             GestureDetector(
               onTap: _refreshingIdx.contains(idx) ? null : () => _refreshPortalExpiry(p, idx),
               child: _refreshingIdx.contains(idx)
-                  ? const SizedBox(width: 14, height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent))
+                  ? SizedBox(width: 14, height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 1.5, color: Theme.of(context).colorScheme.primary))
                   : Icon(Icons.refresh,
-                      color: exp == null ? Colors.cyanAccent.withValues(alpha: 0.7) : Colors.white24,
+                      color: exp == null ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.7) : Colors.white24,
                       size: 16),
             ),
             const SizedBox(width: 6),
@@ -681,12 +679,12 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           color: sel
-              ? Colors.cyanAccent.withValues(alpha: 0.15)
+              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)
               : Colors.white.withValues(alpha: 0.04),
           borderRadius: BorderRadius.circular(6),
           border: Border.all(
             color: sel
-                ? Colors.cyanAccent.withValues(alpha: 0.6)
+                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.6)
                 : Colors.white12,
             width: sel ? 1.0 : 0.8,
           ),
@@ -694,7 +692,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
         child: Text(
           label,
           style: TextStyle(
-            color: sel ? Colors.cyanAccent : Colors.white38,
+            color: sel ? Theme.of(context).colorScheme.primary : Colors.white38,
             fontSize: 10,
             fontWeight: sel ? FontWeight.bold : FontWeight.normal,
             letterSpacing: 0.5,
@@ -894,7 +892,7 @@ class _ServerTestScreenState extends State<ServerTestScreen> {
           label: Text(t('open_player'),
               style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
           style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.cyanAccent,
+            backgroundColor: Theme.of(context).colorScheme.primary,
             padding: const EdgeInsets.symmetric(vertical: 14),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),

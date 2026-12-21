@@ -1,4 +1,4 @@
-// ignore_for_file: avoid_print
+﻿// ignore_for_file: avoid_print
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -184,15 +184,15 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
               decoration: BoxDecoration(
                 color: const Color(0xFF0d1a2a),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.15)),
+                border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(t('ext_options'), style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+                  Text(t('ext_options'), style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   _optionRow(
-                    'Extraire user:pass', Icons.person_outline, Colors.cyanAccent,
+                    'Extraire user:pass', Icons.person_outline, Theme.of(context).colorScheme.primary,
                     _extractCreds, (v) => setState(() => _extractCreds = v),
                   ),
                   _optionRow(
@@ -213,8 +213,8 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
               height: 50,
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0a3a5a),
-                  foregroundColor: Colors.cyanAccent,
+                  backgroundColor: Color(0xFF0a3a5a),
+                  foregroundColor: Theme.of(context).colorScheme.primary,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
                 onPressed: _pickAndExtract,
@@ -245,7 +245,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
                 title: 'USER:PASS',
                 count: _credentials.length,
                 items: _credentials,
-                accentColor: Colors.cyanAccent,
+                accentColor: Theme.of(context).colorScheme.primary,
                 icon: Icons.person,
                 onSave: () => _saveToCombo(_credentials, 'userpass'),
                 onCopy: () => _copyToClipboard(_credentials),

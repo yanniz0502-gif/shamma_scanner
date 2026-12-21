@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'thread_screen.dart';
 import '../services/translations.dart';
 import '../services/telegram_notifier.dart';
@@ -71,10 +71,8 @@ class _TelegramAiScreenState extends State<TelegramAiScreen> {
   @override
   Widget build(BuildContext context) {
     String t(String key) => Translations.t(widget.language, key);
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0d0d1f),
+    return Scaffold(      appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
         iconTheme: const IconThemeData(color: Colors.white70),
         title: Row(children: [
           const Icon(Icons.send_outlined, color: Colors.blueAccent, size: 20),

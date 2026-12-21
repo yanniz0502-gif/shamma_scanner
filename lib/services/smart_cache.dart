@@ -1,1 +1,1 @@
-class SmartCache { } 
+﻿class SmartCache { } 

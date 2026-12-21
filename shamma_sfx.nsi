@@ -1,7 +1,9 @@
 !include "MUI2.nsh"
 
-Name "Shamma Scanner"
-OutFile "C:\Users\yanni\Desktop\Shamma_Scanner.exe"
+!define APP_VERSION "6.7.69"
+
+Name "Shamma Scanner ${APP_VERSION}"
+OutFile "C:\Users\yanni\Desktop\Shamma_Scanner_v${APP_VERSION}.exe"
 Icon "C:\Users\yanni\Desktop\shamma_scanner\windows\runner\resources\app_icon.ico"
 InstallDir "$TEMP\ShammaScanner"
 RequestExecutionLevel user

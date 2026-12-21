@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
@@ -318,7 +318,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
               value: progress,
               minHeight: 5,
               backgroundColor: Colors.white24,
-              color: Colors.cyanAccent,
+              color: Theme.of(context).colorScheme.primary,
             ),
           ),
           if (next != null && next['name']?.toString().isNotEmpty == true) ...[
@@ -438,7 +438,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                 child: Slider(
                   value: tempVal,
                   min: 0.0, max: 1.0, divisions: 20,
-                  activeColor: Colors.cyanAccent,
+                  activeColor: Theme.of(context).colorScheme.primary,
                   inactiveColor: Colors.white24,
                   onChanged: (v) => setSheet(() => tempVal = v),
                   onChangeEnd: _saveOpacity,
@@ -468,13 +468,13 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
         decoration: BoxDecoration(
-          color: sel ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.transparent,
-          border: Border.all(color: sel ? Colors.cyanAccent : Colors.white24),
+          color: sel ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15) : Colors.transparent,
+          border: Border.all(color: sel ? Theme.of(context).colorScheme.primary : Colors.white24),
           borderRadius: BorderRadius.circular(20),
         ),
         child: Text(label,
             style: TextStyle(
-                color: sel ? Colors.cyanAccent : Colors.white60,
+                color: sel ? Theme.of(context).colorScheme.primary : Colors.white60,
                 fontSize: 12,
                 fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
       ),
@@ -512,7 +512,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
       dense: true,
       leading: Icon(
         selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-        color: selected ? Colors.cyanAccent : Colors.white38,
+        color: selected ? Theme.of(context).colorScheme.primary : Colors.white38,
         size: 20,
       ),
       title: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13)),
@@ -608,7 +608,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
         if (!_dragIsVolume) {
           ScreenBrightness.instance.current
               .then((v) => _dragStartBrightness = v)
-              .catchError((_) {});
+              .catchError((_) => 0.0);
         } else {
           _dragStartVolume = widget.player.state.volume / 100.0;
         }
@@ -626,7 +626,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
           _dragStartBrightness = b;
           ScreenBrightness.instance
               .setApplicationScreenBrightness(b)
-              .catchError((_) {});
+              .catchError((_) => 0.0);
           _feedback('☀️ ${(b * 100).round()}%');
         }
       },
@@ -771,11 +771,11 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                           thumbShape:
                               const RoundSliderThumbShape(enabledThumbRadius: 5),
                           overlayShape:
-                              const RoundSliderOverlayShape(overlayRadius: 10),
-                          activeTrackColor: Colors.cyanAccent,
+                              RoundSliderOverlayShape(overlayRadius: 10),
+                          activeTrackColor: Theme.of(context).colorScheme.primary,
                           inactiveTrackColor: Colors.white24,
-                          thumbColor: Colors.cyanAccent,
-                          overlayColor: Colors.cyanAccent.withValues(alpha: 0.15),
+                          thumbColor: Theme.of(context).colorScheme.primary,
+                          overlayColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
                         ),
                         child: Slider(
                           value: _position.inMilliseconds
@@ -829,13 +829,13 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                   if (widget.isLive)
                     _btn(Icons.info_outline,
                         widget.epgNowFull != null ? _showEpgInfo : null,
-                        color: widget.epgNowFull != null ? Colors.cyanAccent : null),
+                        color: widget.epgNowFull != null ? Theme.of(context).colorScheme.primary : null),
                   _btn(Icons.history,
                       widget.history.isNotEmpty ? _pickHistory : null,
                       color: widget.history.isNotEmpty ? Colors.white70 : null),
                   _btn(Icons.aspect_ratio, _pickRatio),
                   _btn(Icons.layers_outlined, _pickOpacity,
-                      color: _bgOpacity < 0.3 ? Colors.cyanAccent : Colors.white),
+                      color: _bgOpacity < 0.3 ? Theme.of(context).colorScheme.primary : Colors.white),
                   // ── Favoris ★< ★ ★> ─────────────────────────────────
                   if (widget.onZapFavorite != null)
                     _btn(Icons.star_border_outlined,
@@ -928,7 +928,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                                   return Padding(
                                     padding: const EdgeInsets.only(left: 6),
                                     child: Text('-${diff.inMinutes}min',
-                                        style: const TextStyle(color: Colors.cyanAccent, fontSize: 10)),
+                                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 10)),
                                   );
                                 }
                               }
@@ -946,7 +946,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                               value: widget.epgProgress,
                               minHeight: 2,
                               backgroundColor: Colors.white24,
-                              color: Colors.cyanAccent,
+                              color: Theme.of(context).colorScheme.primary,
                             ),
                           ),
                         ),
@@ -1002,8 +1002,8 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(14, 10, 4, 6),
                     child: Row(children: [
-                      const Icon(Icons.playlist_play,
-                          color: Colors.cyanAccent, size: 20),
+                      Icon(Icons.playlist_play,
+                          color: Theme.of(context).colorScheme.primary, size: 20),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text('${widget.channels.length} chaînes',
@@ -1044,7 +1044,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 7),
                           color: sel
-                              ? Colors.cyanAccent.withValues(alpha: 0.1)
+                              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.1)
                               : Colors.transparent,
                           child: Row(children: [
                             SizedBox(
@@ -1053,7 +1053,7 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                                   style: TextStyle(
                                       fontSize: 10,
                                       color: sel
-                                          ? Colors.cyanAccent
+                                          ? Theme.of(context).colorScheme.primary
                                           : Colors.white30)),
                             ),
                             SizedBox(
@@ -1066,12 +1066,12 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                                           Icons.live_tv,
                                           size: 15,
                                           color: sel
-                                              ? Colors.cyanAccent
+                                              ? Theme.of(context).colorScheme.primary
                                               : Colors.white24))
                                   : Icon(Icons.live_tv,
                                       size: 15,
                                       color: sel
-                                          ? Colors.cyanAccent
+                                          ? Theme.of(context).colorScheme.primary
                                           : Colors.white24),
                             ),
                             const SizedBox(width: 8),
@@ -1082,15 +1082,15 @@ class _IptvControlsOverlayState extends State<IptvControlsOverlay> {
                                   style: TextStyle(
                                       fontSize: 12,
                                       color: sel
-                                          ? Colors.cyanAccent
+                                          ? Theme.of(context).colorScheme.primary
                                           : Colors.white,
                                       fontWeight: sel
                                           ? FontWeight.bold
                                           : FontWeight.normal)),
                             ),
                             if (sel)
-                              const Icon(Icons.play_arrow,
-                                  size: 13, color: Colors.cyanAccent),
+                              Icon(Icons.play_arrow,
+                                  size: 13, color: Theme.of(context).colorScheme.primary),
                           ]),
                         ),
                       );

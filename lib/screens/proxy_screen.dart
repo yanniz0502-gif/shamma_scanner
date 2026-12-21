@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'thread_screen.dart';
@@ -236,10 +236,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
 
     return GestureDetector(
       onTap: _unfocus,
-      child: Scaffold(
-        backgroundColor: const Color(0xFF0A0A1A),
-        appBar: AppBar(
-          backgroundColor: const Color(0xFF0d0d1f),
+      child: Scaffold(        appBar: AppBar(
+          backgroundColor: Theme.of(context).colorScheme.surface,
           iconTheme: const IconThemeData(color: Colors.white70),
           title: Row(children: [
             const Icon(Icons.shield_outlined, color: Colors.purpleAccent, size: 20),
@@ -584,8 +582,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
               dead > 0 ? Colors.redAccent : Colors.grey,
               wasChecked ? Icons.cancel_outlined : Icons.help_outline,
             ),
-            const SizedBox(width: 6),
-            _proxyStatBox('$used', 'Utilisés', Colors.cyanAccent, Icons.swap_horiz),
+            SizedBox(width: 6),
+            _proxyStatBox('$used', 'Utilisés', Theme.of(context).colorScheme.primary, Icons.swap_horiz),
           ]),
 
           if (hasAny) ...[
@@ -642,7 +640,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 Expanded(
                   child: Text(
                     last,
-                    style: const TextStyle(fontSize: 11, color: Colors.cyanAccent, fontFamily: 'monospace'),
+                    style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.primary, fontFamily: 'monospace'),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),

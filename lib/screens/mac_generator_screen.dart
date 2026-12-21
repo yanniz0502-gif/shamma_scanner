@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -185,10 +185,8 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0d0d1f),
+    return Scaffold(      appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
         title: Row(children: [
           const Icon(Icons.memory, color: Colors.amberAccent, size: 20),
           const SizedBox(width: 8),
@@ -383,8 +381,8 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
           Row(children: [
             Expanded(child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Colors.cyanAccent),
-                foregroundColor: Colors.cyanAccent,
+                side: BorderSide(color: Theme.of(context).colorScheme.primary),
+                foregroundColor: Theme.of(context).colorScheme.primary,
               ),
               onPressed: _share,
               icon: const Icon(Icons.share, size: 16),
@@ -481,8 +479,8 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
             side: const BorderSide(color: Colors.white38),
           ),
           const SizedBox(width: 6),
-          Text('$oui  ', style: const TextStyle(color: Colors.amberAccent, fontFamily: 'monospace', fontSize: 12, fontWeight: FontWeight.bold)),
-          Expanded(child: Text('($label)', style: TextStyle(color: isCustom ? Colors.cyanAccent : Colors.white60, fontSize: 12))),
+          Text('$oui  ', style: TextStyle(color: Colors.amberAccent, fontFamily: 'monospace', fontSize: 12, fontWeight: FontWeight.bold)),
+          Expanded(child: Text('($label)', style: TextStyle(color: isCustom ? Theme.of(context).colorScheme.primary : Colors.white60, fontSize: 12))),
           if (isCustom)
             GestureDetector(
               onTap: () => onChange(false),

@@ -1,8 +1,12 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/scanner_service.dart';
 import '../services/translations.dart';
+import '../services/theme_provider.dart';
+import 'learning_screen.dart';
+import 'library_screen.dart';
+import 'recordings_screen.dart';
 
 // ── Clés SharedPreferences ────────────────────────────────────────────────────
 class ShammaSettings {
@@ -15,6 +19,8 @@ class ShammaSettings {
   static const kStealthMax = 'shamma_stealth_max_ms';
   static const kAntiBan    = 'shamma_anti_ban';
   static const kProxyProto = 'shamma_proxy_protocol';
+  static const kExtreme    = 'shamma_extreme_mode';
+  static const kIpVersion  = 'shamma_force_ip_version'; // 'auto' | 'v4' | 'v6'
 
   static Future<Map<String, dynamic>> load() async {
     final p = await SharedPreferences.getInstance();
@@ -28,6 +34,8 @@ class ShammaSettings {
       kStealthMax: p.getInt(kStealthMax) ?? 1500,
       kAntiBan:    p.getBool(kAntiBan)   ?? true,
       kProxyProto: p.getString(kProxyProto) ?? 'auto',
+      kExtreme:    p.getBool(kExtreme)   ?? false,
+      kIpVersion:  p.getString(kIpVersion) ?? 'auto',
     };
   }
 
@@ -42,6 +50,8 @@ class ShammaSettings {
     await p.setInt(kStealthMax,    s[kStealthMax]);
     await p.setBool(kAntiBan,      s[kAntiBan]);
     await p.setString(kProxyProto, s[kProxyProto]);
+    if (s.containsKey(kExtreme)) await p.setBool(kExtreme, s[kExtreme]);
+    if (s.containsKey(kIpVersion)) await p.setString(kIpVersion, s[kIpVersion]);
   }
 
   // Applique les valeurs aux statics ScannerService
@@ -52,6 +62,11 @@ class ShammaSettings {
     ScannerService.stealthDelayMinMs  = s[kStealthMin];
     ScannerService.stealthDelayMaxMs  = s[kStealthMax];
     ScannerService.antiBanEnabled     = s[kAntiBan];
+    // Note : forceIpVersion est une instance var (chaque ScannerService),
+    // elle est appliquée au moment de l'instanciation via _applyIpVersion().
+    ScannerService.globalForceIpVersion =
+        (s[kIpVersion] == 'v4') ? 4 :
+        (s[kIpVersion] == 'v6') ? 6 : null;
   }
 }
 
@@ -78,6 +93,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int    _stealthMax = 1500;
   bool   _antiBan    = true;
   String _proxyProto = 'auto';
+  String _ipVersion  = 'auto'; // 'auto' | 'v4' | 'v6'
   String _appVersion = '';
 
   final _nameCtrl = TextEditingController();
@@ -110,6 +126,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _stealthMax = s[ShammaSettings.kStealthMax];
       _antiBan    = s[ShammaSettings.kAntiBan];
       _proxyProto = s[ShammaSettings.kProxyProto];
+      _ipVersion  = s[ShammaSettings.kIpVersion];
       _nameCtrl.text = _name;
       _loaded = true;
     });
@@ -127,6 +144,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ShammaSettings.kStealthMax: _stealthMax,
       ShammaSettings.kAntiBan:    _antiBan,
       ShammaSettings.kProxyProto: _proxyProto,
+      ShammaSettings.kIpVersion:  _ipVersion,
     };
     await ShammaSettings.save(s);
     ShammaSettings.apply(s);
@@ -151,13 +169,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _threads = 10; _timeout = 12; _retries = 1; _name = 'Papy Gogo';
       _stealth = false; _stealthMin = 300; _stealthMax = 1500;
-      _antiBan = true; _proxyProto = 'auto';
+      _antiBan = true; _proxyProto = 'auto'; _ipVersion = 'auto';
       _nameCtrl.text = _name;
     });
     ShammaSettings.apply({
       ShammaSettings.kTimeout: 12, ShammaSettings.kRetries: 1,
       ShammaSettings.kStealth: false, ShammaSettings.kStealthMin: 300,
       ShammaSettings.kStealthMax: 1500, ShammaSettings.kAntiBan: true,
+      ShammaSettings.kIpVersion: 'auto',
     });
   }
 
@@ -166,23 +185,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded) {
-      return const Scaffold(
-        backgroundColor: Color(0xFF06060f),
-        body: Center(child: CircularProgressIndicator(color: Colors.cyanAccent)),
+      return Scaffold(
+        body: Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary)),
       );
     }
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF06060f),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0a0a1a),
-        elevation: 0,
+    return Scaffold(      appBar: AppBar(        elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white70, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
         title: Row(children: [
-          const Icon(Icons.settings, color: Colors.cyanAccent, size: 20),
+          Icon(Icons.settings, color: Theme.of(context).colorScheme.primary, size: 20),
           const SizedBox(width: 10),
           Text(t('settings_title'), style: const TextStyle(
             color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18,
@@ -204,11 +218,138 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final inner = ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
+          _section('APPARENCE', Theme.of(context).colorScheme.primary),
+          const SizedBox(height: 8),
+          _card(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Container(
+                  width: 32, height: 32,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(Icons.palette_outlined, color: Theme.of(context).colorScheme.primary, size: 17),
+                ),
+                const SizedBox(width: 12),
+                const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Thème', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text('Choisir la palette de couleurs', style: TextStyle(color: Colors.white38, fontSize: 10)),
+                ]),
+              ]),
+              const SizedBox(height: 10),
+              AnimatedBuilder(
+                animation: ThemeProvider.instance,
+                builder: (context, _) {
+                  final tp = ThemeProvider.instance;
+                  return Wrap(
+                    spacing: 8, runSpacing: 8,
+                    children: List.generate(ThemeProvider.themes.length, (i) {
+                      final theme = ThemeProvider.themes[i];
+                      final selected = tp.themeId == i;
+                      return GestureDetector(
+                        onTap: () => tp.setTheme(i),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: selected ? theme.seed.withValues(alpha: 0.15) : const Color(0xFF0a0a1e),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: selected ? theme.seed : const Color(0xFF2a2a50),
+                              width: selected ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text(theme.emoji, style: const TextStyle(fontSize: 14)),
+                            const SizedBox(width: 6),
+                            Text(theme.name, style: TextStyle(
+                              color: selected ? theme.seed : Colors.white60,
+                              fontSize: 12,
+                              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                            )),
+                          ]),
+                        ),
+                      );
+                    }),
+                  );
+                },
+              ),
+            ],
+          )),
+          const SizedBox(height: 8),
+          _card(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Container(
+                  width: 32, height: 32,
+                  decoration: BoxDecoration(
+                    color: Colors.purpleAccent.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.text_fields, color: Colors.purpleAccent, size: 17),
+                ),
+                const SizedBox(width: 12),
+                const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Taille du texte', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text('Agrandir ou réduire l\'écriture', style: TextStyle(color: Colors.white38, fontSize: 10)),
+                ]),
+              ]),
+              const SizedBox(height: 10),
+              AnimatedBuilder(
+                animation: ThemeProvider.instance,
+                builder: (context, _) {
+                  final tp = ThemeProvider.instance;
+                  return Row(
+                    children: List.generate(ThemeProvider.fontScales.length, (i) {
+                      final selected = tp.fontScaleIndex == i;
+                      return Expanded(
+                        child: GestureDetector(
+                          onTap: () => tp.setFontScaleIndex(i),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            margin: EdgeInsets.only(right: i < ThemeProvider.fontScales.length - 1 ? 6 : 0),
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            decoration: BoxDecoration(
+                              color: selected ? Colors.purpleAccent.withValues(alpha: 0.15) : const Color(0xFF0a0a1e),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: selected ? Colors.purpleAccent : const Color(0xFF2a2a50),
+                                width: selected ? 1.5 : 1.0,
+                              ),
+                            ),
+                            child: Column(mainAxisSize: MainAxisSize.min, children: [
+                              Text(
+                                i == 0 ? 'A' : i == 1 ? 'A' : i == 2 ? 'A' : 'A',
+                                style: TextStyle(
+                                  color: selected ? Colors.purpleAccent : Colors.white60,
+                                  fontSize: 10.0 + i * 2,
+                                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(ThemeProvider.fontScaleLabels[i], style: TextStyle(
+                                color: selected ? Colors.purpleAccent : Colors.white38,
+                                fontSize: 9,
+                              )),
+                            ]),
+                          ),
+                        ),
+                      );
+                    }),
+                  );
+                },
+              ),
+            ],
+          )),
+          const SizedBox(height: 20),
           _section('SCANNER DEFAULTS', Colors.amberAccent),
           const SizedBox(height: 8),
           _settingRow(
             icon: Icons.tune,
-            iconColor: Colors.cyanAccent,
+            iconColor: Theme.of(context).colorScheme.primary,
             title: 'Default Threads',
             subtitle: 'Number of concurrent threads',
             trailing: _cycleBadge('$_threads', onTap: () => setState(() {
@@ -254,18 +395,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   hintText: t('settings_name_hint'),
                   hintStyle: const TextStyle(color: Colors.white38),
                   filled: true,
-                  fillColor: const Color(0xFF0d0d20),
+                  fillColor: Theme.of(context).colorScheme.surfaceContainer,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
-                    borderSide: const BorderSide(color: Color(0xFF2a2a4a)),
+                    borderSide: BorderSide(color: Theme.of(context).colorScheme.outline),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
-                    borderSide: const BorderSide(color: Color(0xFF2a2a4a)),
+                    borderSide: BorderSide(color: Theme.of(context).colorScheme.outline),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
-                    borderSide: const BorderSide(color: Colors.cyanAccent),
+                    borderSide: BorderSide(color: Theme.of(context).colorScheme.primary),
                   ),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   prefixIcon: const Icon(Icons.badge_outlined, color: Colors.tealAccent, size: 18),
@@ -339,11 +480,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           GestureDetector(
             onTap: () => setState(() => _antiBan = !_antiBan),
             child: _card(
-              color: _antiBan ? const Color(0xFF0a0e1a) : null,
-              border: _antiBan ? Colors.cyanAccent.withValues(alpha: 0.3) : null,
+              color: _antiBan ? Color(0xFF0a0e1a) : null,
+              border: _antiBan ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.3) : null,
               child: Row(children: [
                 Icon(Icons.shield_outlined,
-                  color: _antiBan ? Colors.cyanAccent : Colors.white38, size: 20),
+                  color: _antiBan ? Theme.of(context).colorScheme.primary : Colors.white38, size: 20),
                 const SizedBox(width: 12),
                 Expanded(child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -356,7 +497,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Switch(
                   value: _antiBan,
                   onChanged: (v) => setState(() => _antiBan = v),
-                  activeColor: Colors.cyanAccent,
+                  activeColor: Theme.of(context).colorScheme.primary,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ]),
@@ -382,6 +523,120 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 8),
+
+          // ── IP Version (IPv4 / IPv6 / Auto) ─────────────────────────────
+          _settingRow(
+            icon: Icons.network_cell,
+            iconColor: Colors.purpleAccent,
+            title: 'Version IP',
+            subtitle: _ipVersion == 'v4' ? 'IPv4 forcé (contourne WAF IPv6)'
+                    : _ipVersion == 'v6' ? 'IPv6 forcé'
+                    : 'Auto (laisse l\'OS choisir)',
+            trailing: GestureDetector(
+              onTap: () {
+                const opts = ['auto', 'v4', 'v6'];
+                final i = opts.indexOf(_ipVersion);
+                setState(() => _ipVersion = opts[(i + 1) % opts.length]);
+              },
+              child: _badgeText(
+                _ipVersion == 'v4' ? '🌐 IPv4'
+                  : _ipVersion == 'v6' ? '🌐 IPv6'
+                  : 'AUTO',
+                color: _ipVersion == 'v4' ? Colors.greenAccent
+                     : _ipVersion == 'v6' ? Colors.orangeAccent
+                     : Colors.purpleAccent,
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+          _section('MA BIBLIOTHÈQUE', Colors.amber),
+          const SizedBox(height: 8),
+          _card(child: InkWell(
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => LibraryScreen(language: widget.language))),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Row(children: [
+                Container(
+                  width: 32, height: 32,
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.library_books, color: Colors.amber, size: 18),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Mes comptes',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text('Serveurs sauvegardés · rejouer sans scanner',
+                      style: TextStyle(color: Colors.white38, fontSize: 10)),
+                ])),
+                const Icon(Icons.chevron_right, color: Colors.white38, size: 20),
+              ]),
+            ),
+          )),
+
+          const SizedBox(height: 12),
+          _card(child: InkWell(
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => const RecordingsScreen())),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Row(children: [
+                Container(
+                  width: 32, height: 32,
+                  decoration: BoxDecoration(
+                    color: Colors.redAccent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.videocam, color: Colors.redAccent, size: 18),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Mes enregistrements',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text('DVR local · lecture dans un lecteur externe',
+                      style: TextStyle(color: Colors.white38, fontSize: 10)),
+                ])),
+                const Icon(Icons.chevron_right, color: Colors.white38, size: 20),
+              ]),
+            ),
+          )),
+
+          const SizedBox(height: 20),
+          _section('INTELLIGENCE', Colors.cyanAccent),
+          const SizedBox(height: 8),
+          _card(child: InkWell(
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => const LearningScreen())),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Row(children: [
+                Container(
+                  width: 32, height: 32,
+                  decoration: BoxDecoration(
+                    color: Colors.cyanAccent.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.psychology, color: Colors.cyanAccent, size: 18),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Base d\'apprentissage',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text('Préfixes MAC appris · Générer voisins',
+                      style: TextStyle(color: Colors.white38, fontSize: 10)),
+                ])),
+                const Icon(Icons.chevron_right, color: Colors.white38, size: 20),
+              ]),
+            ),
+          )),
 
           const SizedBox(height: 20),
           _section('ABOUT', Colors.purpleAccent),
@@ -390,9 +645,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Column(children: [
-                const Text('⚡ SHAMMA SCANNER',
+                Text('⚡ SHAMMA SCANNER',
                   style: TextStyle(
-                    color: Colors.cyanAccent,
+                    color: Theme.of(context).colorScheme.primary,
                     fontWeight: FontWeight.bold,
                     fontSize: 18,
                     letterSpacing: 2,
@@ -420,7 +675,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 borderRadius: BorderRadius.circular(10),
                 boxShadow: [BoxShadow(
-                  color: Colors.cyanAccent.withValues(alpha: 0.2),
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.2),
                   blurRadius: 12, offset: const Offset(0, 4),
                 )],
               ),
@@ -501,10 +756,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFF0a0a1e),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFF2a2a50)),
+        border: Border.all(color: Theme.of(context).colorScheme.outline),
       ),
-      child: Text(label, style: const TextStyle(
-        color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 12,
+      child: Text(label, style: TextStyle(
+        color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold, fontSize: 12,
       )),
     ),
   );

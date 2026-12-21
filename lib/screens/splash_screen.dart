@@ -1,4 +1,4 @@
-// Écran de démarrage animé : le logo rond entre en rebondissant, un halo
+﻿// Écran de démarrage animé : le logo rond entre en rebondissant, un halo
 // multicolore tourne et pulse, des ondes de lumière s'étendent, des étincelles
 // orbitent, et des éclats jaillissent du centre vers les quatre coins de
 // l'écran ; puis le titre apparaît ; fondu vers l'application.
@@ -47,9 +47,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
       child: _done
           ? KeyedSubtree(key: const ValueKey('app'), child: widget.next)
           : Scaffold(
-              key: const ValueKey('splash'),
-              backgroundColor: const Color(0xFF0F0F0F),
-              body: AnimatedBuilder(
+              key: const ValueKey('splash'),              body: AnimatedBuilder(
                 animation: _c,
                 builder: (_, __) {
                   final el = DateTime.now().difference(_t0).inMilliseconds / 1000.0;

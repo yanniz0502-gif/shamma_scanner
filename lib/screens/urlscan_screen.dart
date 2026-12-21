@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/translations.dart';
 import '../services/urlscan_service.dart';
 import '../services/server_info_service.dart';
+import '../services/scanner_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
@@ -114,13 +115,13 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
   }
 
   Color _statusColor(String s) {
-    if (s == '512') return Colors.cyanAccent;   // Stalker portal confirmé
+    if (s == '512') return Theme.of(context).colorScheme.primary;   // Stalker portal confirmé
     if (s == '404') return Colors.orangeAccent; // Serveur vivant, mauvais chemin
     final code = int.tryParse(s) ?? 0;
     if (code == 200) return Colors.greenAccent;
     if (code >= 400 && code < 500) return Colors.orange;
     if (code >= 500) return Colors.redAccent;
-    if (code > 200 && code < 400) return Colors.cyanAccent;
+    if (code > 200 && code < 400) return Theme.of(context).colorScheme.primary;
     return Colors.grey;
   }
 
@@ -239,7 +240,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                     icon: const Icon(Icons.search, size: 16),
                     label: Text(t('us_launch_scan'), style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.8)),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.cyanAccent,
+                      backgroundColor: Theme.of(context).colorScheme.primary,
                       foregroundColor: Colors.black87,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
@@ -271,15 +272,36 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
       typeColor = info.httpStatus > 0 && info.httpStatus < 400 ? Colors.orange : Colors.grey;
     }
 
-    final isActive = (info.httpStatus > 0 && info.httpStatus < 600)
-        || info.openPorts.isNotEmpty;
+    // Statut global plus précis : ACTIF seulement si un portail IPTV vivant
+    // est détecté, BLOQUÉ si WAF, INACTIF si timeout.
+    String statusLabel;
+    Color statusColor;
+    final code = info.httpStatus;
+    final hasPortal = info.detectedType == 'mag' || info.detectedType == 'xtream' ||
+                      info.detectedPortalPath.isNotEmpty || info.panelSoftware.isNotEmpty;
+    if (code == 0 || code == -1) {
+      statusLabel = 'INACTIF'; statusColor = Colors.redAccent;
+    } else if (code == 401 || code == 403 || code == 407) {
+      statusLabel = 'BLOQUÉ'; statusColor = Colors.orange;
+    } else if (code == 429 || code == 503) {
+      statusLabel = 'RATE-LIMIT'; statusColor = Colors.amber;
+    } else if (code >= 500) {
+      statusLabel = 'ERREUR'; statusColor = Colors.redAccent;
+    } else if (hasPortal) {
+      statusLabel = info.latencyMs > 3000 ? 'ACTIF (LENT)' : 'ACTIF';
+      statusColor = info.latencyMs > 3000 ? Colors.yellowAccent : Colors.greenAccent;
+    } else {
+      statusLabel = 'INCERTAIN'; statusColor = Colors.white54;
+    }
     final latColor = info.latencyMs < 0 ? Colors.grey
       : info.latencyMs < 300 ? Colors.greenAccent
       : info.latencyMs < 800 ? Colors.orangeAccent : Colors.redAccent;
-    final httpColor = (info.httpStatus == 200 || info.httpStatus == 404)
-      ? Colors.greenAccent
-      : info.httpStatus >= 400 ? Colors.redAccent
-      : info.httpStatus > 0 ? Colors.orangeAccent : Colors.grey;
+    final httpColor = switch (ScannerService.colorBucketForHttpCode(info.httpStatus)) {
+      'ok'        => Colors.greenAccent,
+      'transient' => Colors.orangeAccent,
+      'error'     => Colors.redAccent,
+      _           => Colors.grey,
+    };
 
     return Container(
       decoration: BoxDecoration(
@@ -304,12 +326,12 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: (isActive ? Colors.greenAccent : Colors.redAccent).withValues(alpha: 0.15),
-                border: Border.all(color: isActive ? Colors.greenAccent : Colors.redAccent),
+                color: statusColor.withValues(alpha: 0.15),
+                border: Border.all(color: statusColor),
                 borderRadius: BorderRadius.circular(3),
               ),
-              child: Text(isActive ? t('us_active') : t('us_inactive'),
-                style: TextStyle(color: isActive ? Colors.greenAccent : Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+              child: Text(statusLabel,
+                style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.bold)),
             ),
             const SizedBox(width: 6),
             Container(
@@ -323,10 +345,12 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
         Padding(
           padding: const EdgeInsets.all(12),
           child: Column(children: [
-            _infoRowPreflight(Icons.router, 'IP', info.ip, Colors.cyanAccent),
+            _infoRowPreflight(Icons.router, 'IP', info.ip, Theme.of(context).colorScheme.primary),
             _infoRowPreflight(Icons.speed, 'Latence', info.latencyMs >= 0 ? '${info.latencyMs} ms' : 'N/A', latColor),
             _infoRowPreflight(Icons.dns, 'Serveur', info.serverSoftware, Colors.white70),
-            _infoRowPreflight(Icons.http, 'HTTP', '${info.httpStatus}', httpColor),
+            _infoRowPreflight(Icons.http, 'HTTP',
+                '${info.httpStatus}${info.reachedViaProxy ? "  ·  VIA PROXY" : ""}',
+                info.reachedViaProxy ? Colors.purpleAccent : httpColor),
             const Divider(height: 12, color: Colors.white10),
             _infoRowPreflight(Icons.flag, 'Pays', '$flag  ${info.country} (${info.countryCode})', Colors.white),
             _infoRowPreflight(Icons.location_city, 'Ville', '${info.city}, ${info.region}', Colors.white70),
@@ -337,8 +361,8 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                 (info.activeCons ?? 0) > 0 ? Colors.orangeAccent : Colors.greenAccent),
             ],
             if (info.detectedType == 'mag' && info.detectedPortalPath.isNotEmpty) ...[
-              const Divider(height: 12, color: Colors.white10),
-              _infoRowPreflight(Icons.link, 'Portail', info.detectedPortalPath, Colors.cyanAccent),
+              Divider(height: 12, color: Colors.white10),
+              _infoRowPreflight(Icons.link, 'Portail', info.detectedPortalPath, Theme.of(context).colorScheme.primary),
               if (info.portalVersion.isNotEmpty)
                 _infoRowPreflight(Icons.info_outline, 'Version', info.portalVersion, Colors.white60),
             ],
@@ -372,15 +396,13 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
     final stalkerCount = _results.where((r) => r.status == '512').length;
     final notFoundCount = _results.where((r) => r.status == '404').length;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0d0d1f),
+    return Scaffold(      appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
         iconTheme: const IconThemeData(color: Colors.white70),
         title: Row(children: [
-          const Icon(Icons.radar, color: Colors.cyanAccent, size: 20),
-          const SizedBox(width: 8),
-          Text(t('urlscan_title'), style: const TextStyle(fontSize: 16, color: Colors.cyanAccent, fontWeight: FontWeight.bold)),
+          Icon(Icons.radar, color: Theme.of(context).colorScheme.primary, size: 20),
+          SizedBox(width: 8),
+          Text(t('urlscan_title'), style: TextStyle(fontSize: 16, color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold)),
         ]),
         actions: [
           if (_results.isNotEmpty) ...[
@@ -392,7 +414,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                     top: 0, right: 0,
                     child: Container(
                       width: 7, height: 7,
-                      decoration: const BoxDecoration(color: Colors.cyanAccent, shape: BoxShape.circle),
+                      decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, shape: BoxShape.circle),
                     ),
                   ),
               ]),
@@ -416,11 +438,11 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(children: [
             if (_loading)
-              const SizedBox(width: 12, height: 12,
-                child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent)),
+              SizedBox(width: 12, height: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.5, color: Theme.of(context).colorScheme.primary)),
             if (_loading) const SizedBox(width: 8),
             Expanded(
-              child: Text(_status, style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, fontFamily: 'monospace')),
+              child: Text(_status, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 11, fontFamily: 'monospace')),
             ),
           ]),
         ),
@@ -465,7 +487,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
         if (_loading && _results.isEmpty)
           Expanded(child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const CircularProgressIndicator(color: Colors.cyanAccent),
+              CircularProgressIndicator(color: Theme.of(context).colorScheme.primary),
               const SizedBox(height: 16),
               Text(t('sf_channels_loading'), style: const TextStyle(color: Colors.white54)),
             ]),
@@ -479,14 +501,14 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               // Stats rapides
               Row(children: [
-                _statBadge('Total', _results.length, Colors.cyanAccent),
+                _statBadge('Total', _results.length, Theme.of(context).colorScheme.primary),
                 const SizedBox(width: 6),
                 _statBadge('/c/', slashCCount, Colors.greenAccent),
                 const SizedBox(width: 6),
                 _statBadge('200', okCount, Colors.green),
                 if (stalkerCount > 0) ...[
-                  const SizedBox(width: 6),
-                  _statBadge('512', stalkerCount, Colors.cyanAccent),
+                  SizedBox(width: 6),
+                  _statBadge('512', stalkerCount, Theme.of(context).colorScheme.primary),
                 ],
                 if (notFoundCount > 0) ...[
                   const SizedBox(width: 6),
@@ -494,8 +516,8 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                 ],
                 const Spacer(),
                 if (_loading)
-                  const SizedBox(width: 12, height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.cyanAccent)),
+                  SizedBox(width: 12, height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 1.5, color: Theme.of(context).colorScheme.primary)),
                 if (!_loading) ...[
                   const SizedBox(width: 6),
                   GestureDetector(
@@ -529,11 +551,11 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(children: [
-                  _filterChip('all',    'Tous',    _results.length,              Colors.cyanAccent),
+                  _filterChip('all',    'Tous',    _results.length,              Theme.of(context).colorScheme.primary),
                   _filterChip('slashc', '/c/',     slashCCount,                  Colors.greenAccent),
                   _filterChip('200',    '200 OK',  okCount,                      Colors.green),
                   if (stalkerCount > 0)
-                    _filterChip('512', 'Stalker 512', stalkerCount,              Colors.cyanAccent),
+                    _filterChip('512', 'Stalker 512', stalkerCount,              Theme.of(context).colorScheme.primary),
                   if (notFoundCount > 0)
                     _filterChip('404', '404 Actif',  notFoundCount,              Colors.orangeAccent),
                   _filterChip('other',  'Autres',  _results.length - slashCCount, Colors.orange),
@@ -664,13 +686,13 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
                   decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2))),
                 const SizedBox(height: 12),
                 Row(children: [
-                  const Icon(Icons.tune, size: 14, color: Colors.cyanAccent),
-                  const SizedBox(width: 8),
-                  Text(t('us_choose_sources'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+                  Icon(Icons.tune, size: 14, color: Theme.of(context).colorScheme.primary),
+                  SizedBox(width: 8),
+                  Text(t('us_choose_sources'), style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold, fontSize: 13)),
                   const Spacer(),
                   TextButton(
                     onPressed: () { setState(() => _selectedSources.clear()); setModal(() {}); },
-                    child: Text(t('us_all'), style: TextStyle(color: allSelected ? Colors.cyanAccent : Colors.white38, fontSize: 11)),
+                    child: Text(t('us_all'), style: TextStyle(color: allSelected ? Theme.of(context).colorScheme.primary : Colors.white38, fontSize: 11)),
                   ),
                 ]),
                 const SizedBox(height: 8),
@@ -730,25 +752,25 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFF0A1520),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.2)),
+        border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.2)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.tune, size: 13, color: Colors.cyanAccent),
-          const SizedBox(width: 6),
-          const Text('SOURCES', style: TextStyle(color: Colors.cyanAccent, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+          Icon(Icons.tune, size: 13, color: Theme.of(context).colorScheme.primary),
+          SizedBox(width: 6),
+          Text('SOURCES', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
           const Spacer(),
           GestureDetector(
             onTap: () => setState(() => _selectedSources.clear()),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: allSelected ? Colors.cyanAccent.withValues(alpha: 0.15) : Colors.transparent,
-                border: Border.all(color: allSelected ? Colors.cyanAccent : Colors.white24, width: 0.7),
+                color: allSelected ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15) : Colors.transparent,
+                border: Border.all(color: allSelected ? Theme.of(context).colorScheme.primary : Colors.white24, width: 0.7),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text('Multi-Panel (tout)',
-                style: TextStyle(color: allSelected ? Colors.cyanAccent : Colors.white54,
+                style: TextStyle(color: allSelected ? Theme.of(context).colorScheme.primary : Colors.white54,
                   fontSize: 10, fontWeight: allSelected ? FontWeight.bold : FontWeight.normal)),
             ),
           ),
@@ -791,7 +813,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
         color: const Color(0xFF111E2B),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
-          color: value != null ? Colors.cyanAccent.withValues(alpha: 0.5) : Colors.white12,
+          color: value != null ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.5) : Colors.white12,
           width: 0.7,
         ),
       ),
@@ -807,7 +829,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
           icon: const Icon(Icons.arrow_drop_down, size: 16, color: Colors.white38),
           isDense: true,
           isExpanded: true,
-          style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, fontFamily: 'monospace'),
+          style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 11, fontFamily: 'monospace'),
           items: [
             DropdownMenuItem<String>(value: null, child: Text('Tous ($hint)', style: const TextStyle(color: Colors.white54, fontSize: 11))),
             ...items.map((v) => DropdownMenuItem<String>(value: v, child: Text(v))),
@@ -918,11 +940,11 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                 decoration: BoxDecoration(
-                  color: Colors.cyanAccent.withValues(alpha: 0.15),
-                  border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.7), width: 0.7),
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
+                  border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.7), width: 0.7),
                   borderRadius: BorderRadius.circular(4),
                 ),
-                child: const Text('STALKER', style: TextStyle(color: Colors.cyanAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+                child: Text('STALKER', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 9, fontWeight: FontWeight.bold)),
               ),
             ],
             // ACTIF? badge — serveur vivant mais mauvais chemin (HTTP 404)
@@ -986,10 +1008,10 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
               decoration: BoxDecoration(
-                color: Colors.cyanAccent.withValues(alpha: 0.08),
+                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(3),
               ),
-              child: Text(r.source, style: const TextStyle(color: Colors.cyanAccent, fontSize: 9)),
+              child: Text(r.source, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 9)),
             ),
             const Spacer(),
             // Copier URL
@@ -1009,11 +1031,11 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: Colors.cyanAccent.withValues(alpha: 0.15),
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.5), width: 0.6),
+                  border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.5), width: 0.6),
                 ),
-                child: const Text('SCANNER', style: TextStyle(color: Colors.cyanAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+                child: Text('SCANNER', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 9, fontWeight: FontWeight.bold)),
               ),
             ),
           ]),
