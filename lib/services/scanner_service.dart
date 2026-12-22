@@ -2788,40 +2788,44 @@ class ScannerService {
       }
 
       // ── Nombre total de chaînes (total_items depuis get_ordered_list) ────────
-      // Si le fallback a déjà compté via get_ordered_list, réutiliser ces valeurs
-      // au lieu de refaire les mêmes requêtes.
-      int liveTotalItems = liveCount;
-      int vodTotalItems = vodCount;
-      int seriesTotalItems = seriesCount;
-      if (liveTotalItems == 0 && vodTotalItems == 0 && seriesTotalItems == 0) {
-        try {
-          int _parseTotal(String? body) {
-            if (body == null) return 0;
-            try {
-              final d = jsonDecode(body);
-              final js = d is Map ? (d['js'] is Map ? d['js'] : d) : null;
-              if (js is Map) {
-                for (final k in ['total_items', 'total', 'count', 'total_count']) {
-                  final v = js[k];
-                  if (v != null) { final n = int.tryParse(v.toString()); if (n != null && n > 0) return n; }
-                }
+      // IMPORTANT : liveCount/vodCount/seriesCount depuis get_genres/get_categories
+      // sont le nombre de BOUQUETS, PAS le nombre de chaînes/films. On interroge
+      // get_ordered_list qui renvoie total_items (le vrai nombre d'items).
+      // Exception : si liveCats est vide et liveCount > 0, c'est que le fallback
+      // get_all_channels/get_ordered_list a déjà rempli liveCount avec le total
+      // → on garde cette valeur comme totalItems.
+      int liveTotalItems = liveCats.isEmpty ? liveCount : 0;
+      int vodTotalItems = vodCats.isEmpty ? vodCount : 0;
+      int seriesTotalItems = seriesCats.isEmpty ? seriesCount : 0;
+      try {
+        int _parseTotal(String? body) {
+          if (body == null) return 0;
+          try {
+            final d = jsonDecode(body);
+            final js = d is Map ? (d['js'] is Map ? d['js'] : d) : null;
+            if (js is Map) {
+              for (final k in ['total_items', 'total', 'count', 'total_count']) {
+                final v = js[k];
+                if (v != null) { final n = int.tryParse(v.toString()); if (n != null && n > 0) return n; }
               }
-            } catch (_) {}
-            return 0;
-          }
-          final r = await Future.wait([
-            _getWithCurl('$hostEndpoint?type=itv&action=get_ordered_list&genre=*&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
-                .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
-            _getWithCurl('$hostEndpoint?type=vod&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
-                .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
-            _getWithCurl('$hostEndpoint?type=series&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
-                .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
-          ]);
-          liveTotalItems = _parseTotal(r[0].$1);
-          vodTotalItems  = _parseTotal(r[1].$1);
-          seriesTotalItems = _parseTotal(r[2].$1);
-        } catch (_) {}
-      }
+            }
+          } catch (_) {}
+          return 0;
+        }
+        final r = await Future.wait([
+          _getWithCurl('$hostEndpoint?type=itv&action=get_ordered_list&genre=*&fav=0&sortby=number&hd=0&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+          _getWithCurl('$hostEndpoint?type=vod&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+          _getWithCurl('$hostEndpoint?type=series&action=get_ordered_list&genre=*&sortby=added&p=1&JsHttpRequest=1-xml', stbHeaders, proxy: proxy)
+              .timeout(const Duration(seconds: 5), onTimeout: () => (null, null)),
+        ]);
+        // max() pour conserver la valeur fallback si get_ordered_list échoue
+        // (timeout, body null, pas de clé total_items dans la réponse).
+        liveTotalItems = max(liveTotalItems, _parseTotal(r[0].$1));
+        vodTotalItems  = max(vodTotalItems, _parseTotal(r[1].$1));
+        seriesTotalItems = max(seriesTotalItems, _parseTotal(r[2].$1));
+      } catch (_) {}
 
       String? userVal;
       String? passVal;
