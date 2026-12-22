@@ -1535,19 +1535,39 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
       // ── STREAM INFO ───────────────────────────────────────────────────────
       text += '$sec ✬ 𝕊𝕥𝕣𝕖𝕒𝕞 𝕀𝕟𝕗𝕠 ✬\n';
+      // Statut global du flux : actif si on a une URL ET un code 200/302/206,
+      // sinon on affiche explicitement "Inactif" ou "Non testé" pour que
+      // l'utilisateur sache l'état réel plutôt que juste "⏭️ Aucun".
+      final fluxActive = fluxUrlVal.isNotEmpty &&
+          (fluxStVal == '200' || fluxStVal == '302' || fluxStVal == '206');
       if (fluxUrlVal.isNotEmpty) {
-        text += ' 📺 Live Stream : ${_fluxIcon(fluxStVal)} $fluxUrlVal ($fluxStVal)\n';
+        final icon = fluxActive ? '✅' : '❌';
+        final state = fluxActive ? 'Actif' : 'Inactif';
+        text += ' 📺 Live Stream : $icon $state (code $fluxStVal)\n';
+        text += ' 🔗 URL Flux : $fluxUrlVal\n';
       } else {
-        text += ' 📺 Live Stream : ⏭️ Aucun\n';
+        text += ' 📺 Live Stream : ⚠ URL non générée (create_link KO)\n';
       }
-      // Affiche les tests de flux s'ils existent
+      // Affiche les tests de flux s'ils existent — chaque test a son propre
+      // statut (✅/❌) selon le contenu de la valeur.
       final streamTests = hit['stream_tests'] as Map?;
       if (streamTests != null && streamTests.isNotEmpty) {
-        if (streamTests['mac'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑴𝑨𝑪 : ✅ ${streamTests['mac']}\n';
-        if (streamTests['player_api'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑷𝒍𝒂𝒚𝒆𝒓_𝒂𝒑𝒊 : ✅ ${streamTests['player_api']}\n';
-        if (streamTests['ts'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑻𝑺 : ✅ ${streamTests['ts']}\n';
-        if (streamTests['m3u'] != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑴𝟑𝑼 : ✅ ${streamTests['m3u']}\n';
-        if (streamTests['enigma2'] != null) text += ' 🔮 𝑻𝒆𝒔𝒕 𝑬𝒏𝒊𝒈𝒎𝒂𝟐.𝒑𝒉𝒑 : ✅ ${streamTests['enigma2']}\n';
+        String _mark(String? v) {
+          if (v == null) return '';
+          final lower = v.toLowerCase();
+          if (lower.contains('failed') || lower.contains('inactif') || lower.contains('non testable')) return '❌';
+          return '✅';
+        }
+        final tMac = streamTests['mac']?.toString();
+        final tTs = streamTests['ts']?.toString();
+        final tApi = streamTests['player_api']?.toString();
+        final tM3u = streamTests['m3u']?.toString();
+        final tEn = streamTests['enigma2']?.toString();
+        if (tMac != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑴𝑨𝑪 : ${_mark(tMac)} $tMac\n';
+        if (tApi != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑷𝒍𝒂𝒚𝒆𝒓_𝒂𝒑𝒊 : ${_mark(tApi)} $tApi\n';
+        if (tTs != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑻𝑺 : ${_mark(tTs)} $tTs\n';
+        if (tM3u != null) text += ' 📡 𝑻𝒆𝒔𝒕 𝑺𝒕𝒓𝒆𝒂𝒎 𝑴𝟑𝑼 : ${_mark(tM3u)} $tM3u\n';
+        if (tEn != null) text += ' 🔮 𝑻𝒆𝒔𝒕 𝑬𝒏𝒊𝒈𝒎𝒂𝟐.𝒑𝒉𝒑 : ${_mark(tEn)} $tEn\n';
       }
 
       // ── MEDIA INFO ────────────────────────────────────────────────────────

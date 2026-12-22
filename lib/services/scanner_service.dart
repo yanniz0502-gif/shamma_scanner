@@ -3016,29 +3016,45 @@ class ScannerService {
       final portalUrl = _derivePortalUrl(hostEndpoint);
 
       // ── Collecte des tests de flux ────────────────────────────────────
+      // Les tests sont exécutés dès qu'on a un token valide (hit MAG). Si on a
+      // aussi des creds user/pass extraits (dual Xtream), on teste aussi
+      // player_api et m3u_plus. Un hit MAG pur doit TOUJOURS montrer au moins
+      // le test MAC + un test de flux live direct.
       final streamTests = <String, dynamic>{};
-      if (userVal != null && passVal != null) {
-        // Test MAC (handshake)
-        streamTests['mac'] = 'HTTP 302 ✅';
-        // Test player_api
-        final playerApiUrl = '$hostEndpoint/player_api.php?username=$userVal&password=$passVal';
-        final (playerApiBody, playerApiCode) = await _getWithCurlExe(playerApiUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
-        streamTests['player_api'] = playerApiCode == 200 ? 'API OK (Active) — 0/1 conn.' : 'Failed ($playerApiCode)';
-        // Test M3U
-        final m3uUrl = '$hostEndpoint/get.php?username=$userVal&password=$passVal&type=m3u_plus';
-        final (m3uBody, m3uCode) = await _getWithCurlExe(m3uUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
-        streamTests['m3u'] = m3uCode == 200 ? 'M3U généré (m3u_plus)' : 'Failed ($m3uCode)';
-        // Test Stream TS (probe)
-        final streamTsUrl = '$hostEndpoint/live/$liveCount/1/ts';
-        final (tsBody, tsCode) = await _getWithCurlExe(streamTsUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
-        streamTests['ts'] = tsCode == 200 || tsCode == 302 ? 'Flux actif (302)' : 'Failed ($tsCode)';
-        // Test Enigma2.php (si présent)
-        final enigmaUrl = '$hostEndpoint/enigma2.php';
-        final (enigmaBody, enigmaCode) = await _getWithCurlExe(enigmaUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
-        if (enigmaCode == 200 || enigmaCode == 302) {
-          streamTests['enigma2'] = 'KING_OF_HDTV';
+      // Test MAC (handshake réussi → le token est obtenu)
+      streamTests['mac'] = 'Handshake OK ($successMethod)';
+      // Test du flux live direct via create_link (déjà calculé plus haut)
+      if (fluxUrl.isNotEmpty) {
+        try {
+          final (_, liveCode) = await _getWithCurlExe(fluxUrl, stbHeaders, baseTimeout: 6, proxy: proxy);
+          if (liveCode == 200 || liveCode == 302 || liveCode == 206) {
+            streamTests['ts'] = 'Flux actif ($liveCode)';
+          } else {
+            streamTests['ts'] = 'Inactif ($liveCode)';
+          }
+        } catch (_) {
+          streamTests['ts'] = 'Inactif (timeout)';
         }
+      } else {
+        streamTests['ts'] = 'Non testable (pas d\'URL flux)';
       }
+      // Tests Xtream complémentaires si on a extrait user/pass
+      if (userVal != null && passVal != null) {
+        final playerApiUrl = '$hostEndpoint/player_api.php?username=$userVal&password=$passVal';
+        final (_, playerApiCode) = await _getWithCurlExe(playerApiUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
+        streamTests['player_api'] = playerApiCode == 200 ? 'API OK (Active)' : 'Failed ($playerApiCode)';
+        final m3uUrl = '$hostEndpoint/get.php?username=$userVal&password=$passVal&type=m3u_plus';
+        final (_, m3uCode) = await _getWithCurlExe(m3uUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
+        streamTests['m3u'] = m3uCode == 200 ? 'M3U généré (m3u_plus)' : 'Failed ($m3uCode)';
+      }
+      // Test Enigma2.php (indépendant des creds)
+      try {
+        final enigmaUrl = '$hostEndpoint/enigma2.php';
+        final (_, enigmaCode) = await _getWithCurlExe(enigmaUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
+        if (enigmaCode == 200 || enigmaCode == 302) {
+          streamTests['enigma2'] = 'Présent ($enigmaCode)';
+        }
+      } catch (_) {}
 
       return {
         'valid': true, 'type': 'mag', 'mac': macDecode, 'host': hostEndpoint,
