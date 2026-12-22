@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' as io_client;
 import 'proxy_manager.dart';
 
 class ServerInfo {
@@ -182,16 +183,72 @@ class ServerInfoService {
     'Formuler':  'Mozilla/5.0 (Linux; Android 9; Formuler Z10 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36',
   };
 
-  static Future<ServerInfo> analyze(String rawServer) async {
+  /// Construit un http.Client qui route toutes les requêtes à travers
+  /// [proxy] (HTTP/HTTPS). Supporte les formats host:port, host:port:user:pass,
+  /// user:pass@host:port, http://... Retourne null pour proxy vide/SOCKS.
+  static http.Client? _buildProxyClient(String? proxy) {
+    if (proxy == null || proxy.trim().isEmpty) return null;
+    final p = proxy.trim();
+    // SOCKS non supporté par HttpClient.findProxy — ignore proprement
+    if (p.startsWith('socks4://') || p.startsWith('socks5://') ||
+        p.startsWith('socks5h://')) {
+      return null;
+    }
+    // Enlever le scheme si présent
+    final raw = p.replaceFirst(RegExp(r'^https?://'), '');
+    // Parse user:pass@host:port ou host:port:user:pass
+    String hostPort;
+    String? user, pass;
+    if (raw.contains('@')) {
+      final parts = raw.split('@');
+      final cred = parts[0].split(':');
+      if (cred.length == 2) { user = cred[0]; pass = cred[1]; }
+      hostPort = parts[1];
+    } else {
+      final parts = raw.split(':');
+      if (parts.length == 4) {
+        hostPort = '${parts[0]}:${parts[1]}';
+        user = parts[2];
+        pass = parts[3];
+      } else if (parts.length == 2) {
+        hostPort = raw;
+      } else {
+        return null;
+      }
+    }
+    final hp = hostPort.split(':');
+    if (hp.length != 2) return null;
+    final host = hp[0];
+    final port = int.tryParse(hp[1]) ?? 0;
+    if (port <= 0) return null;
+    final hc = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..idleTimeout = const Duration(seconds: 10)
+      ..badCertificateCallback = (_, __, ___) => true;
+    hc.findProxy = (_) => 'PROXY $hostPort';
+    if (user != null && pass != null) {
+      hc.addProxyCredentials(host, port, '',
+          HttpClientBasicCredentials(user, pass));
+    }
+    return io_client.IOClient(hc);
+  }
+
+  static Future<ServerInfo> analyze(String rawServer, {String? forceProxy}) async {
     final portalHint = _detectPortalFromPath(rawServer);
     final serverUrl = _normalize(rawServer);
 
-    // ── Cache 1 heure ─────────────────────────────────────────────────────
-    final cached = _cache[serverUrl];
-    final expiry = _cacheExpiry[serverUrl];
-    if (cached != null && expiry != null && DateTime.now().isBefore(expiry)) {
-      return cached;
+    // ── Cache 1 heure (contourné quand un proxy est forcé) ───────────────
+    if (forceProxy == null || forceProxy.isEmpty) {
+      final cached = _cache[serverUrl];
+      final expiry = _cacheExpiry[serverUrl];
+      if (cached != null && expiry != null && DateTime.now().isBefore(expiry)) {
+        return cached;
+      }
     }
+
+    // Client HTTP : via proxy si forcé, sinon client par défaut
+    final proxyClient = _buildProxyClient(forceProxy);
+    final http.Client client = proxyClient ?? http.Client();
 
     final uri = Uri.parse(serverUrl);
     final host = uri.host;
@@ -209,6 +266,8 @@ class ServerInfoService {
     } catch (_) {}
 
     // ── 2. Géolocalisation (ip-api.com, sans clé) ─────────────
+    // La géoloc interroge ip-api.com sur l'IP du SERVEUR — toujours en direct,
+    // pas via le proxy (sinon on géoloc le proxy lui-même).
     String country = '?', countryCode = '?', region = '?', city = '?';
     String isp = '?', org = '?', timezone = '?';
     double lat = 0, lon = 0;
@@ -244,23 +303,25 @@ class ServerInfoService {
     String? proxyUsed;
     final sw = Stopwatch()..start();
     try {
-      final headRes = await http
+      final headRes = await client
           .head(Uri.parse(serverUrl), headers: _kBrowserHeaders)
           .timeout(_timeout);
       sw.stop();
       latencyMs      = sw.elapsedMilliseconds;
       httpStatus     = headRes.statusCode;
       serverSoftware = headRes.headers['server'] ?? '?';
+      if (proxyClient != null) { reachedViaProxy = true; proxyUsed = forceProxy; }
     } catch (_) {
       // HEAD échoue → GET sur la racine
       try {
-        final getRes = await http
+        final getRes = await client
             .get(Uri.parse(serverUrl), headers: _kBrowserHeaders)
             .timeout(_timeout);
         sw.stop();
         latencyMs      = sw.elapsedMilliseconds;
         httpStatus     = getRes.statusCode;
         serverSoftware = getRes.headers['server'] ?? '?';
+        if (proxyClient != null) { reachedViaProxy = true; proxyUsed = forceProxy; }
       } catch (_) {
         sw.stop();
         latencyMs = sw.elapsedMilliseconds;
@@ -302,7 +363,7 @@ class ServerInfoService {
     String homepageBody = '';
     Map<String, String> homepageHeaders = {};
     try {
-      final homeRes = await http.get(Uri.parse(serverUrl), headers: _kBrowserHeaders).timeout(_timeout);
+      final homeRes = await client.get(Uri.parse(serverUrl), headers: _kBrowserHeaders).timeout(_timeout);
       homepageBody = homeRes.body.toLowerCase();
       homepageHeaders = homeRes.headers;
     } catch (_) {}
@@ -320,7 +381,7 @@ class ServerInfoService {
         // Sonde 1 : player_api.php (Xtream standard)
         try {
           final xtUrl = '$serverUrl/player_api.php?username=&password=';
-          final xtRes = await http.get(Uri.parse(xtUrl), headers: _kBrowserHeaders).timeout(_timeout);
+          final xtRes = await client.get(Uri.parse(xtUrl), headers: _kBrowserHeaders).timeout(_timeout);
           // Toute réponse JSON Map venant de player_api.php = Xtream.
           // Les serveurs légitimes n'exposent JAMAIS ce chemin sans être Xtream.
           if (xtRes.statusCode == 200 || xtRes.statusCode == 401 ||
@@ -345,7 +406,7 @@ class ServerInfoService {
         if (!found) {
           try {
             final getUrl = '$serverUrl/get.php?username=&password=&type=m3u';
-            final getRes = await http.get(Uri.parse(getUrl), headers: _kBrowserHeaders).timeout(_timeout);
+            final getRes = await client.get(Uri.parse(getUrl), headers: _kBrowserHeaders).timeout(_timeout);
             if (getRes.statusCode == 200) {
               final body = getRes.body;
               if (body.startsWith('#EXTM3U') || body.startsWith('#extm3u')
@@ -360,7 +421,7 @@ class ServerInfoService {
         if (!found) {
           try {
             final apiUrl = '$serverUrl/api/index.php?username=&password=&action=get_vod_info';
-            final apiRes = await http.get(Uri.parse(apiUrl), headers: _kBrowserHeaders).timeout(const Duration(seconds: 4));
+            final apiRes = await client.get(Uri.parse(apiUrl), headers: _kBrowserHeaders).timeout(const Duration(seconds: 4));
             if (apiRes.statusCode == 200) {
               try {
                 final j = jsonDecode(apiRes.body);
@@ -374,7 +435,7 @@ class ServerInfoService {
       }(),
       // Stalker : approche PROTO — version.js sur toutes les bases de portail connues
       () async {
-        final result = await _detectStalkerPortal(serverUrl, portalHint);
+        final result = await _detectStalkerPortal(serverUrl, portalHint, client);
         if (result.path.isNotEmpty) {
           isStalkerCompat = true;
           _stalkerFoundPath = result.path;
@@ -399,7 +460,7 @@ class ServerInfoService {
       final altResults = await Future.wait<({String path, String version})?>(
         altPorts.map((p) async {
           final altBase = '${uri.scheme}://$host:$p';
-          final r = await _detectStalkerPortal(altBase, '');
+          final r = await _detectStalkerPortal(altBase, '', client);
           return r.path.isNotEmpty ? (path: r.path, version: r.version) : null;
         }).toList(),
       );
@@ -417,7 +478,7 @@ class ServerInfoService {
         Future.wait(altPorts.map((p) async {
           try {
             final altBase = '${uri.scheme}://$host:$p';
-            final xr = await http.get(Uri.parse('$altBase/player_api.php?username=&password='), headers: _kBrowserHeaders)
+            final xr = await client.get(Uri.parse('$altBase/player_api.php?username=&password='), headers: _kBrowserHeaders)
                 .timeout(const Duration(seconds: 4));
             if (xr.statusCode == 200) {
               final j = jsonDecode(xr.body);
@@ -505,7 +566,7 @@ class ServerInfoService {
       else if (isXtreamCompat) {
         // Vérifier XUI via /api/
         try {
-          final apiRes = await http.get(Uri.parse('$serverUrl/api/'), headers: _kBrowserHeaders).timeout(const Duration(seconds: 4));
+          final apiRes = await client.get(Uri.parse('$serverUrl/api/'), headers: _kBrowserHeaders).timeout(const Duration(seconds: 4));
           if (apiRes.statusCode != 404 && apiRes.body.toLowerCase().contains('xui')) {
             panelSoftware = 'XUI.One';
           }
@@ -571,7 +632,7 @@ class ServerInfoService {
       if (portalVersion.isEmpty) {
         try {
           final vUrl = '$serverUrl$activePortalPath?action=handshake&type=stb&token=&JsHttpRequest=1-xml';
-          final vRes = await http.get(Uri.parse(vUrl),
+          final vRes = await client.get(Uri.parse(vUrl),
               headers: {'User-Agent': magUas['MAG254']!})
               .timeout(const Duration(seconds: 3));
           if (vRes.statusCode == 200) {
@@ -595,7 +656,7 @@ class ServerInfoService {
       await Future.wait(magUas.entries.map((entry) async {
         final sw2 = Stopwatch()..start();
         try {
-          final r = await http.get(
+          final r = await client.get(
             Uri.parse('$serverUrl$activePortalPath'),
             headers: {'User-Agent': entry.value},
           ).timeout(const Duration(seconds: 5));
@@ -639,7 +700,7 @@ class ServerInfoService {
       final tokens = <String>[];
       for (final fm in fakeMacs) {
         try {
-          final r = await http.get(
+          final r = await client.get(
             Uri.parse('$fullEp?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml'),
             headers: {
               'User-Agent': magUas['MAG254']!,
@@ -684,7 +745,7 @@ class ServerInfoService {
           }
           for (final ep in epsToTest) {
             try {
-              final r = await http.get(
+              final r = await client.get(
                 Uri.parse('$ep?type=itv&action=get_all_channels&JsHttpRequest=1-xml'),
                 headers: {
                   'User-Agent': magUas['MAG254']!,
@@ -826,9 +887,12 @@ class ServerInfoService {
       reachedViaProxy: reachedViaProxy,
       proxyUsed: proxyUsed,
     );
-    // Stocker en cache 1 heure
-    _cache[serverUrl] = result;
-    _cacheExpiry[serverUrl] = DateTime.now().add(const Duration(hours: 1));
+    // Stocker en cache 1 heure (sauf analyse via proxy forcé)
+    if (forceProxy == null || forceProxy.isEmpty) {
+      _cache[serverUrl] = result;
+      _cacheExpiry[serverUrl] = DateTime.now().add(const Duration(hours: 1));
+    }
+    if (proxyClient != null) proxyClient.close();
     return result;
   }
 
@@ -860,7 +924,8 @@ class ServerInfoService {
   /// Approche PROTO/ScannerV5 : version.js + xpcom.common.js en parallèle sur
   /// toutes les bases connues. Retourne le chemin portail détecté et la version.
   static Future<({String path, String version})> _detectStalkerPortal(
-      String origin, String portalHint) async {
+      String origin, String portalHint, [http.Client? client]) async {
+    final c = client ?? http.Client();
     const hdr = <String, String>{
       'User-Agent': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 2 rev: 250 Safari/533.3',
       'Accept': '*/*',
@@ -920,10 +985,10 @@ class ServerInfoService {
         final (baseSuffix, defaultPortalPath) = entry;
         try {
           final fetches = await Future.wait([
-            http.get(Uri.parse('$origin$baseSuffix/c/version.js'), headers: hdr)
-                .timeout(const Duration(seconds: 3)),
-            http.get(Uri.parse('$origin$baseSuffix/c/xpcom.common.js'), headers: hdr)
-                .timeout(const Duration(seconds: 3)),
+            c.get(Uri.parse('$origin$baseSuffix/c/version.js'), headers: hdr)
+                .timeout(const Duration(seconds: 5)),
+            c.get(Uri.parse('$origin$baseSuffix/c/xpcom.common.js'), headers: hdr)
+                .timeout(const Duration(seconds: 5)),
           ]);
           final vjsOk = fetches[0].statusCode == 200;
           final xpcomOk = fetches[1].statusCode == 200;
@@ -944,22 +1009,31 @@ class ServerInfoService {
           }
 
           // Lire <title> de /c/ pour affiner portal.php vs server/load.php
+          // 1 retry automatique si le premier GET time out — un flip-flop de
+          // ce titre faisait basculer le path entre /c/portal.php et
+          // /stalker_portal/server/load.php d'un run à l'autre.
           String portalPath = defaultPortalPath;
-          try {
-            final tr = await http.get(Uri.parse('$origin$baseSuffix/c/'), headers: hdr)
-                .timeout(const Duration(seconds: 2));
-            if (tr.body.contains('<title>')) {
-              final title = tr.body
-                  .split('<title>')[1]
-                  .split('</title>')[0]
-                  .toLowerCase();
-              if (title.contains('stalker')) {
-                portalPath = baseSuffix.isEmpty
-                    ? '/server/load.php'
-                    : '$baseSuffix/server/load.php';
-              }
+          http.Response? tr;
+          for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+              tr = await c.get(Uri.parse('$origin$baseSuffix/c/'), headers: hdr)
+                  .timeout(const Duration(seconds: 5));
+              if (tr.statusCode > 0) break;
+            } catch (_) {
+              tr = null;
             }
-          } catch (_) {}
+          }
+          if (tr != null && tr.body.contains('<title>')) {
+            final title = tr.body
+                .split('<title>')[1]
+                .split('</title>')[0]
+                .toLowerCase();
+            if (title.contains('stalker')) {
+              portalPath = baseSuffix.isEmpty
+                  ? '/server/load.php'
+                  : '$baseSuffix/server/load.php';
+            }
+          }
 
           return (path: portalPath, version: version);
         } catch (_) {
@@ -978,8 +1052,10 @@ class ServerInfoService {
     // Teste plusieurs UAs : MAG254 passe là où MAG250 est filtré.
     final fallbackPaths = <String>[
       if (portalHint.isNotEmpty) portalHint,
-      '/portal.php',       // Figaro et honeypots : /c/portal.php fait 404, /portal.php marche
-      '/c/portal.php',     // Portails Stalker classiques
+      // Ordre : server/load.php AVANT portal.php — un serveur qui répond aux
+      // deux est presque toujours un vrai Stalker server-load ; /portal.php
+      // à la racine n'est souvent qu'un alias/piège. Évite le flip-flop
+      // sur serveurs type « 33 TV Dragon ».
       '/stalker_portal/server/load.php',
       '/stalker_portal/load.php',
       '/c/server/load.php',
@@ -988,6 +1064,8 @@ class ServerInfoService {
       '/cp/server/load.php',
       '/emu/server/load.php',
       '/korisnici/server/load.php',
+      '/c/portal.php',     // Portails Stalker classiques
+      '/portal.php',       // Figaro et honeypots : /c/portal.php 404, /portal.php marche
     ];
     // UAs à tester dans le fallback (les plus discriminants d'abord)
     final fallbackUas = <Map<String, String>>[
@@ -1001,11 +1079,11 @@ class ServerInfoService {
         for (final headers in fallbackUas) {
           try {
             final handshakes = await Future.wait([
-              http.get(Uri.parse('$origin$path?action=handshake&type=stb&token=&JsHttpRequest=1-xml'),
+              c.get(Uri.parse('$origin$path?action=handshake&type=stb&token=&JsHttpRequest=1-xml'),
                       headers: headers)
                   .timeout(const Duration(seconds: 3))
                   .catchError((_) => http.Response('', 0)),
-              http.get(Uri.parse('$origin$path?action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$ts'),
+              c.get(Uri.parse('$origin$path?action=handshake&JsHttpRequest=1-xml&prehash=262&token=&random=$ts'),
                       headers: headers)
                   .timeout(const Duration(seconds: 3))
                   .catchError((_) => http.Response('', 0)),

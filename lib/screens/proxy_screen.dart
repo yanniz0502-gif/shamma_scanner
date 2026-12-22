@@ -47,6 +47,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
 
   final _pasteCtrl = TextEditingController();
   final _checkLimitCtrl = TextEditingController(text: '5000');
+  // Limite de téléchargement scraping (0 = illimité, par défaut 2000).
+  final _scrapeLimitCtrl = TextEditingController(text: '2000');
   final _checker = ProxyChecker();
 
   int _proxyCount = 0;
@@ -99,6 +101,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
   void dispose() {
     _pasteCtrl.dispose();
     _checkLimitCtrl.dispose();
+    _scrapeLimitCtrl.dispose();
     _checker.cancel();
     super.dispose();
   }
@@ -145,14 +148,78 @@ class _ProxyScreenState extends State<ProxyScreen> {
     _unfocus();
     setState(() { _isScraping = true; });
     ProxyScraper.selectedCountries = _selectedCountries.toList();
-    final scraped = await ProxyScraper.scrapeByTypes(_selectedTypes.toList());
+    final maxN = int.tryParse(_scrapeLimitCtrl.text.trim()) ?? 0;
+    final scraped = await ProxyScraper.scrapeByTypes(_selectedTypes.toList(), maxProxies: maxN);
     widget.proxyManager.loadFromLines(scraped);
     if (mounted) {
       setState(() {
         _proxyCount = widget.proxyManager.total;
         _isScraping = false;
       });
-      _snack('$_proxyCount proxies récupérés — appuyez sur Vérifier pour filtrer les actifs');
+      final suffix = maxN > 0 ? ' (limite $maxN)' : ' (illimité)';
+      _snack('$_proxyCount proxies récupérés$suffix — appuyez sur Vérifier pour filtrer les actifs');
+    }
+  }
+
+  /// Flow OvAin : télécharge → teste → sépare actifs/morts en 1 clic.
+  /// Les actifs restent dans le pool, les morts sont jetés.
+  Future<void> _autoPrepare() async {
+    _unfocus();
+    // Étape 1 : scrape
+    setState(() {
+      _isScraping = true;
+      _checkDone = 0;
+      _checkTotal = 0;
+      _checkActive = 0;
+      _checkDead = 0;
+    });
+    ProxyScraper.selectedCountries = _selectedCountries.toList();
+    final maxN = int.tryParse(_scrapeLimitCtrl.text.trim()) ?? 2000;
+    final scraped = await ProxyScraper.scrapeByTypes(
+        _selectedTypes.toList(), maxProxies: maxN);
+    widget.proxyManager.loadFromLines(scraped);
+    if (!mounted) return;
+    setState(() {
+      _proxyCount = widget.proxyManager.total;
+      _isScraping = false;
+    });
+    if (_proxyCount == 0) {
+      _snack('Aucun proxy téléchargé — essaie d\'élargir pays/types', error: true);
+      return;
+    }
+    _snack('⬇ $_proxyCount proxies téléchargés — test en cours…');
+
+    // Étape 2 : check
+    final limitStr = _checkLimitCtrl.text.trim();
+    final limit = int.tryParse(limitStr);
+    final all = widget.proxyManager.proxyList.toList();
+    final raw = (limit != null && limit > 0 && limit < all.length)
+        ? all.take(limit).toList() : all;
+    setState(() {
+      _isChecking = true;
+      _checkDone = 0;
+      _checkTotal = raw.length;
+      _checkActive = 0;
+    });
+    final checked = await _checker.checkAll(
+      raw,
+      concurrency: 200,
+      onProgress: (done, total, active) {
+        if (mounted) setState(() { _checkDone = done; _checkActive = active; });
+      },
+    );
+    widget.proxyManager.loadChecked(checked, totalChecked: raw.length);
+    if (!mounted) return;
+    setState(() {
+      _proxyCount = widget.proxyManager.total;
+      _isChecking = false;
+      _checkDead = _checkTotal - checked.length;
+    });
+    if (checked.isEmpty) {
+      _snack('⚠ Aucun proxy actif — relance avec un pays plus large',
+          error: true);
+    } else {
+      _snack('✓ ${checked.length} proxies actifs · ${_checkDead} morts écartés — prêt à scanner');
     }
   }
 
@@ -173,7 +240,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
 
     final checked = await _checker.checkAll(
       raw,
-      concurrency: 100,
+      concurrency: 200,
       onProgress: (done, total, active) {
         if (mounted) setState(() { _checkDone = done; _checkActive = active; });
       },
@@ -315,6 +382,59 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   _buildCountrySelector(),
                   const SizedBox(height: 14),
 
+                  // ── Auto-préparer (style OvAin) ─────────────────
+                  // 1 clic → télécharge → teste → sépare actifs/morts.
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Colors.deepPurple.shade700, Colors.purple.shade400],
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: [BoxShadow(
+                        color: Colors.purple.withValues(alpha: 0.35),
+                        blurRadius: 8, offset: const Offset(0, 2),
+                      )],
+                    ),
+                    child: ElevatedButton.icon(
+                      icon: busy
+                          ? const SizedBox(width: 20, height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                          : const Icon(Icons.auto_fix_high, size: 22),
+                      label: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(
+                          busy
+                              ? (_isScraping
+                                  ? '⬇ Téléchargement…'
+                                  : 'Test ${_checkDone}/${_checkTotal} · actifs: $_checkActive')
+                              : 'Auto-préparer les proxies',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                        ),
+                        if (!busy)
+                          const Text(
+                            'télécharge · teste · sépare actifs — prêt à scanner',
+                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w400),
+                          ),
+                      ]),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        shadowColor: Colors.transparent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: busy ? null : _autoPrepare,
+                    ),
+                  ),
+                  if (_isChecking && _checkTotal > 0) ...[
+                    const SizedBox(height: 6),
+                    LinearProgressIndicator(
+                      value: _checkDone / _checkTotal,
+                      backgroundColor: Colors.white12,
+                      valueColor: const AlwaysStoppedAnimation(Colors.purpleAccent),
+                      minHeight: 3,
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+
                   // ── Proxys gratuits rapides ───────────────────
                   ElevatedButton.icon(
                     icon: _isScraping
@@ -340,6 +460,49 @@ class _ProxyScreenState extends State<ProxyScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
+
+                  // ── Limite de téléchargement scraping ─────────
+                  Row(children: [
+                    const Icon(Icons.filter_list, size: 16, color: Colors.white54),
+                    const SizedBox(width: 6),
+                    const Text('Limite téléchargement',
+                        style: TextStyle(color: Colors.white54, fontSize: 12)),
+                    const Spacer(),
+                    SizedBox(
+                      width: 110,
+                      child: TextField(
+                        controller: _scrapeLimitCtrl,
+                        enabled: !busy,
+                        keyboardType: TextInputType.number,
+                        style: const TextStyle(fontSize: 12, color: Colors.white, fontFamily: 'monospace'),
+                        decoration: const InputDecoration(
+                          hintText: '2000',
+                          hintStyle: TextStyle(color: Colors.white30, fontSize: 11),
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          border: OutlineInputBorder(),
+                          suffixText: 'max',
+                          suffixStyle: TextStyle(color: Colors.white38, fontSize: 10),
+                        ),
+                      ),
+                    ),
+                  ]),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 6),
+                    child: Wrap(spacing: 6, children: [
+                      for (final n in const [500, 1000, 2000, 5000, 10000, 0])
+                        ActionChip(
+                          label: Text(n == 0 ? '∞' : '$n',
+                              style: const TextStyle(fontSize: 11, color: Colors.cyanAccent)),
+                          onPressed: busy ? null : () => setState(() => _scrapeLimitCtrl.text = '$n'),
+                          backgroundColor: const Color(0xFF14182A),
+                          side: const BorderSide(color: Colors.white12),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                        ),
+                    ]),
+                  ),
 
                   // ── Auto-scrape ───────────────────────────────
                   ElevatedButton.icon(

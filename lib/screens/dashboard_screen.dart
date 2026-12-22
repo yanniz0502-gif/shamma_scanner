@@ -975,6 +975,17 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       executor.scheduleTask(() async {
         if (!mounted || _isHoneypot || !_isScanning) return;
 
+        // Garantit qu'un combo ne compte QU'UNE SEULE FOIS dans _tested, même
+        // si plusieurs branches (try + retry + catch) tentent de l'incrémenter.
+        // Fix v6.7.70 : 25500 au lieu de 16282 observé = double comptage sur
+        // retry proxy. markTested() verrouille l'incrément après le 1er appel.
+        bool _localCounted = false;
+        void markTested() {
+          if (_localCounted) return;
+          _localCounted = true;
+          _tested++;
+        }
+
         // Pause : attente active jusqu'à reprise ou arrêt
         // Aussi suspendu quand un PlayerScreen est ouvert (priorité réseau au flux)
         while ((_isPaused || ScannerService.playerActive) && _isScanning) {
@@ -991,10 +1002,11 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           if (!mounted || !_isScanning) return;
         }
 
-        // Dédup temps réel
+        // Dédup temps réel : combo déjà testé → skip SANS incrémenter
+        // (avant : on incrémentait _tested++ ce qui gonflait le compteur
+        // quand le fichier combo avait des doublons ou qu'une passe retest)
         final normCombo = combo.trim().toLowerCase();
         if (_testedCombos.contains(normCombo)) {
-          if (mounted) setState(() => _tested++);
           _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
           return;
         }
@@ -1028,7 +1040,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
           if (mounted) {
             setState(() {
-              _tested++;
+              markTested();
               String code = res['responseCode'] ?? '?';
 
               // Rate-limit 429/503 → cooldown proxy
@@ -1134,7 +1146,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 final res2 = await _scanner.checkAccount(widget.server, combo, widget.serverType, retryProxy, portalEndpoint: widget.portalEndpoint, forcedUaName: widget.forcedUaName ?? _autoForcedUa)
                     .timeout(_macTimeout, onTimeout: () => {'valid': false, 'reason': 'timeout_global', 'responseCode': 'T/O'});
                 if (mounted) setState(() {
-                  _tested++;
+                  markTested();
                   if (res2['valid'] == true) {
                     _hits++; _consecutiveHits++;
                     _foundHits.add(res2); _saveHitToDisk(res2, hitNumber: _foundHits.length);
@@ -1157,7 +1169,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             }
           }
           _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
-          if (mounted) setState(() { _tested++; _errors++; _pushLog(combo, t('log_error'), 'error'); });
+          if (mounted) setState(() { markTested(); _errors++; _pushLog(combo, t('log_error'), 'error'); });
         }
       });
     }
@@ -2742,15 +2754,32 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
           // ── Panel software + Code HTTP ────────────────────────
           Builder(builder: (_) {
-            // Panel détecté : nom get_panel_info > chemin endpoint > logiciel ServerInfoService
-            final panelDetected = _detectedPanelName.isNotEmpty
-                ? _detectedPanelName
-                : _detectedEndpointPath.isNotEmpty
-                    ? _detectedEndpointPath
-                    : (si?.panelSoftware.isNotEmpty == true ? si!.panelSoftware : null);
-            final fullPanel = panelDetected != null && _detectedPortalVersion.isNotEmpty
-                ? '$panelDetected  v$_detectedPortalVersion'
-                : panelDetected;
+            // Panel détecté : priorité au nom spécifique (get_panel_info), puis
+            // au logiciel détecté via signature (PPH, XUI, EVO, FalconX…), puis
+            // fallback générique "Stalker Portal". Dans tous les cas, on annote
+            // avec l'endpoint réel (/portal.php, /c/portal.php, /server/load.php)
+            // pour que l'utilisateur voie le type de portail Stalker utilisé.
+            String? base;
+            if (_detectedPanelName.isNotEmpty) {
+              base = _detectedPanelName;
+            } else if (si?.panelSoftware.isNotEmpty == true) {
+              base = si!.panelSoftware;
+            }
+            // Endpoint path + version : disponibles DÈS L'ANALYSE serveur
+            // (si.detectedPortalPath / si.portalVersion), affinés ensuite par
+            // le scan en cours (_detectedEndpointPath / _detectedPortalVersion).
+            // → affichés dès le démarrage, pas besoin d'attendre un hit.
+            final endpointPath = _detectedEndpointPath.isNotEmpty
+                ? _detectedEndpointPath
+                : (si?.detectedPortalPath ?? '');
+            final portalVer = _detectedPortalVersion.isNotEmpty
+                ? _detectedPortalVersion
+                : (si?.portalVersion ?? '');
+            final parts = <String>[];
+            if (base != null) parts.add(base);
+            if (endpointPath.isNotEmpty) parts.add(endpointPath);
+            if (portalVer.isNotEmpty) parts.add('v$portalVer');
+            final fullPanel = parts.isEmpty ? null : parts.join(' · ');
             final codeColor = _lastHttpCode == '200' || _lastHttpCode == '404' || _lastHttpCode == '512' || _lastHttpCode.startsWith('200')
                 ? Colors.greenAccent
                 : _lastHttpCode == 'BAN_IP' || _lastHttpCode == 'BAN' || _lastHttpCode == 'FAIL'

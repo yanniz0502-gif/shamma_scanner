@@ -7,8 +7,10 @@ import '../services/proxy_manager.dart';
 import '../services/proxy_scraper.dart';
 import '../services/proxy_checker.dart';
 import '../services/server_info_service.dart';
+import '../services/debug_logger.dart';
 import '../services/translations.dart';
 import '../data/known_servers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Precheck : test rapide d'un portail IPTV avant un gros scan.
 /// Génère N MACs d'un préfix donné (séquentielles ou aléatoires), les teste
@@ -73,6 +75,10 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
   // MAC que dans un casing précis. Activé → chaque MAC est testée 2x (MAJ puis min).
   bool _testBothCasings = false;
 
+  // Debug verbeux : log les 50 premières requêtes HTTP du scan (URL, headers,
+  // réponse) dans un fichier pour inspecter handshake/token/cookies/réponse brute.
+  bool _debugVerbose = false;
+
   bool _running = false;
   int _tested = 0;
   int _hits = 0;
@@ -92,17 +98,41 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
     'D4:CF:F9', '10:27:BE', '55:93:EA',
   ];
 
+  static const String _kBearerPrefKey = 'precheck_pure_bearer';
+
   @override
   void initState() {
     super.initState();
     if (widget.initialUrl != null && widget.initialUrl!.isNotEmpty) {
       _urlCtrl.text = widget.initialUrl!;
     }
+    _loadSavedBearer();
+    // Sauvegarde à chaque modification du bearer pour ne pas avoir à le
+    // retaper entre deux lancements. Utile seulement en mode Pure.
+    _tokenCtrl.addListener(_saveBearer);
+  }
+
+  Future<void> _loadSavedBearer() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_kBearerPrefKey) ?? '';
+      if (saved.isNotEmpty && _tokenCtrl.text.isEmpty) {
+        setState(() => _tokenCtrl.text = saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveBearer() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kBearerPrefKey, _tokenCtrl.text.trim());
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _urlCtrl.dispose();
+    _tokenCtrl.removeListener(_saveBearer);
     _tokenCtrl.dispose();
     _startHexCtrl.dispose();
     _macCountCtrl.dispose();
@@ -191,6 +221,16 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
     _log('Portail: $url | Préfix: $_prefix | Mode: ${_mode == 'seq' ? 'séquentiel' : 'aléatoire'}',
         color: Colors.white54);
 
+    // Debug verbeux : démarre la session de log fichier (50 reqs max)
+    if (_debugVerbose) {
+      final path = await DebugLogger.start(portal: url, mode: 'precheck-${_precheckMode.toLowerCase()}');
+      if (path != null) {
+        _log('🐛 Debug ON — log écrit dans $path (50 premières req)', color: Colors.amberAccent);
+      } else {
+        _log('⚠ Debug : impossible d\'ouvrir le fichier log', color: Colors.orangeAccent);
+      }
+    }
+
     // Warning spécifique au mode Pure : avertir si le token est absent/présent
     if (_precheckMode == 'Pure') {
       final tok = _tokenCtrl.text.trim();
@@ -266,6 +306,13 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
            color: _hits > 0 ? Colors.greenAccent : Colors.white70);
     } else {
       _log('=== STOPPÉ === Tested=$_tested Hits=$_hits', color: Colors.orange);
+    }
+    // Ferme la session debug si active
+    if (_debugVerbose) {
+      final path = await DebugLogger.stop();
+      if (path != null) {
+        _log('🐛 Debug sauvé dans $path', color: Colors.amberAccent);
+      }
     }
     setState(() => _running = false);
   }
@@ -1082,6 +1129,34 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               value: _testBothCasings,
               activeColor: Colors.amberAccent,
               onChanged: _running ? null : (v) => setState(() => _testBothCasings = v),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 6),
+        // ── Toggle Debug verbeux ─────────────────────────────────────────────
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFF14182A),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: _debugVerbose ? Colors.purpleAccent : Colors.white12,
+              width: _debugVerbose ? 1.2 : 0.6,
+            ),
+          ),
+          child: Row(children: [
+            Icon(Icons.bug_report,
+                size: 16, color: _debugVerbose ? Colors.purpleAccent : Colors.white54),
+            const SizedBox(width: 6),
+            const Text('Debug verbeux', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            const SizedBox(width: 6),
+            const Text('(log 50 req : headers, token, cookies, body)',
+                style: TextStyle(color: Colors.white38, fontSize: 10)),
+            const Spacer(),
+            Switch(
+              value: _debugVerbose,
+              activeColor: Colors.purpleAccent,
+              onChanged: _running ? null : (v) => setState(() => _debugVerbose = v),
             ),
           ]),
         ),

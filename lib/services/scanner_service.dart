@@ -10,7 +10,7 @@ import 'package:flutter_curl/flutter_curl.dart' hide Response;
 import 'curl_impersonate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'honeypot_service.dart';
-import 'curl_impersonate.dart';
+import 'debug_logger.dart';
 
 /// Scanner MAG/Stalker + Xtream + M3U.
 /// Méthode portée de Red_Bleu_PREMIUM_Duo_Scanner (Python) :
@@ -1120,7 +1120,9 @@ class ScannerService {
         '--tls-max', '1.3', // Autorise TLS 1.3 (par défaut Chrome)
         '-w', r'\n__HTTP_CODE__:%{http_code}',
         for (final e in enriched.entries) ...['-H', '${e.key}: ${e.value}'],
-        if (proxy?['http'] != null) ...['--proxy', proxy!['http']!],
+        // Convertit host:port:user:pass → http://user:pass@host:port, sinon
+        // curl rejette les proxies avec auth → no_response.
+        if (_proxyUrlForCurl(proxy?['http']) != null) ...['--proxy', _proxyUrlForCurl(proxy!['http'])!],
         url,
       ];
       final result = await Process.run('curl', args, runInShell: false)
@@ -1133,11 +1135,17 @@ class ScannerService {
       _curlExeAvailable = true;
       final out = (result.stdout as String);
       final sepIdx = out.lastIndexOf('\n__HTTP_CODE__:');
-      if (sepIdx < 0) return (null, null);
+      if (sepIdx < 0) {
+        DebugLogger.log(url: url, headers: enriched, proxy: proxy?['http'],
+            statusCode: null, responseBody: null);
+        return (null, null);
+      }
       // '\n__HTTP_CODE__:' = 15 chars → +15 pour sauter sur les chiffres du code
       final statusCode = int.tryParse(out.substring(sepIdx + 15).trim()) ?? 0;
       final body = out.substring(0, sepIdx);
       _noteSlow(false);
+      DebugLogger.log(url: url, headers: enriched, proxy: proxy?['http'],
+          statusCode: statusCode > 0 ? statusCode : null, responseBody: body);
       return (body.isEmpty ? null : body, statusCode > 0 ? statusCode : null);
     } catch (e) {
       _noteSlow(true);
@@ -1168,9 +1176,13 @@ class ScannerService {
       final body = response.data is String
           ? response.data as String
           : response.data?.toString();
+      DebugLogger.log(url: url, headers: headers,
+          statusCode: response.statusCode, responseBody: body);
       return (body, response.statusCode);
-    } catch (_) {
+    } catch (e) {
       _noteSlow(true);
+      DebugLogger.log(url: url, headers: headers,
+          statusCode: null, responseBody: '(exception: $e)');
       return (null, null);
     }
   }
@@ -1212,7 +1224,9 @@ class ScannerService {
             if (forceIpVersion == 6) '-6',
             '-w', r'\n__HTTP_CODE__:%{http_code}',
             for (final e in headers.entries) ...['-H', '${e.key}: ${e.value}'],
-            if (proxy?['http'] != null) ...['--proxy', proxy!['http']!],
+            // Convertit host:port:user:pass → http://user:pass@host:port, sinon
+            // curl rejette les proxies avec auth → no_response (bug sru.ac.th).
+            if (_proxyUrlForCurl(proxy?['http']) != null) ...['--proxy', _proxyUrlForCurl(proxy!['http'])!],
             url,
           ];
           final result = await Process.run('curl', args, runInShell: false)
@@ -1240,8 +1254,12 @@ class ScannerService {
               }
               final cookieToken = rawH.isNotEmpty ? _extractTokenFromHeaders(rawH) : null;
               final retryAfterSec = rawH.isNotEmpty ? _extractRetryAfter(rawH) : null;
+              DebugLogger.log(url: url, headers: headers, proxy: proxy?['http'],
+                  statusCode: sc > 0 ? sc : null, responseBody: fullContent);
               return (body.isEmpty ? null : body, sc > 0 ? sc : null, cookieToken, retryAfterSec);
             }
+            DebugLogger.log(url: url, headers: headers, proxy: proxy?['http'],
+                statusCode: null, responseBody: out.isEmpty ? null : out);
             return (null, null, null, null);
           }
         } catch (e) {
@@ -1275,8 +1293,12 @@ class ScannerService {
             .firstOrNull;
         if (raHeader != null) retryAfterSec = int.tryParse(raHeader.trim());
       } catch (_) {}
+      DebugLogger.log(url: url, headers: headers, proxy: proxy?['http'],
+          statusCode: res.statusCode, responseBody: res.text());
       return (res.text(), res.statusCode, cookieToken, retryAfterSec);
-    } catch (_) {
+    } catch (e) {
+      DebugLogger.log(url: url, headers: headers, proxy: proxy?['http'],
+          statusCode: null, responseBody: '(exception: $e)');
       return (null, null, null, null);
     }
   }
@@ -1353,31 +1375,88 @@ class ScannerService {
     return url;
   }
 
+  // Recherche la dernière occurrence de [needle] dans [hay] (octets).
+  int _lastIndexOfBytes(List<int> hay, List<int> needle) {
+    for (int i = hay.length - needle.length; i >= 0; i--) {
+      bool ok = true;
+      for (int j = 0; j < needle.length; j++) {
+        if (hay[i + j] != needle[j]) { ok = false; break; }
+      }
+      if (ok) return i;
+    }
+    return -1;
+  }
+
+  int _indexOfBytes(List<int> hay, List<int> needle) {
+    for (int i = 0; i <= hay.length - needle.length; i++) {
+      bool ok = true;
+      for (int j = 0; j < needle.length; j++) {
+        if (hay[i + j] != needle[j]) { ok = false; break; }
+      }
+      if (ok) return i;
+    }
+    return -1;
+  }
+
   Future<(String?, int?)> _runCurlImpersonate(String batPath, String url,
       Map<String, String> headers, {Map<String, String>? proxy, int timeoutSec = 10}) async {
-    // On capture body + code dans stdout via un marker unique en fin.
-    // Les headers de réponse sont inclus via -i pour pouvoir détecter CF-Ray
-    // (indice qu'on a vraiment atteint Cloudflare et pas un proxy intermédiaire).
+    // Convertit le format proxy (host:port, host:port:user:pass ou
+    // user:pass@host:port) en URL curl valide. SANS ça, curl rejette les proxies
+    // avec auth (4 parties) → no_response sur tous les MAC (bug uhq.monster).
+    final proxyUrl = _proxyUrlForCurl(proxy?['http']);
+    // -i inclut les headers (détection Server: cloudflare / CF-RAY).
+    // -w écrit le code HTTP à la fin (syntaxe simple %{http_code} : %header{}
+    // n'est pas supporté par ce curl-impersonate et cassait la sortie).
+    // On capture en OCTETS et on décompresse le gzip nous-mêmes en Dart : le
+    // --compressed du preset ne décompresse pas toujours (zstd/br), ce qui
+    // laissait le body JSON binaire → expiration illisible.
     final args = <String>[
       '-s', '-i', '-w', r'\n__HTTP_CODE__:%{http_code}',
       '--max-time', '$timeoutSec',
       for (final e in headers.entries) ...['-H', '${e.key}: ${e.value}'],
-      if (proxy?['http'] != null) ...['-x', proxy!['http']!],
+      if (proxyUrl != null) ...['-x', proxyUrl],
       url,
     ];
     try {
-      final r = await Process.run(batPath, args, runInShell: true)
+      final r = await Process.run(batPath, args, runInShell: true, stdoutEncoding: null)
           .timeout(Duration(seconds: timeoutSec + 4));
-      final out = r.stdout.toString();
-      final sepIdx = out.lastIndexOf('\n__HTTP_CODE__:');
-      if (sepIdx < 0) return (null, null);
-      final code = int.tryParse(out.substring(sepIdx + 15).trim()) ?? 0;
-      final full = out.substring(0, sepIdx);
-      // On RETOURNE LA FULL response (headers + body) pour que l'appelant
-      // puisse détecter les marqueurs Cloudflare (cf-ray) comme OvAin, et pas
-      // seulement chercher dans le body.
+      final bytes = (r.stdout as List<int>);
+      final marker = utf8.encode('\n__HTTP_CODE__:');
+      final idx = _lastIndexOfBytes(bytes, marker);
+      if (idx < 0) {
+        DebugLogger.log(url: url, headers: headers, proxy: proxy?['http'],
+            statusCode: null, responseBody: null);
+        return (null, null);
+      }
+      final code = int.tryParse(
+          utf8.decode(bytes.sublist(idx + marker.length), allowMalformed: true).trim()) ?? 0;
+      final responseBytes = bytes.sublist(0, idx);
+      // Séparer headers HTTP (texte) et body (peut être gzip)
+      final sep = _indexOfBytes(responseBytes, utf8.encode('\r\n\r\n'));
+      String headersStr = '';
+      List<int> bodyBytes = responseBytes;
+      if (sep >= 0) {
+        headersStr = utf8.decode(responseBytes.sublist(0, sep), allowMalformed: true);
+        bodyBytes = responseBytes.sublist(sep + 4);
+      }
+      // Décompresser le body si gzip (magic 1F 8B)
+      String bodyStr;
+      if (bodyBytes.length >= 2 && bodyBytes[0] == 0x1f && bodyBytes[1] == 0x8b) {
+        try {
+          bodyStr = utf8.decode(gzip.decode(bodyBytes), allowMalformed: true);
+        } catch (_) {
+          bodyStr = utf8.decode(bodyBytes, allowMalformed: true);
+        }
+      } else {
+        bodyStr = utf8.decode(bodyBytes, allowMalformed: true);
+      }
+      final full = '$headersStr\n$bodyStr';
+      DebugLogger.log(url: url, headers: headers, proxy: proxy?['http'],
+          statusCode: code > 0 ? code : null, responseBody: full);
       return (full.isEmpty ? null : full, code > 0 ? code : null);
-    } catch (_) {
+    } catch (e) {
+      DebugLogger.log(url: url, headers: headers, proxy: proxy?['http'],
+          statusCode: null, responseBody: '(exception: $e)');
       return (null, null);
     }
   }
@@ -1392,14 +1471,22 @@ class ScannerService {
     if (!_isValidStalkerMac(macC)) {
       return {'valid': false, 'reason': 'MAC non-Stalker', 'responseCode': 'FAIL'};
     }
-    String portal = server.trim().replaceAll(RegExp(r'/+$'), '');
-    if (!portal.endsWith('/c/portal.php') &&
-        !portal.endsWith('/portal.php') &&
-        !portal.endsWith('/server/load.php') &&
-        !portal.endsWith('/load.php')) {
-      portal = '$portal/c/portal.php';
+    final cleaned = server.trim().replaceAll(RegExp(r'/+$'), '');
+    // Si l'utilisateur a mis un endpoint explicite, on le respecte. Sinon on
+    // essaie plusieurs chemins jusqu'à en trouver un qui ne renvoie pas 404
+    // (certains portails utilisent /portal.php, d'autres /c/portal.php, etc.).
+    final List<String> endpoints;
+    if (cleaned.endsWith('/c/portal.php') || cleaned.endsWith('/portal.php') ||
+        cleaned.endsWith('/server/load.php') || cleaned.endsWith('/load.php')) {
+      endpoints = [cleaned];
+    } else {
+      endpoints = [
+        '$cleaned/c/portal.php',
+        '$cleaned/portal.php',
+        '$cleaned/stalker_portal/server/load.php',
+        '$cleaned/server/load.php',
+      ];
     }
-    final url = '$portal?type=account_info&action=get_main_info&JsHttpRequest=1-xml';
     final headers = <String, String>{
       'Authorization': 'Bearer $bearer',
       'Cookie': 'mac=$macC; stb_lang=en; timezone=Europe/Paris; debug=1; adid=',
@@ -1407,60 +1494,91 @@ class ScannerService {
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'Connection': 'keep-alive',
     };
-    try {
-      (String?, int?) response;
-      final cimpBat = CurlImpersonate.chrome124Path;
-      if (cimpBat != null) {
-        response = await _runCurlImpersonate(cimpBat, url, headers, proxy: proxy, timeoutSec: timeoutSec);
-      } else {
-        response = await _getWithCurl(url, headers, proxy: proxy)
-            .timeout(Duration(seconds: timeoutSec), onTimeout: () => (null, null));
-      }
-      final body = response.$1;
-      final status = response.$2;
-      final code = status ?? 0;
-      final bodyLow = (body ?? '').toLowerCase();
-      // "blocked" / "forbidden" dans body = portail qui bloque explicitement
-      // (mais NE PAS confondre avec le header HTTP "x-forbidden-…") → on
-      // cherche les formules anti-bot explicites
-      if (bodyLow.contains('access denied') ||
-          bodyLow.contains('attention required') ||
-          (bodyLow.contains('blocked') && !bodyLow.contains('cf-ray'))) {
-        return {'valid': false, 'responseCode': 'BAN', 'reason': 'blocked', 'httpStatus': code};
-      }
-      if (code == 403 || code == 429 || code == 503 || code == 520 || code == 521) {
-        return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'ban $code', 'httpStatus': code};
-      }
-      if (code == 404) {
-        return {'valid': false, 'responseCode': 'INVALID', 'reason': 'MAC inconnu', 'httpStatus': 404};
-      }
-      // Détection HIT laxiste style OvAin :
-      //   200 + ("js" dans body  OU  Cloudflare dans headers  OU  pas de proxy
-      //   et JSON apparemment valide). Un vrai HIT portail renvoie du JSON
-      //   {"js":{...}} MAIS certains proxies ou CF peuvent répondre 200 avec
-      //   headers cloudflare sans body JSON — à considérer comme HIT quand même
-      //   car on a atteint le portail.
-      if (code == 200 && body != null) {
-        final hasJs = body.contains('"js"');
-        final hasCf = bodyLow.contains('cf-ray:') || bodyLow.contains('server: cloudflare');
-        final looksJson = body.trimLeft().startsWith('{');
-        final isHit = hasJs || hasCf || (proxy == null && looksJson);
-        if (isHit) {
-          String? exp;
-          final expMatch = RegExp(r'"(?:phone|end_date|expire|expiration)"\s*:\s*"?([^",}]+)"?').firstMatch(body);
-          if (expMatch != null) exp = expMatch.group(1)?.trim();
-          return {
-            'valid': true, 'responseCode': '200', 'reason': 'account_info OK',
-            'type': 'mag', 'mac': macC, 'host': portal,
-            'exp': exp ?? 'inconnue',
-            'live_total': 0, 'vod_total': 0, 'series_total': 0,
-          };
+
+    Map<String, dynamic> last = {'valid': false, 'responseCode': 'FAIL', 'reason': 'no_endpoint'};
+    for (final portal in endpoints) {
+      final url = '$portal?type=account_info&action=get_main_info&JsHttpRequest=1-xml';
+      try {
+        (String?, int?) response;
+        final cimpBat = CurlImpersonate.chrome124Path;
+        if (cimpBat != null) {
+          response = await _runCurlImpersonate(cimpBat, url, headers, proxy: proxy, timeoutSec: timeoutSec);
+        } else {
+          response = await _getWithCurl(url, headers, proxy: proxy)
+              .timeout(Duration(seconds: timeoutSec), onTimeout: () => (null, null));
         }
+        final body = response.$1;
+        final status = response.$2;
+        final code = status ?? 0;
+        final bodyLow = (body ?? '').toLowerCase();
+
+        if (bodyLow.contains('access denied') ||
+            bodyLow.contains('attention required') ||
+            (bodyLow.contains('blocked') && !bodyLow.contains('cf-ray'))) {
+          return {'valid': false, 'responseCode': 'BAN', 'reason': 'blocked', 'httpStatus': code};
+        }
+        if (code == 403 || code == 429 || code == 503 || code == 520 || code == 521) {
+          return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'ban $code', 'httpStatus': code};
+        }
+        if (code == 404) {
+          // Mauvais endpoint pour ce serveur → on tente le suivant.
+          last = {'valid': false, 'responseCode': 'INVALID', 'reason': 'endpoint 404 ($portal)', 'httpStatus': 404};
+          continue;
+        }
+        // Détection HIT : un vrai compte renvoie du JSON Stalker {"js":{...}}.
+        // On NE se fie PLUS à la seule présence de Cloudflare (cf-ray /
+        // server: cloudflare) : un 404 ou un honeypot passe aussi par CF, ce
+        // qui créait des faux hits. Critère = le body contient vraiment "js"
+        // (ou un JSON ouvrant en l'absence de proxy, cas réseau direct).
+        if (code == 200 && body != null) {
+          // Isole la partie body (après les headers HTTP) pour ne pas matcher
+          // "js" dans un header par hasard.
+          final sepIdx = body.indexOf('\r\n\r\n');
+          final bodyOnly = sepIdx >= 0 ? body.substring(sepIdx + 4) : body;
+          final hasJs = bodyOnly.contains('"js"');
+          final looksJson = bodyOnly.trimLeft().startsWith('{');
+          final isHit = hasJs || (proxy == null && looksJson);
+          if (isHit) {
+            // Extraction robuste de l'expiration : on isole le JSON du body
+            // (le body contient headers HTTP + corps car -i), puis on utilise
+            // _extractExpiryFromJs (20+ champs : end_date, exp_date, phone=ts,
+            // tariff_expired_date… + sous-objets data/account/user/info).
+            String? exp;
+            try {
+              final jsonStart = bodyOnly.indexOf('{');
+              if (jsonStart >= 0) {
+                final jsonStr = bodyOnly.substring(jsonStart);
+                final data = jsonDecode(jsonStr);
+                if (data is Map) {
+                  final js = data['js'] ?? data;
+                  exp = _extractExpiryFromJs(js);
+                }
+              }
+            } catch (_) {}
+            // Fallback regex si le JSON n'a pas pu être parsé
+            if (exp == null || exp.isEmpty) {
+              final expMatch = RegExp(r'"(?:phone|end_date|expire|expiration|exp_date|tariff_expired_date)"\s*:\s*"?([^",}]+)"?').firstMatch(bodyOnly);
+              if (expMatch != null) {
+                final raw = expMatch.group(1)?.trim() ?? '';
+                if (raw.isNotEmpty && !_nullDates.contains(raw)) exp = _normalizeExpiry(raw);
+              }
+            }
+            return {
+              'valid': true, 'responseCode': '200', 'reason': 'account_info OK',
+              'type': 'mag', 'mac': macC, 'host': portal,
+              'exp': (exp != null && exp.isNotEmpty) ? exp : 'inconnue',
+              'live_total': 0, 'vod_total': 0, 'series_total': 0,
+            };
+          }
+        }
+        // Réponse exploitable mais pas un hit → on garde et on ne tente pas
+        // d'autres endpoints (ce chemin répond, inutile d'en chercher un autre).
+        return {'valid': false, 'responseCode': code.toString(), 'reason': 'no_js', 'httpStatus': code};
+      } catch (e) {
+        last = {'valid': false, 'responseCode': 'ERR', 'reason': e.toString().substring(0, 40 > e.toString().length ? e.toString().length : 40)};
       }
-      return {'valid': false, 'responseCode': code.toString(), 'reason': 'no_js', 'httpStatus': code};
-    } catch (e) {
-      return {'valid': false, 'responseCode': 'ERR', 'reason': e.toString().substring(0, 40 > e.toString().length ? e.toString().length : 40)};
     }
+    return last;
   }
 
   Future<Map<String, dynamic>> checkAccount(String server, String combo, String type, Map<String, String>? proxy, {String? portalEndpoint, String? forcedUaName}) async {
@@ -2132,14 +2250,13 @@ class ScannerService {
       return {'valid': false, 'reason': 'Handshake échoué — aucun token obtenu', 'responseCode': failCode};
     }
 
-    // ── Détection de tokens honeypot/sentinelle ──────────────────────────────
-    // Certains portails renvoient un faux token identique pour TOUS les MAC
-    // afin de faire croire que le handshake a réussi (ex: UDONTHAVEACCESS,
-    // NOACCESS, FORBIDDEN, FAKETOKEN). Ces "hits" sont vides et inutilisables.
-    if (_isSentinelToken(token) || _isRepeatedFakeToken(portalBase, token)) {
-      print('[SHAMMA] TOKEN HONEYPOT détecté pour $macDecode : $token');
-      return {'valid': false, 'reason': 'Token honeypot (portail piège)', 'responseCode': 'HONEYPOT'};
-    }
+    // ── Détection honeypot DÉSACTIVÉE (v6.7.71) ──────────────────────────────
+    // Comportement aligné sur OvAin : on accepte TOUS les tokens et on laisse
+    // le get_profile suivant décider. Un vrai honeypot renverra de toute façon
+    // une réponse sans `id`/`tariff`/`expire` à get_profile, donc le compte
+    // sera classé INVALID in fine — mais pas prématurément via "HONEYPOT".
+    // Les helpers _isSentinelToken / _isRepeatedFakeToken sont conservés au
+    // cas où on voudrait réactiver cette détection plus tard.
     _notePortalToken(portalBase, token);
 
     final stbHeaders = _getMagHeaders(hostEndpoint, serv,

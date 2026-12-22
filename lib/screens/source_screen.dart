@@ -113,6 +113,11 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
   bool _isAnalyzing = false;
   int _analysisGeneration = 0; // incrémenté pour annuler l'analyse en cours
   ServerInfo? _serverInfo;
+
+  // ── Proxy d'analyse ────────────────────────────────────────
+  // 'direct' | 'pool' | 'custom'
+  String _analysisProxyMode = 'direct';
+  String _analysisCustomProxy = '';
   final _scanner = ScannerService();
 
   // ── Favoris ───────────────────────────────────────────────
@@ -257,6 +262,185 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       setState(() => _nameCtrl.text = savedName);
     }
     ShammaSettings.apply(s);
+    final sp = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _analysisProxyMode = sp.getString('analysis_proxy_mode') ?? 'direct';
+      _analysisCustomProxy = sp.getString('analysis_proxy_custom') ?? '';
+    });
+  }
+
+  Future<void> _saveAnalysisProxyChoice() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString('analysis_proxy_mode', _analysisProxyMode);
+    await sp.setString('analysis_proxy_custom', _analysisCustomProxy);
+  }
+
+  Widget _buildAnalysisProxyChip() {
+    final (IconData icon, Color color, String label) = switch (_analysisProxyMode) {
+      'pool'   => (Icons.swap_horiz, Colors.lightBlueAccent, 'Pool'),
+      'custom' => (Icons.vpn_lock, Colors.amberAccent,
+                    _analysisCustomProxy.isEmpty ? 'Custom (vide)' : _analysisCustomProxy),
+      _        => (Icons.bolt, Colors.greenAccent, 'Direct'),
+    };
+    final poolSize = ProxyManager.shared?.enabled == true
+        ? ' • ${ProxyManager.shared!.total}'
+        : '';
+    return InkWell(
+      onTap: _showAnalysisProxyPicker,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+        ),
+        child: Row(children: [
+          Icon(icon, color: color, size: 16),
+          const SizedBox(width: 8),
+          Text('Analyse : ',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12)),
+          Flexible(
+            child: Text(
+              '$label${_analysisProxyMode == 'pool' ? poolSize : ''}',
+              style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const Spacer(),
+          Icon(Icons.edit, color: Colors.white.withValues(alpha: 0.4), size: 14),
+        ]),
+      ),
+    );
+  }
+
+  void _showAnalysisProxyPicker() {
+    final customCtrl = TextEditingController(text: _analysisCustomProxy);
+    String mode = _analysisProxyMode;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D0D1E),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final poolReady = ProxyManager.shared?.enabled == true;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                const Icon(Icons.swap_horiz, color: Colors.lightBlueAccent, size: 18),
+                const SizedBox(width: 8),
+                const Text('Proxy pour l\'analyse',
+                    style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
+                const Spacer(),
+                IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close, color: Colors.white54)),
+              ]),
+              const SizedBox(height: 4),
+              Text('Sélection active pour chaque "Analyser"',
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 12)),
+              const SizedBox(height: 14),
+              RadioListTile<String>(
+                value: 'direct',
+                groupValue: mode,
+                onChanged: (v) => setModal(() => mode = v!),
+                dense: true,
+                title: const Text('Direct (sans proxy)', style: TextStyle(color: Colors.white, fontSize: 14)),
+                subtitle: Text('Plus rapide. Échoue si le serveur bannit ton IP.',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11)),
+                activeColor: Colors.greenAccent,
+              ),
+              RadioListTile<String>(
+                value: 'pool',
+                groupValue: mode,
+                onChanged: poolReady ? (v) => setModal(() => mode = v!) : null,
+                dense: true,
+                title: Row(children: [
+                  const Text('Pool de proxies', style: TextStyle(color: Colors.white, fontSize: 14)),
+                  const SizedBox(width: 6),
+                  if (poolReady)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(color: Colors.lightBlue.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(4)),
+                      child: Text('${ProxyManager.shared!.total} actifs',
+                          style: const TextStyle(color: Colors.lightBlueAccent, fontSize: 10)),
+                    ),
+                ]),
+                subtitle: Text(
+                  poolReady
+                      ? 'Prend un proxy au hasard dans la file active.'
+                      : 'Charge d\'abord un pool depuis l\'onglet Proxies.',
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11),
+                ),
+                activeColor: Colors.lightBlueAccent,
+              ),
+              RadioListTile<String>(
+                value: 'custom',
+                groupValue: mode,
+                onChanged: (v) => setModal(() => mode = v!),
+                dense: true,
+                title: const Text('Proxy personnalisé', style: TextStyle(color: Colors.white, fontSize: 14)),
+                subtitle: Text('Formats : host:port, host:port:user:pass, user:pass@host:port',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11)),
+                activeColor: Colors.amberAccent,
+              ),
+              if (mode == 'custom') ...[
+                const SizedBox(height: 4),
+                TextField(
+                  controller: customCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText: '1.2.3.4:8080 ou user:pass@1.2.3.4:8080',
+                    hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 12),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.05),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    setState(() {
+                      _analysisProxyMode = mode;
+                      _analysisCustomProxy = customCtrl.text.trim();
+                    });
+                    _saveAnalysisProxyChoice();
+                    Navigator.pop(ctx);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Appliquer', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Retourne le proxy à utiliser pour l'analyse (null = direct).
+  /// 'pool' prend un proxy du ProxyManager, 'custom' = saisi par l'utilisateur.
+  String? _resolveAnalysisProxy() {
+    if (_analysisProxyMode == 'direct') return null;
+    if (_analysisProxyMode == 'custom') {
+      final c = _analysisCustomProxy.trim();
+      return c.isEmpty ? null : c;
+    }
+    // pool
+    final pool = ProxyManager.shared;
+    if (pool == null || !pool.enabled) return null;
+    final m = pool.getProxy();
+    return m?['http'];
   }
 
   void _showKnownServers() {
@@ -591,9 +775,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     ServerInfoService.invalidateCache(url); // toujours forcer un résultat frais
     final gen = ++_analysisGeneration;
     setState(() { _isAnalyzing = true; _serverInfo = null; });
+    final forcedProxy = _resolveAnalysisProxy();
     try {
       // Timeout global 20 s : évite les serveurs qui bloquent indéfiniment
-      final info = await ServerInfoService.analyze(url)
+      final info = await ServerInfoService.analyze(url, forceProxy: forcedProxy)
           .timeout(const Duration(seconds: 20));
       if (!mounted || _analysisGeneration != gen) return;
       setState(() { _serverInfo = info; _isAnalyzing = false; });
@@ -985,10 +1170,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         ),
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: EdgeInsets.symmetric(
-                horizontal: ((MediaQuery.sizeOf(context).width - 720) / 2)
+            padding: EdgeInsets.only(
+                left: ((MediaQuery.sizeOf(context).width - 720) / 2)
                     .clamp(16.0, double.infinity),
-                vertical: 16,
+                right: ((MediaQuery.sizeOf(context).width - 720) / 2)
+                    .clamp(16.0, double.infinity),
+                top: 16,
+                bottom: 80.0,
               ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1339,6 +1527,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                           ),
                         ]),
                         const SizedBox(height: 12),
+
+                        // Chip de choix du proxy pour l'analyse
+                        _buildAnalysisProxyChip(),
+                        const SizedBox(height: 8),
 
                         // Boutons Analyser / Valider
                         Row(children: [

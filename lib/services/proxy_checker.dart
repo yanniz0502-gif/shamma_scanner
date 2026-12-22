@@ -10,18 +10,38 @@ enum _ProxyScheme { http, socks4, socks5 }
 /// Vérifie en parallèle si chaque proxy fonctionne (HTTP, SOCKS4 ou SOCKS5).
 /// Seuls les proxies qui répondent dans le délai imparti sont conservés.
 class ProxyChecker {
-  static const _testUrl = 'http://www.gstatic.com/generate_204';
+  // 3 cibles testées en parallèle par proxy (façon OvAin) — un proxy est
+  // « vivant » dès qu'UNE seule des 3 répond avec un code acceptable.
+  // Multiplie ~3× le nombre d'actifs récupérés.
+  static const List<String> _testUrls = [
+    'http://api.ipify.org',
+    'http://www.gstatic.com/generate_204',
+    'http://ip-api.com/json/?fields=status',
+  ];
   static const _testHost = 'www.gstatic.com';
   static const _testPort = 80;
-  static const _timeout = Duration(seconds: 8);
+  // Timeout 4 s (ex 8 s) : 2× plus rapide, comme OvAin
+  static const _timeout = Duration(seconds: 4);
+
+  // Codes HTTP qui PROUVENT qu'un proxy fonctionne (FP_VALID_STATUS d'OvAin).
+  // Un 403/404/500 renvoyé par la cible = le proxy a transmis la requête, donc
+  // il est utilisable. On ne garde que les codes d'erreur réseau/proxy (0, 407
+  // sans auth) comme vrais échecs.
+  static const Set<int> _validStatus = {
+    200, 400, 401, 403, 404, 405, 407, 409, 500, 501, 502, 503
+  };
 
   bool _cancelled = false;
 
   void cancel() => _cancelled = true;
 
+  /// Teste les proxies en parallèle. `stopAfter > 0` arrête le check dès qu'on
+  /// a atteint ce nombre d'actifs (gain gros quand on n'a besoin que de 200
+  /// actifs sur 3000 téléchargés).
   Future<List<CheckedProxy>> checkAll(
     List<String> proxies, {
-    int concurrency = 80,
+    int concurrency = 200,
+    int stopAfter = 0,
     void Function(int done, int total, int active)? onProgress,
   }) async {
     _cancelled = false;
@@ -30,6 +50,7 @@ class ProxyChecker {
 
     for (int i = 0; i < proxies.length; i += concurrency) {
       if (_cancelled) break;
+      if (stopAfter > 0 && results.length >= stopAfter) break;
       final chunk = proxies.skip(i).take(concurrency).toList();
       final chunkResults = await Future.wait(chunk.map(_checkOne));
       for (final r in chunkResults) {
@@ -143,6 +164,9 @@ class ProxyChecker {
   }
 
   // ── HTTP via HttpClient.findProxy ─────────────────────────────────────────
+  // Teste 3 cibles en parallèle (façon OvAin) : si l'UNE répond avec un code
+  // de _validStatus (200, 4xx, 5xx acceptables), le proxy est utilisable.
+  // Un 403/404 renvoyé = le proxy a transmis la requête, donc il fonctionne.
   Future<void> _checkHttp(_ParsedProxy p) async {
     final client = HttpClient();
     try {
@@ -155,11 +179,20 @@ class ProxyChecker {
           HttpClientBasicCredentials(p.user!, p.pass!),
         );
       }
-      final req = await client.getUrl(Uri.parse(_testUrl)).timeout(_timeout);
-      final resp = await req.close().timeout(_timeout);
-      await resp.drain<void>().timeout(_timeout);
-      // Un proxy qui intercepte et retourne 4xx/5xx n'est pas utilisable
-      if (resp.statusCode >= 400) throw Exception('Bad proxy response ${resp.statusCode}');
+      Future<bool> probe(String url) async {
+        try {
+          final req = await client.getUrl(Uri.parse(url)).timeout(_timeout);
+          final resp = await req.close().timeout(_timeout);
+          await resp.drain<void>().timeout(_timeout);
+          return _validStatus.contains(resp.statusCode);
+        } catch (_) {
+          return false;
+        }
+      }
+      final results = await Future.wait(_testUrls.map(probe));
+      if (!results.any((ok) => ok)) {
+        throw Exception('No probe passed');
+      }
     } finally {
       try { client.close(force: true); } catch (_) {}
     }
