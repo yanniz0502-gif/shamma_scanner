@@ -819,6 +819,14 @@ class ServerInfoService {
       recommendedThreads = 0;
     }
 
+    // Reverse-proxy mal configuré (ex: CodePush renvoyant "login again")
+    // Observé sur 2.900900.me : 9 réponses 401 avec "code-push-standalone".
+    // Signale à l'utilisateur que le serveur n'est probablement plus un portail
+    // IPTV, ou qu'il est intercepté par un backend tiers qui pollue les scans.
+    if (_isReverseProxyMisconfigured(homepageBody)) {
+      scanTips.add('🔄 Reverse-proxy tiers détecté sur ce serveur — probablement recyclé, le scan sera très incertain');
+    }
+
     // Serveur sur VPN/datacenter souvent plus agressif sur les bans
     if (isHosting) {
       scanTips.add('☁ Datacenter — ban IP rapide possible, proxys recommandés');
@@ -1137,6 +1145,27 @@ class ServerInfoService {
     for (final m in markers) {
       if (body.contains(m)) hits++;
       if (hits >= 2) return true;
+    }
+    return false;
+  }
+
+  /// Détecte un body qui trahit un reverse-proxy mal configuré devant le
+  /// portail (ex: Microsoft CodePush renvoyant "code-push-standalone login
+  /// again" au lieu de la réponse Stalker). C'est souvent le signe que le
+  /// portail n'est plus en service ou que le serveur a été recyclé pour autre
+  /// chose. Observé sur 2.900900.me qui retourne ce message sur 9 req/50.
+  static bool _isReverseProxyMisconfigured(String body) {
+    if (body.isEmpty) return false;
+    const signatures = [
+      'code-push-standalone',
+      'Service Unavailable - Zero',
+      'Microsoft Azure',
+      'App Service - Welcome',
+      'Default Backend - 404',
+      'Welcome to nginx', // reverse proxy nginx par défaut
+    ];
+    for (final s in signatures) {
+      if (body.contains(s)) return true;
     }
     return false;
   }

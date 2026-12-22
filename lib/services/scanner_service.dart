@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_curl/flutter_curl.dart' hide Response;
 import 'curl_impersonate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'proxy_manager.dart';
 import 'honeypot_service.dart';
 import 'debug_logger.dart';
 
@@ -2197,6 +2198,12 @@ class ScannerService {
             }
           } else if (statusCode == 200 && body != null && _isDebugDumpResponse(body)) {
             print('[SHAMMA] FAKE handshake (debug dump) @ $endpoint — ignoré');
+            // Blacklist immédiate du proxy coupable : il pollue tout le scan
+            final badProxy = proxy?['http'];
+            if (badProxy != null && badProxy.isNotEmpty) {
+              ProxyManager.shared?.reportFakeResponse(badProxy);
+              print('[SHAMMA] proxy $badProxy blacklisté (debug dump systématique)');
+            }
           }
         } catch (_) {
           break;

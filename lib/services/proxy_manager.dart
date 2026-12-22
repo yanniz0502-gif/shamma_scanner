@@ -150,6 +150,19 @@ class ProxyManager {
     _cooldowns[proxy] = DateTime.now().add(Duration(seconds: delaySec));
   }
 
+  /// Signale un proxy qui a produit une fausse réponse (debug dump PHP,
+  /// reverse-proxy mal configuré, body trompeur). Blacklist immédiate car ces
+  /// proxies pollue les résultats et font croire à des faux positifs.
+  /// Observé : 3.21.247.154 (AWS) renvoyait print_r($_SERVER) sur /c/portal.php.
+  void reportFakeResponse(String proxy) {
+    if (proxy.isEmpty || !_proxies.contains(proxy)) return;
+    // 1 seule fausse réponse suffit — c'est un comportement systématique, pas
+    // ponctuel : le proxy sera toujours faux et contaminera les futurs scans.
+    _blacklist.add(proxy);
+    _consecutiveFails[proxy] = _maxConsecFails;
+    _failCounts[proxy] = _maxFails;
+  }
+
   int? latencyOf(String proxy) => _latencies[proxy];
 
   /// Supprime les proxies dont la latence dépasse [maxMs].
