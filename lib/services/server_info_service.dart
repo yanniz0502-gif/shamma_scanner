@@ -1093,12 +1093,15 @@ class ServerInfoService {
             ]);
             for (final r in handshakes) {
               // Preuve d'un vrai portail Stalker :
-              // - 200 + token/js dans le body (cas standard)
+              // - 200 + token/js/random dans le body (cas standard JSON)
               // - 512 (erreur Stalker type "Connection failed") → portail vivant
-              // - body JSON avec clés "js" / "error" propres à Stalker
+              // Rejet des "debug dumps" (serveurs qui print_r($_SERVER) au lieu
+              // de traiter le handshake) : observé sur 2.900900.me où plusieurs
+              // chemins renvoient REMOTE_ADDR = ... au lieu du vrai JSON.
               if ((r.statusCode == 200 || r.statusCode == 512) &&
+                  !_isDebugDumpBody(r.body) &&
                   (r.body.contains('"token"') || r.body.contains('"js"') ||
-                   r.body.contains('"random"') || r.body.contains('handshake'))) {
+                   r.body.contains('"random"'))) {
                 return path;
               }
             }
@@ -1112,6 +1115,30 @@ class ServerInfoService {
     }
 
     return (path: '', version: '');
+  }
+
+  /// Détecte un body "debug dump PHP" (print_r($_SERVER)) renvoyé par des
+  /// serveurs en mode diagnostic / honeypots au lieu du vrai handshake Stalker.
+  /// Observé sur 2.900900.me : certains chemins renvoient REMOTE_ADDR=... avec
+  /// code 200, trompant la détection naïve. Ces bodies ne sont PAS du JSON.
+  static bool _isDebugDumpBody(String body) {
+    if (body.isEmpty) return false;
+    final trimmed = body.trimLeft();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return false;
+    const markers = [
+      'REMOTE_ADDR =',
+      'REMOTE_PORT =',
+      'REQUEST_METHOD =',
+      'REQUEST_URI =',
+      'HTTP_HOST =',
+      'HTTP_USER-AGENT =',
+    ];
+    int hits = 0;
+    for (final m in markers) {
+      if (body.contains(m)) hits++;
+      if (hits >= 2) return true;
+    }
+    return false;
   }
 
   static String _normalize(String raw) {

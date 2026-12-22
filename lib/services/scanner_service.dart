@@ -1197,6 +1197,46 @@ class ScannerService {
     return m?.group(1);
   }
 
+  /// Détecte les faux handshakes "debug dump PHP" où le serveur retourne
+  /// print_r($_SERVER) au lieu du vrai JSON Stalker.
+  /// Cas typique : honeypot ou serveur en maintenance qui dump ses variables
+  /// REMOTE_ADDR/HTTP_HOST/REQUEST_URI... avec un code 200 trompeur.
+  /// Observé sur 2.900900.me : /c/portal.php retourne du debug, seul
+  /// /portal.php renvoie un vrai {"js":{"token":"..."}}.
+  bool _isDebugDumpResponse(String body) {
+    if (body.isEmpty) return false;
+    // Un vrai handshake Stalker commence quasi-toujours par {"js" ou {"token"
+    // et contient du JSON. Un debug dump commence par REMOTE_ADDR / HTTP_HOST /
+    // REQUEST_URI / REQUEST_METHOD au début de ligne (format print_r).
+    final trimmed = body.trimLeft();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return false;
+    // Signatures fortes d'un debug dump PHP
+    final markers = [
+      'REMOTE_ADDR =',
+      'REMOTE_PORT =',
+      'REQUEST_METHOD =',
+      'REQUEST_URI =',
+      'REQUEST_TIME =',
+      'HTTP_HOST =',
+      'HTTP_USER-AGENT =',
+    ];
+    int hits = 0;
+    for (final m in markers) {
+      if (body.contains(m)) hits++;
+      if (hits >= 2) return true; // 2 marqueurs confirmés = debug dump
+    }
+    return false;
+  }
+
+  /// Extrait le token depuis le body d'un handshake Stalker, en rejetant
+  /// explicitement les réponses "debug dump" qui simulent un 200 OK sans
+  /// retourner de vrai JSON. Utilise la regex "token":"..." classique.
+  String? _extractTokenFromBody(String body) {
+    if (_isDebugDumpResponse(body)) return null;
+    final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
+    return m?.group(1);
+  }
+
   /// Extrait la valeur du header Retry-After (en secondes).
   /// V5.2.6 respecte ce header avec un cap à 15 s.
   int? _extractRetryAfter(String rawHeaders) {
@@ -2054,11 +2094,10 @@ class ScannerService {
           try {
             final (body, statusCode, cookieToken, retryAfterSec) = await _handshakeGet(url, hdrs, proxy: proxy);
             print('[SHAMMA] [batch] handshake ${firstMethod['name']} @ $ep -> $statusCode');
-            if (statusCode == 200 && body != null) {
+            if (statusCode == 200 && body != null && !_isDebugDumpResponse(body)) {
               String? t;
               try { t = jsonDecode(body)['js']?['token']?.toString(); } catch (_) {
-                final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-                if (m != null) t = m.group(1);
+                t = _extractTokenFromBody(body);
               }
               t ??= cookieToken; // fallback: token depuis Set-Cookie header
               if (t != null && t != 'null' && t.isNotEmpty) {
@@ -2139,13 +2178,12 @@ class ScannerService {
             break;
           }
 
-          if (statusCode == 200 && body != null) {
+          if (statusCode == 200 && body != null && !_isDebugDumpResponse(body)) {
             try {
               final data = jsonDecode(body);
               token = data['js']?['token']?.toString();
             } catch (_) {
-              final match = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-              if (match != null) token = match.group(1);
+              token = _extractTokenFromBody(body);
             }
             token ??= cookieToken; // fallback: token depuis Set-Cookie header
 
@@ -2157,6 +2195,8 @@ class ScannerService {
               print('[SHAMMA] TOKEN OK via ${method['name']} @ $endpoint');
               break;
             }
+          } else if (statusCode == 200 && body != null && _isDebugDumpResponse(body)) {
+            print('[SHAMMA] FAKE handshake (debug dump) @ $endpoint — ignoré');
           }
         } catch (_) {
           break;
@@ -2181,11 +2221,10 @@ class ScannerService {
           final (body, sc, cookieToken, retryAfterSec262) = await _handshakeGet(hsUrl262, hdrs262, proxy: proxy);
           print('[SHAMMA] [ph=262] handshake @ $endpoint -> $sc');
           if (sc != null && sc > 0) _lastHandshakeCode = sc;
-          if (sc == 200 && body != null) {
+          if (sc == 200 && body != null && !_isDebugDumpResponse(body)) {
             String? t;
             try { t = jsonDecode(body)['js']?['token']?.toString(); } catch (_) {
-              final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-              if (m != null) t = m.group(1);
+              t = _extractTokenFromBody(body);
             }
             t ??= cookieToken; // fallback: token depuis Set-Cookie header
             if (t != null && t != 'null' && t.isNotEmpty) {
@@ -2215,11 +2254,10 @@ class ScannerService {
           final (body, sc, cookieToken, retryAfterSec4) = await _handshakeGet(hsSnUrl, hdrs, proxy: proxy);
           print('[SHAMMA] [sn=] handshake @ $endpoint -> $sc');
           if (sc != null && sc > 0) _lastHandshakeCode = sc;
-          if (sc == 200 && body != null) {
+          if (sc == 200 && body != null && !_isDebugDumpResponse(body)) {
             String? t;
             try { t = jsonDecode(body)['js']?['token']?.toString(); } catch (_) {
-              final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-              if (m != null) t = m.group(1);
+              t = _extractTokenFromBody(body);
             }
             t ??= cookieToken;
             if (t != null && t != 'null' && t.isNotEmpty) {
@@ -3052,8 +3090,8 @@ class ScannerService {
           proxy: null);
       if (st == 404) continue;
       if (st == 200 && body != null) {
-        final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-        if (m != null) { token = m.group(1); host = ep; break; }
+        final tk = _extractTokenFromBody(body);
+        if (tk != null) { token = tk; host = ep; break; }
       }
     }
     if (token == null || token.isEmpty) {
@@ -3244,8 +3282,8 @@ class ScannerService {
           proxy: null);
       if (st == 404) continue;
       if (st == 200 && body != null) {
-        final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-        if (m != null) { token = m.group(1); host = ep; break; }
+        final tk = _extractTokenFromBody(body);
+        if (tk != null) { token = tk; host = ep; break; }
       }
     }
     if (token == null || token.isEmpty) {
@@ -3608,8 +3646,8 @@ class ScannerService {
               hsUrl, _getMagHeaders(ep, serv, _magUa, mac, ids['adid']!, ''),
               proxy: null);
           if (st == 200 && body != null) {
-            final m = RegExp(r'"token"\s*:\s*"([^"]+)"').firstMatch(body);
-            if (m != null) { freshToken = m.group(1)!; freshHost = ep; break; }
+            final tk = _extractTokenFromBody(body);
+            if (tk != null) { freshToken = tk; freshHost = ep; break; }
           }
         }
         if (freshToken != null && freshToken.isNotEmpty) {
