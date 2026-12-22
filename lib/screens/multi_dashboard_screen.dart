@@ -8,6 +8,7 @@ import 'package:executor/executor.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/scanner_service.dart';
+import '../services/scan_foreground_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
@@ -112,6 +113,10 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
   Future<void> _startScan() async {
     setState(() { _isScanning = true; _startTime = DateTime.now(); });
     try { WakelockPlus.enable(); } catch (_) {}
+    ScanForegroundService.start(
+      title: 'Multi-scan (${widget.servers.length} serveurs)',
+      body: 'Shamma continue en arrière-plan',
+    );
 
     // ① Priorité combos FR/BE — tester les identifiants localisés d'abord
     var orderedCombos = ScannerService.prioritizeCombos(widget.combos);
@@ -150,6 +155,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
     if (orderedServers.isEmpty) {
       setState(() => _isScanning = false);
       try { WakelockPlus.disable(); } catch (_) {}
+      ScanForegroundService.stop();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Tous les serveurs sont des honeypots — scan annulé'),
                        backgroundColor: Colors.redAccent));
@@ -319,6 +325,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
     await executor.join(withWaiting: true);
     timer.cancel();
     try { WakelockPlus.disable(); } catch (_) {}
+    ScanForegroundService.stop();
     if (mounted) setState(() => _isScanning = false);
     NotificationService.notifyScanDone(hits: _totalHits, tested: _totalTested, server: '${widget.servers.length} serveurs');
   }

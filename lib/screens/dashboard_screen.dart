@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:executor/executor.dart';
 import '../services/scanner_service.dart';
+import '../services/scan_foreground_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
@@ -855,6 +856,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   void _stopScan() {
     setState(() { _isScanning = false; _isPaused = false; });
     try { WakelockPlus.disable(); } catch (_) {}
+    unawaited(ScanForegroundService.stop());
     // On garde le checkpoint : l'utilisateur pourra reprendre plus tard.
   }
 
@@ -883,6 +885,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
     setState(() => _isScanning = true);
     try { WakelockPlus.enable(); } catch (_) {} // empêche la veille CPU pendant le scan
+    unawaited(ScanForegroundService.start(
+      title: 'Scan ${widget.server}',
+      body: 'Shamma continue en arrière-plan',
+    ));
 
     // prioritizeCombos en isolate : évite le freeze UI sur 1M+ combos
     final orderedCombos = await compute(ScannerService.prioritizeCombos, widget.combos);
@@ -1177,6 +1183,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     await executor.join(withWaiting: true);
     timer.cancel();
     try { WakelockPlus.disable(); } catch (_) {} // relâche le CPU une fois le scan terminé
+    unawaited(ScanForegroundService.stop());
     if (mounted) setState(() => _isScanning = false);
     await ScanCheckpointService.clear();
     NotificationService.notifyScanDone(hits: _hits, tested: _tested, server: widget.server);
