@@ -250,12 +250,13 @@ class ServerInfoService {
     final proxyClient = _buildProxyClient(forceProxy);
     final http.Client client = proxyClient ?? http.Client();
 
-    final uri = Uri.parse(serverUrl);
-    final host = uri.host;
+    try {
+      final uri = Uri.parse(serverUrl);
+      final host = uri.host;
 
-    // URLScan.io + redirects lancés en parallèle dès le départ
-    final urlscanFuture = _fetchUrlScanUas(host);
-    final redirectFuture = followRedirects(serverUrl);
+      // URLScan.io + redirects lancés en parallèle dès le départ
+      final urlscanFuture = _fetchUrlScanUas(host);
+      final redirectFuture = followRedirects(serverUrl);
 
     // ── 1. Résolution IP ─────────────────────────────────────
     String ip = host;
@@ -887,13 +888,15 @@ class ServerInfoService {
       reachedViaProxy: reachedViaProxy,
       proxyUsed: proxyUsed,
     );
-    // Stocker en cache 1 heure (sauf analyse via proxy forcé)
-    if (forceProxy == null || forceProxy.isEmpty) {
-      _cache[serverUrl] = result;
-      _cacheExpiry[serverUrl] = DateTime.now().add(const Duration(hours: 1));
+      // Stocker en cache 1 heure (sauf analyse via proxy forcé)
+      if (forceProxy == null || forceProxy.isEmpty) {
+        _cache[serverUrl] = result;
+        _cacheExpiry[serverUrl] = DateTime.now().add(const Duration(hours: 1));
+      }
+      return result;
+    } finally {
+      if (proxyClient != null) proxyClient.close();
     }
-    if (proxyClient != null) proxyClient.close();
-    return result;
   }
 
   /// Sonde HEAD via curl avec un proxy HTTP/SOCKS. Retourne le code HTTP
