@@ -312,6 +312,19 @@ class ServerInfoService {
       httpStatus     = headRes.statusCode;
       serverSoftware = headRes.headers['server'] ?? '?';
       if (proxyClient != null) { reachedViaProxy = true; proxyUsed = forceProxy; }
+      // Certains fronts CDN/reverse-proxy (ex. "CDN PROXY SERVICE") rejettent
+      // la méthode HEAD avec 502/503/504/405/501 alors que GET fonctionne
+      // parfaitement. On retente en GET pour obtenir le vrai code racine.
+      if (httpStatus == 405 || httpStatus == 501 ||
+          httpStatus == 502 || httpStatus == 503 || httpStatus == 504) {
+        try {
+          final getRes = await client
+              .get(Uri.parse(serverUrl), headers: _kBrowserHeaders)
+              .timeout(_timeout);
+          httpStatus     = getRes.statusCode;
+          serverSoftware = getRes.headers['server'] ?? serverSoftware;
+        } catch (_) {}
+      }
     } catch (_) {
       // HEAD échoue → GET sur la racine
       try {

@@ -279,7 +279,12 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
     final code = info.httpStatus;
     final hasPortal = info.detectedType == 'mag' || info.detectedType == 'xtream' ||
                       info.detectedPortalPath.isNotEmpty || info.panelSoftware.isNotEmpty;
-    if (code == 0 || code == -1) {
+    // Portail détecté = vérité terrain : ACTIF même si la racine renvoie
+    // 401/403/404/5xx (fréquent derrière un front CDN ou sur Ministra).
+    if (hasPortal) {
+      statusLabel = info.latencyMs > 3000 ? 'ACTIF (LENT)' : 'ACTIF';
+      statusColor = info.latencyMs > 3000 ? Colors.yellowAccent : Colors.greenAccent;
+    } else if (code == 0 || code == -1) {
       statusLabel = 'INACTIF'; statusColor = Colors.redAccent;
     } else if (code == 401 || code == 403 || code == 407) {
       statusLabel = 'BLOQUÉ'; statusColor = Colors.orange;
@@ -287,9 +292,6 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
       statusLabel = 'RATE-LIMIT'; statusColor = Colors.amber;
     } else if (code >= 500) {
       statusLabel = 'ERREUR'; statusColor = Colors.redAccent;
-    } else if (hasPortal) {
-      statusLabel = info.latencyMs > 3000 ? 'ACTIF (LENT)' : 'ACTIF';
-      statusColor = info.latencyMs > 3000 ? Colors.yellowAccent : Colors.greenAccent;
     } else {
       statusLabel = 'INCERTAIN'; statusColor = Colors.white54;
     }

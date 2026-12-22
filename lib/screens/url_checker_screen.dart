@@ -704,7 +704,27 @@ class _ResultCardState extends State<_ResultCard> {
     IconData icon;
     Color color;
 
-    if (code == 0 || code == -1) {
+    // Un portail IPTV détecté (version.js/xpcom trouvés, handshake, panel…) est
+    // la vérité terrain : si la détection a réussi, le serveur EST joignable et
+    // vivant, même si la racine "/" renvoie 401/403/404/5xx — beaucoup de
+    // portails (fronts CDN "CDN PROXY SERVICE", Ministra, etc.) renvoient
+    // volontairement une erreur sur "/" tout en servant /c/ et le handshake.
+    // Cette branche passe donc AVANT les verdicts basés sur le code racine.
+    final hasPortal = info.detectedType == 'mag' || info.detectedType == 'xtream' ||
+                      info.detectedPortalPath.isNotEmpty || info.panelSoftware.isNotEmpty;
+    if (hasPortal) {
+      final slow = lat > 3000;
+      label = slow ? 'ACTIF (LENT)' : 'ACTIF';
+      final typeStr = info.detectedType == 'unknown' ? 'IPTV' : info.detectedType.toUpperCase();
+      final rootNote = (code >= 400 || code <= 0)
+          ? ' (racine HTTP ${code <= 0 ? '—' : code}, normal pour un portail)'
+          : '';
+      subtitle = slow
+          ? 'Portail $typeStr vivant mais lent (${lat}ms) — scan long$rootNote'
+          : 'Portail $typeStr vivant, prêt à scanner$rootNote';
+      icon = slow ? Icons.speed : Icons.check_circle;
+      color = slow ? Colors.yellowAccent : Colors.greenAccent;
+    } else if (code == 0 || code == -1) {
       label = 'INACTIF';
       subtitle = 'Aucune réponse (timeout) — serveur hors ligne ou IP bloquée';
       icon = Icons.cloud_off;
@@ -724,7 +744,7 @@ class _ResultCardState extends State<_ResultCard> {
       subtitle = 'Erreur serveur HTTP $code';
       icon = Icons.error;
       color = Colors.redAccent;
-    } else if (code == 404 && info.detectedPortalPath.isEmpty && info.detectedType == 'unknown') {
+    } else if (code == 404) {
       label = 'INACTIF';
       subtitle = 'Page inexistante (404) et aucun portail IPTV détecté';
       icon = Icons.help_outline;
@@ -734,12 +754,6 @@ class _ResultCardState extends State<_ResultCard> {
       subtitle = 'Répond mais très lent (${lat}ms). Scan sera très long.';
       icon = Icons.speed;
       color = Colors.yellowAccent;
-    } else if (info.detectedType == 'mag' || info.detectedType == 'xtream' ||
-               info.detectedPortalPath.isNotEmpty || info.panelSoftware.isNotEmpty) {
-      label = 'ACTIF';
-      subtitle = 'Portail ${info.detectedType.toUpperCase()} vivant, prêt à scanner';
-      icon = Icons.check_circle;
-      color = Colors.greenAccent;
     } else {
       label = 'INCERTAIN';
       subtitle = 'Répond (HTTP $code) mais aucun protocole IPTV reconnu';
