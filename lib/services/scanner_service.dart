@@ -41,6 +41,34 @@ class ScannerService {
   /// Si true : rotation d'UA + cooldown sur erreur 429/403.
   static bool antiBanEnabled = true;
 
+  // ── Délai inter-MAC configurable ────────────────────────────────────────────
+  /// Pause fixe (ms) entre chaque MAC testé (0 = désactivé). S'ajoute au jitter
+  /// stealth. Équivalent de l'option « Inter-MAC delay » des scanners concurrents.
+  static int interMacDelayMs = 0;
+
+  // ── Cap thermique anti-surchauffe (Android) ─────────────────────────────────
+  /// Si true : ralentit le scan quand l'appareil chauffe (cooldown injecté entre
+  /// les MAC) pour éviter la surchauffe sur les longs scans (téléphone/tablette).
+  static bool thermalCapEnabled = true;
+  /// Dernière température batterie lue (°C, 0 = inconnue / desktop).
+  static double lastBatteryTempC = 0;
+  /// Cooldown thermique courant injecté entre les MAC (ms).
+  static int thermalCooldownMs = 0;
+  /// Recalcule le cooldown thermique à partir d'une température batterie (°C).
+  static void updateThermal(double tempC) {
+    lastBatteryTempC = tempC;
+    if (!thermalCapEnabled || tempC <= 0) { thermalCooldownMs = 0; return; }
+    if (tempC >= 45) {
+      thermalCooldownMs = 1500;
+    } else if (tempC >= 42) {
+      thermalCooldownMs = 700;
+    } else if (tempC >= 40) {
+      thermalCooldownMs = 300;
+    } else {
+      thermalCooldownMs = 0;
+    }
+  }
+
   // ── Boost Mode ───────────────────────────────────────────────────────────
   /// Preset agressif : threads élevés, timeout court, sans stealth/antiban.
   static bool boostMode = false;

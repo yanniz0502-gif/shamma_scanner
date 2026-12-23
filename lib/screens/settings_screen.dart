@@ -21,6 +21,8 @@ class ShammaSettings {
   static const kProxyProto = 'shamma_proxy_protocol';
   static const kExtreme    = 'shamma_extreme_mode';
   static const kIpVersion  = 'shamma_force_ip_version'; // 'auto' | 'v4' | 'v6'
+  static const kInterMac   = 'shamma_inter_mac_delay_ms'; // pause fixe entre MAC
+  static const kThermal    = 'shamma_thermal_cap';         // cap anti-surchauffe
 
   static Future<Map<String, dynamic>> load() async {
     final p = await SharedPreferences.getInstance();
@@ -36,6 +38,8 @@ class ShammaSettings {
       kProxyProto: p.getString(kProxyProto) ?? 'auto',
       kExtreme:    p.getBool(kExtreme)   ?? false,
       kIpVersion:  p.getString(kIpVersion) ?? 'auto',
+      kInterMac:   p.getInt(kInterMac)   ?? 0,
+      kThermal:    p.getBool(kThermal)   ?? true,
     };
   }
 
@@ -52,6 +56,8 @@ class ShammaSettings {
     await p.setString(kProxyProto, s[kProxyProto]);
     if (s.containsKey(kExtreme)) await p.setBool(kExtreme, s[kExtreme]);
     if (s.containsKey(kIpVersion)) await p.setString(kIpVersion, s[kIpVersion]);
+    if (s.containsKey(kInterMac)) await p.setInt(kInterMac, s[kInterMac]);
+    if (s.containsKey(kThermal)) await p.setBool(kThermal, s[kThermal]);
   }
 
   // Applique les valeurs aux statics ScannerService
@@ -67,6 +73,8 @@ class ShammaSettings {
     ScannerService.globalForceIpVersion =
         (s[kIpVersion] == 'v4') ? 4 :
         (s[kIpVersion] == 'v6') ? 6 : null;
+    if (s.containsKey(kInterMac)) ScannerService.interMacDelayMs = s[kInterMac];
+    if (s.containsKey(kThermal)) ScannerService.thermalCapEnabled = s[kThermal];
   }
 }
 
@@ -94,6 +102,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool   _antiBan    = true;
   String _proxyProto = 'auto';
   String _ipVersion  = 'auto'; // 'auto' | 'v4' | 'v6'
+  int    _interMac   = 0;      // pause fixe entre MAC (ms)
+  bool   _thermal    = true;   // cap thermique anti-surchauffe
   String _appVersion = '';
 
   final _nameCtrl = TextEditingController();
@@ -127,6 +137,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _antiBan    = s[ShammaSettings.kAntiBan];
       _proxyProto = s[ShammaSettings.kProxyProto];
       _ipVersion  = s[ShammaSettings.kIpVersion];
+      _interMac   = s[ShammaSettings.kInterMac];
+      _thermal    = s[ShammaSettings.kThermal];
       _nameCtrl.text = _name;
       _loaded = true;
     });
@@ -145,6 +157,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ShammaSettings.kAntiBan:    _antiBan,
       ShammaSettings.kProxyProto: _proxyProto,
       ShammaSettings.kIpVersion:  _ipVersion,
+      ShammaSettings.kInterMac:   _interMac,
+      ShammaSettings.kThermal:    _thermal,
     };
     await ShammaSettings.save(s);
     ShammaSettings.apply(s);
@@ -170,6 +184,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _threads = 10; _timeout = 12; _retries = 1; _name = 'Papy Gogo';
       _stealth = false; _stealthMin = 300; _stealthMax = 1500;
       _antiBan = true; _proxyProto = 'auto'; _ipVersion = 'auto';
+      _interMac = 0; _thermal = true;
       _nameCtrl.text = _name;
     });
     ShammaSettings.apply({
@@ -177,6 +192,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ShammaSettings.kStealth: false, ShammaSettings.kStealthMin: 300,
       ShammaSettings.kStealthMax: 1500, ShammaSettings.kAntiBan: true,
       ShammaSettings.kIpVersion: 'auto',
+      ShammaSettings.kInterMac: 0, ShammaSettings.kThermal: true,
     });
   }
 
@@ -376,6 +392,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: 'Retry on timeout',
             trailing: _cycleBadge(_retries == 1 ? t('st_retry_1') : _retries == 2 ? t('st_retry_2') : t('st_retry_3'),
               onTap: () => setState(() => _retries = _retries >= 3 ? 1 : _retries + 1)),
+          ),
+          const SizedBox(height: 8),
+          _settingRow(
+            icon: Icons.hourglass_bottom,
+            iconColor: Colors.amberAccent,
+            title: 'Inter-MAC delay',
+            subtitle: 'Fixed pause between each MAC',
+            trailing: _cycleBadge(_interMac == 0 ? 'Off' : '${(_interMac / 1000).toStringAsFixed(_interMac % 1000 == 0 ? 0 : 1)}s',
+              onTap: () => setState(() {
+                const steps = [0, 500, 1000, 2000, 3000, 5000];
+                final i = steps.indexOf(_interMac);
+                _interMac = steps[(i + 1) % steps.length];
+              })),
+          ),
+          const SizedBox(height: 8),
+          _settingRow(
+            icon: Icons.thermostat,
+            iconColor: Colors.redAccent,
+            title: 'Thermal cap',
+            subtitle: 'Slow down if device overheats',
+            trailing: _cycleBadge(_thermal ? 'On' : 'Off',
+              onTap: () => setState(() => _thermal = !_thermal)),
           ),
           const SizedBox(height: 8),
           _settingRow(

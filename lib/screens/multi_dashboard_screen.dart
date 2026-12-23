@@ -212,6 +212,16 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
             if (!mounted || !_isScanning) return;
           }
 
+          // Délai inter-MAC configurable + cap thermique anti-surchauffe.
+          if (ScannerService.interMacDelayMs > 0) {
+            await Future.delayed(Duration(milliseconds: ScannerService.interMacDelayMs));
+            if (!mounted || !_isScanning) return;
+          }
+          if (ScannerService.thermalCooldownMs > 0) {
+            await Future.delayed(Duration(milliseconds: ScannerService.thermalCooldownMs));
+            if (!mounted || !_isScanning) return;
+          }
+
           // Quand les proxys sont actifs, attendre qu'un proxy soit disponible
           // plutôt que de retomber en connexion directe (IP exposée).
           Map<String, String>? proxyMap;

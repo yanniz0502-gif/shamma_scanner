@@ -48,6 +48,24 @@ class MainActivity : FlutterActivity() {
 
         pipActionsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.shamma.scanner/pip_actions")
 
+        // Canal cap thermique : température batterie en °C (anti-surchauffe scan).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.shamma.scanner/thermal")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "temp" -> {
+                        try {
+                            val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                            val tenthsC = intent?.getIntExtra("temperature", 0) ?: 0
+                            // L'extra "temperature" est en dixièmes de °C (ex: 345 = 34.5°C).
+                            result.success(if (tenthsC > 0) tenthsC / 10.0 else 0.0)
+                        } catch (e: Exception) {
+                            result.success(0.0)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.shamma.scanner/pip")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

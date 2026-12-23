@@ -91,6 +91,18 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   // Auto-throttle anti-512 : état courant pour l'indicateur UI.
   int _autoThrottleMs = 0;
   bool _autoThrottleActive = false;
+
+  // Canal natif de lecture de la température batterie (cap thermique Android).
+  static const _thermalChannel = MethodChannel('com.shamma.scanner/thermal');
+  Future<void> _readBatteryTemp() async {
+    try {
+      final t = await _thermalChannel.invokeMethod<double>('temp');
+      if (t != null) ScannerService.updateThermal(t);
+    } catch (_) {
+      // Canal absent (desktop) ou erreur → pas de cap thermique.
+      ScannerService.updateThermal(0);
+    }
+  }
   bool _airplaneModeEnabled = false;
   int _airplaneCooldownSec = 60;
   int _banThresholdBeforeToggle = 1;
@@ -954,6 +966,11 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             if (_cpmHistory.length > 60) _cpmHistory.removeAt(0);
           });
         }
+        // Cap thermique : lire la température batterie toutes les 10 s.
+        if (ScannerService.thermalCapEnabled && elapsed % 10 == 0) {
+          _readBatteryTemp();
+        }
+
         // Auto-throttle anti-512 : refléter l'état + notifier au 1er déclenchement.
         final thr = ScannerService.autoThrottleDelayMs;
         if (thr != _autoThrottleMs) setState(() => _autoThrottleMs = thr);
@@ -1031,6 +1048,18 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         final throttleMs = ScannerService.autoThrottleDelayMs;
         if (throttleMs > 0) {
           await Future.delayed(Duration(milliseconds: throttleMs));
+          if (!mounted || !_isScanning) return;
+        }
+
+        // Délai inter-MAC configurable (pause fixe entre chaque MAC).
+        if (ScannerService.interMacDelayMs > 0) {
+          await Future.delayed(Duration(milliseconds: ScannerService.interMacDelayMs));
+          if (!mounted || !_isScanning) return;
+        }
+
+        // Cap thermique : ralentit si l'appareil chauffe (anti-surchauffe).
+        if (ScannerService.thermalCooldownMs > 0) {
+          await Future.delayed(Duration(milliseconds: ScannerService.thermalCooldownMs));
           if (!mounted || !_isScanning) return;
         }
 
