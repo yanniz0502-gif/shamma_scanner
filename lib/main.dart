@@ -6,6 +6,7 @@ import 'services/ai_manager.dart';
 import 'services/telegram_notifier.dart';
 import 'services/proxy_manager.dart';
 import 'services/theme_provider.dart';
+import 'services/scanner_service.dart';
 
 void main() {
   // media_kit (libmpv/FFmpeg) : moteur type VLC pour lire le MPEG-TS live
@@ -30,6 +31,10 @@ class _ShammaAppState extends State<ShammaApp> {
   void initState() {
     super.initState();
     ThemeProvider.instance.load();
+    // Recharge le meilleur UA mémorisé par serveur : sans cet appel, l'UA
+    // détecté/validé était bien sauvé dans les préférences mais jamais relu
+    // au redémarrage → l'utilisateur devait le re-sélectionner à la main.
+    ScannerService.loadBestUaPrefs();
   }
 
   @override

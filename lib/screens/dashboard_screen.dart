@@ -151,6 +151,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   // ── UA Benchmark (auto-choisit le meilleur UA avant le scan MAG) ─────────
   bool _benchmarking = false;
   String? _autoForcedUa;
+  bool _bestUaLocked = false; // UA gagnant déjà mémorisé pour ce scan
 
   // ── Pause silence (auto-pause après N secondes sans aucune réponse) ──────
   int _lastActivityMs = 0;
@@ -881,7 +882,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       _isScanning = false;
       _isPaused = false;
       _tested = 0; _hits = 0; _expired = 0; _invalid = 0; _errors = 0;
-      _consecutiveHits = 0; _isHoneypot = false;
+      _consecutiveHits = 0; _isHoneypot = false; _bestUaLocked = false;
       _banCount = 0;
       _foundHits.clear(); _liveLogs.clear(); _testedCombos.clear();
       _last100.clear(); _cpmHistory.clear(); _cpm = 0;
@@ -1150,6 +1151,17 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 }
                 _hits++;
                 _consecutiveHits++;
+                // Verrouille le UA gagnant pour ce serveur (persisté) dès le 1er
+                // hit — même sans être passé par l'écran de vérification source,
+                // et même sur un portail difficile où le benchmark n'a rien trouvé.
+                if (!_bestUaLocked && widget.forcedUaName == null) {
+                  final uaWon = res['method_used']?.toString() ?? '';
+                  final key = ScannerService.serverKey(res['host']?.toString() ?? widget.server);
+                  if (uaWon.isNotEmpty && key.isNotEmpty) {
+                    _bestUaLocked = true;
+                    ScannerService.saveBestUa(key, uaWon);
+                  }
+                }
                 _last100.add(true);
                 if (_last100.length > 100) _last100.removeAt(0);
                 // MAG portals often don't expose expiry → 'Inconnu' is legitimate, always save.

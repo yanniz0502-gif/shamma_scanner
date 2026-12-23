@@ -195,6 +195,19 @@ class ScannerService {
   /// Meilleur UA par hôte serveur (persisté dans SharedPreferences)
   static final Map<String, String> _bestUaByServer = {};
 
+  /// Clé canonique d'un serveur (host + port non standard), IDENTIQUE au `serv`
+  /// lu au handshake. Indispensable pour que la sauvegarde du meilleur UA et sa
+  /// relecture concordent, y compris sur les portails à port non standard.
+  static String serverKey(String url) {
+    try {
+      final u = Uri.parse(url.startsWith('http') ? url : 'http://$url');
+      final p = u.port;
+      return u.host + (p != 80 && p != 443 && p != 0 ? ':$p' : '');
+    } catch (_) {
+      return '';
+    }
+  }
+
   static Future<void> loadBestUaPrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();

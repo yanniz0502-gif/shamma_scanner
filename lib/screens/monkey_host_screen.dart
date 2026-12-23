@@ -84,8 +84,8 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
             orElse: () => const MapEntry('', 0),
           );
           if (best.key.isNotEmpty) {
-            final host = Uri.tryParse(widget.serverUrl)?.host ?? '';
-            if (host.isNotEmpty) ScannerService.saveBestUa(host, best.key);
+            final key = ScannerService.serverKey(widget.serverUrl);
+            if (key.isNotEmpty) ScannerService.saveBestUa(key, best.key);
           }
         }
       });

@@ -790,8 +790,9 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
           orElse: () => const MapEntry('', 0),
         );
         if (greenEntry.key.isNotEmpty) {
-          final host = Uri.tryParse(url.startsWith('http') ? url : 'http://$url')?.host ?? '';
-          if (host.isNotEmpty) ScannerService.saveBestUa(host, greenEntry.key);
+          // Clé = host + port non standard (identique à la lecture au handshake).
+          final key = ScannerService.serverKey(url);
+          if (key.isNotEmpty) ScannerService.saveBestUa(key, greenEntry.key);
         }
       }
     } catch (e) {
