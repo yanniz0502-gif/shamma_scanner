@@ -164,6 +164,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
 
     NotificationService.updateScanProgress(tested: 0, total: _totalWork, hits: 0, cpm: 0);
 
+    ScannerService.resetAutoThrottle();
     final executor = Executor(concurrency: widget.threads);
 
     final timer = Stream.periodic(const Duration(seconds: 1)).listen((_) {
@@ -204,6 +205,13 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
           final normCombo = combo.trim().toLowerCase();
           if (stat.checkpoint.contains(normCombo)) return;
 
+          // Auto-throttle anti-512 : ralentit si un serveur sature (sans hit).
+          final throttleMs = ScannerService.autoThrottleDelayMs;
+          if (throttleMs > 0) {
+            await Future.delayed(Duration(milliseconds: throttleMs));
+            if (!mounted || !_isScanning) return;
+          }
+
           // Quand les proxys sont actifs, attendre qu'un proxy soit disponible
           // plutôt que de retomber en connexion directe (IP exposée).
           Map<String, String>? proxyMap;
@@ -229,20 +237,36 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
               } catch (_) {}
             }
 
+            // Succès proxy SEULEMENT si pas de blocage WAF/ban d'IP (sinon on
+            // récompense un proxy grillé par Cloudflare et on le réutilise en
+            // boucle). Le WAF/BAN_IP est pénalisé plus bas via reportFailure.
             if (widget.useProxies && proxyMap != null) {
-              widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+              final _rc = (res['responseCode'] ?? '').toString();
+              if (_rc != 'WAF' && _rc != 'BAN_IP') {
+                widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+              }
             }
 
             stat.checkpoint.add(normCombo);
             _saveCheckpoint(server, normCombo);
+            // Auto-throttle : hit jamais compté comme flood ; 512 non productif seulement.
+            final _isHit = res['valid'] == true;
+            ScannerService.recordThrottleSignal(
+                !_isHit && (res['responseCode'] ?? '').toString().startsWith('512'),
+                isHit: _isHit);
             if (mounted) setState(() {
               stat.tested++;
               final code = res['responseCode']?.toString() ?? '?';
-              if (widget.useProxies && proxyMap != null &&
-                  (code.startsWith('429') || code.startsWith('503') ||
-                   code == 'BAN_IP' || code == 'WAF' ||
-                   code.startsWith('403') || code.startsWith('502') || code.startsWith('520'))) {
-                widget.proxyManager.reportRateLimit(proxyMap['http'] ?? '');
+              if (widget.useProxies && proxyMap != null) {
+                if (code == 'BAN_IP' || code == 'WAF') {
+                  // IP du proxy grillée (Cloudflare/firewall) → échec, pour la
+                  // blacklister après quelques strikes et passer à un proxy frais.
+                  widget.proxyManager.reportFailure(proxyMap['http'] ?? '');
+                } else if (code.startsWith('429') || code.startsWith('503') ||
+                           code.startsWith('403') || code.startsWith('502') || code.startsWith('520')) {
+                  // Transitoire (rate-limit) → simple cooldown.
+                  widget.proxyManager.reportRateLimit(proxyMap['http'] ?? '');
+                }
               }
               if (res['valid'] == true) {
                 // Apprentissage MAC : mémoriser le préfixe pour les prochains scans

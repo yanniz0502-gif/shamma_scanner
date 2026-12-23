@@ -88,6 +88,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   String? _presetSoundName; // ex: 'AK-47', 'Gun', etc.
   String _soundsDirPath = _kExternalSoundsDir; // résolu au démarrage
   bool _isScanning = false;
+  // Auto-throttle anti-512 : état courant pour l'indicateur UI.
+  int _autoThrottleMs = 0;
+  bool _autoThrottleActive = false;
   bool _airplaneModeEnabled = false;
   int _airplaneCooldownSec = 60;
   int _banThresholdBeforeToggle = 1;
@@ -937,6 +940,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     // Notif initiale immédiate (sinon Android peut tuer l'app avant la 1re mise à jour)
     NotificationService.updateScanProgress(tested: 0, total: total, hits: 0, cpm: 0);
 
+    ScannerService.resetAutoThrottle();
     final executor = Executor(concurrency: widget.threads);
 
     final timer = Stream.periodic(const Duration(seconds: 1)).listen((_) async {
@@ -950,6 +954,20 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             if (_cpmHistory.length > 60) _cpmHistory.removeAt(0);
           });
         }
+        // Auto-throttle anti-512 : refléter l'état + notifier au 1er déclenchement.
+        final thr = ScannerService.autoThrottleDelayMs;
+        if (thr != _autoThrottleMs) setState(() => _autoThrottleMs = thr);
+        if (thr > 0 && !_autoThrottleActive) {
+          _autoThrottleActive = true;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('⏳ Auto-throttle : le serveur sature (512) — ralentissement auto (+${thr}ms)'),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 3),
+          ));
+        } else if (thr == 0 && _autoThrottleActive) {
+          _autoThrottleActive = false;
+        }
+
         // Pause silence : >30s sans aucune réponse réseau = perte connexion
         final silenceMs = DateTime.now().millisecondsSinceEpoch - _lastActivityMs;
         if (silenceMs > _silenceThresholdMs && !_isPaused && !_autoPaused) {
@@ -1008,6 +1026,14 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           if (!mounted || !_isScanning) return;
         }
 
+        // Auto-throttle anti-512 : si le serveur sature (anti-flood Stalker),
+        // on ralentit en injectant un délai adaptatif avant la requête.
+        final throttleMs = ScannerService.autoThrottleDelayMs;
+        if (throttleMs > 0) {
+          await Future.delayed(Duration(milliseconds: throttleMs));
+          if (!mounted || !_isScanning) return;
+        }
+
         // Dédup temps réel : combo déjà testé → skip SANS incrémenter
         // (avant : on incrémentait _tested++ ce qui gonflait le compteur
         // quand le fichier combo avait des doublons ou qu'une passe retest)
@@ -1038,12 +1064,29 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             } catch (_) {}
           }
 
-          // Proxy a répondu → réinitialiser ses échecs consécutifs
+          // Proxy a répondu : succès SEULEMENT si ce n'est pas un blocage
+          // WAF / ban d'IP. Un WAF ou BAN_IP veut dire que l'IP du proxy est
+          // grillée (Cloudflare, firewall) — la récompenser (reportSuccess
+          // remet les échecs à zéro) la ferait réutiliser en boucle → WAF à
+          // répétition. On la pénalise pour qu'elle soit mise en cooldown puis
+          // blacklistée après quelques échecs, et qu'un proxy frais prenne le relais.
           if (widget.useProxies && proxyMap != null) {
-            widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+            final _rc = (res['responseCode'] ?? '').toString();
+            if (_rc == 'WAF' || _rc == 'BAN_IP') {
+              widget.proxyManager.reportFailure(proxyMap['http'] ?? '');
+            } else {
+              widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+            }
           }
 
           _lastActivityMs = DateTime.now().millisecondsSinceEpoch;
+          // Signal anti-flood : alimente l'auto-throttle. Un hit n'est JAMAIS
+          // un flood ; le 512 n'est compté que s'il n'a rien produit. Sur les
+          // portails où 512/404 défilent avec des hits, le scan reste rapide.
+          final _isHit = res['valid'] == true;
+          ScannerService.recordThrottleSignal(
+              !_isHit && (res['responseCode'] ?? '').toString().startsWith('512'),
+              isHit: _isHit);
           if (mounted) {
             setState(() {
               markTested();
