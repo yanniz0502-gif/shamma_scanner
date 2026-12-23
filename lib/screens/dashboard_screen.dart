@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:executor/executor.dart';
 import '../services/scanner_service.dart';
+import '../services/mac_learning_service.dart';
 import '../services/scan_foreground_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
@@ -907,7 +908,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     ));
 
     // prioritizeCombos en isolate : évite le freeze UI sur 1M+ combos
-    final orderedCombos = await compute(ScannerService.prioritizeCombos, widget.combos);
+    var orderedCombos = await compute(ScannerService.prioritizeCombos, widget.combos);
+    // Apprentissage MAC : remonter en tête les combos dont le préfixe a déjà
+    // donné un hit sur ce serveur (comme le multi-scan).
+    orderedCombos = await MacLearningService.prioritizeCombos(orderedCombos);
     int total = orderedCombos.length;
     _firstCombo = orderedCombos.isNotEmpty ? orderedCombos.first : '';
     _lastCombo = orderedCombos.isNotEmpty ? orderedCombos.last : '';
@@ -1161,6 +1165,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     _bestUaLocked = true;
                     ScannerService.saveBestUa(key, uaWon);
                   }
+                }
+                // Apprentissage MAC : mémoriser le préfixe du MAC qui a hit pour
+                // ce serveur (prioritise les voisins au prochain scan). En scan
+                // simple ce câblage manquait — seul le multi-scan l'avait.
+                final macHit = (res['mac'] ?? '').toString();
+                if (res['type'] == 'mag' && macHit.isNotEmpty) {
+                  MacLearningService.recordHit(widget.server, macHit);
                 }
                 _last100.add(true);
                 if (_last100.length > 100) _last100.removeAt(0);
