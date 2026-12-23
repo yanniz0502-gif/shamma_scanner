@@ -201,10 +201,15 @@ class ScannerService {
   /// portail : évite de re-tester 5 endpoints × 3 UA à CHAQUE MAC sur un
   /// serveur CF (jusqu'à 15 handshakes/MAC). On rejoue d'abord le gagnant.
   static final Map<String, (String, String)> _cfSafariWinner = {};
+  // Rotation d'UA navigateurs cohérents pour le repli CF/Safari. On garde des
+  // versions récentes (Safari 16.5, Chrome 120/119) ET le Safari 14.1.1 vu sur
+  // les outils de référence : la diversité complique le fingerprinting, mais on
+  // ne se limite PAS à un vieux UA (qui paraîtrait suspect à Cloudflare moderne).
   static const _browserUserAgents = [
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Safari/605.1.15',
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.1.1 Safari/605.1.15',
   ];
 
   /// Transforme des en-têtes STB en en-têtes « navigateur » : remplace l'UA,
