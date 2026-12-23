@@ -197,6 +197,10 @@ class ScannerService {
   /// boîtier STB est rejeté, un navigateur passe, et le portail traite quand
   /// même le handshake Stalker (il vérifie le cookie MAC, pas l'UA).
   static bool cfSafariFallback = true;
+  /// Cache du couple (endpoint, UA navigateur) qui a passé Cloudflare, par
+  /// portail : évite de re-tester 5 endpoints × 3 UA à CHAQUE MAC sur un
+  /// serveur CF (jusqu'à 15 handshakes/MAC). On rejoue d'abord le gagnant.
+  static final Map<String, (String, String)> _cfSafariWinner = {};
   static const _browserUserAgents = [
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Safari/605.1.15',
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -517,10 +521,17 @@ class ScannerService {
   }
 
   Dio _getDio(Map<String, String>? proxy) {
-    // Avec proxy : connect 8s + receive 25s (serveurs lents ~15-20s de réponse)
+    // Avec proxy : le CONNECT suit désormais le réglage networkTimeoutSec
+    //   (Paramètres, 8-30 s, défaut 12) au lieu d'un 8 s figé — les proxies
+    //   gratuites lentes à ÉTABLIR la connexion étaient comptées T/O à tort.
+    //   Le receive reste large (≥25 s). extremeMode garde 3 s (preset rapide).
     // Sans proxy : connectTimeout adaptatif (extremeMode=3s, normal=12s/20s)
-    final connectSec = proxy != null ? 8 : _baseConnectTimeout;
-    final receiveSec = proxy != null ? 25 : _baseReceiveTimeout;
+    final connectSec = proxy != null
+        ? (extremeMode ? 3 : networkTimeoutSec.clamp(8, 30).toInt())
+        : _baseConnectTimeout;
+    final receiveSec = proxy != null
+        ? (extremeMode ? 3 : max(25, networkTimeoutSec))
+        : _baseReceiveTimeout;
     final dio = Dio(BaseOptions(
       connectTimeout: Duration(seconds: connectSec),
       receiveTimeout: Duration(seconds: receiveSec),
@@ -2050,7 +2061,11 @@ class ScannerService {
     final s = raw.split('(').first.trim();
     final ts = int.tryParse(s);
     if (ts != null && ts > 1000000000) {
-      return DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+      // > ~2001 en secondes. Certains portails renvoient déjà des
+      // millisecondes (≥ 1e12) : ne pas re-multiplier par 1000, sinon on
+      // obtient l'année ~55000 (jamais « expiré »). On détecte l'unité.
+      final ms = ts >= 1000000000000 ? ts : ts * 1000;
+      return DateTime.fromMillisecondsSinceEpoch(ms);
     }
     // YYYY-MM-DD  ou  YYYY-MM-DD HH:MM:SS
     final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(s);
@@ -2301,43 +2316,54 @@ class ScannerService {
     }
 
     // ── Phase 2.5 : stratégie CF/Safari (bypass Cloudflare par UA navigateur) ─
-    // Déclenchée quand Cloudflare a été détecté (403 + marqueurs CF) ou sur un
-    // 403 générique au handshake : on rejoue le handshake Stalker avec un vrai
-    // UA navigateur + en-têtes navigateur. Si ça passe, tout le reste de la
-    // session (get_profile, account_info, contenu) réutilisera ces en-têtes
-    // navigateur (voir cfBrowserUa plus bas) — sinon CF rebloquerait aussitôt.
+    // Déclenchée quand Cloudflare a été détecté (403 + marqueurs CF), sur un
+    // 403 générique, OU sur une REDIRECTION 301/302/307/308 au handshake :
+    // beaucoup de fronts Cloudflare renvoient un 302 vers leur challenge quand
+    // ils voient le fingerprint STB, mais servent directement le portail en 200
+    // à un vrai UA navigateur avec en-têtes complets. On rejoue donc le
+    // handshake Stalker avec UA + en-têtes navigateur. Si ça passe, tout le
+    // reste de la session (get_profile, account_info, contenu) réutilisera ces
+    // en-têtes (voir cfBrowserUa plus bas) — sinon CF rebloquerait aussitôt.
+    const _cfRedirectCodes = {301, 302, 307, 308};
     if (cfSafariFallback && (token == null || token == 'null') &&
         _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
-        ((_wafHits[portalBase] ?? 0) > 0 || _lastHandshakeCode == 403)) {
-      for (final endpoint in endpoints.take(5)) {
-        for (final bUa in _browserUserAgents) {
-          final hsUrl = '$endpoint?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
-          final hdrs = _browserizeHeaders(
-              _getMagHeaders(endpoint, serv, bUa, macDecode, ids['adid']!, ''), bUa);
-          try {
-            final (body, sc, cookieToken, retryAfterSecCf) = await _handshakeGet(hsUrl, hdrs, proxy: proxy);
-            print('[SHAMMA] [CF/Safari] handshake @ $endpoint -> $sc');
-            if (sc != null && sc > 0) _lastHandshakeCode = sc;
-            if (sc == 200 && body != null && !_isDebugDumpResponse(body)) {
-              String? t;
-              try { t = jsonDecode(body)['js']?['token']?.toString(); } catch (_) {
-                t = _extractTokenFromBody(body);
-              }
-              t ??= cookieToken; // token depuis Set-Cookie
-              if (t != null && t != 'null' && t.isNotEmpty) {
-                token = t;
-                hostEndpoint = endpoint;
-                successMethod = 'CF/Safari';
-                successModel = successModel ?? 'MAG250';
-                cfBrowserUa = bUa;
-                print('[SHAMMA] TOKEN OK [CF/Safari] @ $endpoint');
-                break;
-              }
+        ((_wafHits[portalBase] ?? 0) > 0 || _lastHandshakeCode == 403 ||
+         _cfRedirectCodes.contains(_lastHandshakeCode))) {
+      // Liste d'essais aplatie : le couple (endpoint, UA) gagnant déjà mémorisé
+      // pour ce serveur D'ABORD, puis la recherche complète en repli.
+      final cached = _cfSafariWinner[portalBase];
+      final attempts = <(String, String)>[
+        if (cached != null) cached,
+        for (final endpoint in endpoints.take(5))
+          for (final bUa in _browserUserAgents) (endpoint, bUa),
+      ];
+      for (final (endpoint, bUa) in attempts) {
+        final hsUrl = '$endpoint?type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml';
+        final hdrs = _browserizeHeaders(
+            _getMagHeaders(endpoint, serv, bUa, macDecode, ids['adid']!, ''), bUa);
+        try {
+          final (body, sc, cookieToken, retryAfterSecCf) = await _handshakeGet(hsUrl, hdrs, proxy: proxy);
+          print('[SHAMMA] [CF/Safari] handshake @ $endpoint -> $sc');
+          if (sc != null && sc > 0) _lastHandshakeCode = sc;
+          if (sc == 200 && body != null && !_isDebugDumpResponse(body)) {
+            String? t;
+            try { t = jsonDecode(body)['js']?['token']?.toString(); } catch (_) {
+              t = _extractTokenFromBody(body);
             }
-            if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSecCf); break; }
-          } catch (_) {}
-        }
-        if (token != null && token != 'null' && token.isNotEmpty) break;
+            t ??= cookieToken; // token depuis Set-Cookie
+            if (t != null && t != 'null' && t.isNotEmpty) {
+              token = t;
+              hostEndpoint = endpoint;
+              successMethod = 'CF/Safari';
+              successModel = successModel ?? 'MAG250';
+              cfBrowserUa = bUa;
+              _cfSafariWinner[portalBase] = (endpoint, bUa); // mémorise le gagnant
+              print('[SHAMMA] TOKEN OK [CF/Safari] @ $endpoint');
+              break;
+            }
+          }
+          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSecCf); break; }
+        } catch (_) {}
       }
     }
 

@@ -13,6 +13,7 @@ class ProxyManager {
   final Set<String> _blacklist = {};
   final Map<String, int> _failCounts = {};
   final Map<String, int> _consecutiveFails = {};
+  final Map<String, int> _rateLimitCounts = {};  // 429/503 répétés par proxy
   final Map<String, int> _successCounts = {};  // score de succès par proxy
   final Map<String, DateTime> _cooldowns = {};
   // Dernier usage de chaque proxy — permet un rate-limit "preventif" (mini-cooldown)
@@ -39,6 +40,7 @@ class ProxyManager {
     _blacklist.clear();
     _failCounts.clear();
     _consecutiveFails.clear();
+    _rateLimitCounts.clear();
     _successCounts.clear();
     _cooldowns.clear();
     _index = 0;
@@ -61,6 +63,7 @@ class ProxyManager {
     _blacklist.clear();
     _failCounts.clear();
     _consecutiveFails.clear();
+    _rateLimitCounts.clear();
     _successCounts.clear();
     _index = 0;
     _used = 0;
@@ -121,6 +124,7 @@ class ProxyManager {
   void reportSuccess(String proxy) {
     if (proxy.isEmpty) return;
     _consecutiveFails[proxy] = 0;
+    _rateLimitCounts[proxy] = 0; // le proxy répond à nouveau → reset rate-limit
     _successCounts[proxy] = (_successCounts[proxy] ?? 0) + 1;
   }
 
@@ -142,10 +146,16 @@ class ProxyManager {
   }
 
   /// Mise en cooldown exponentielle après un 429 / 503 (rate-limit serveur).
+  /// Le cooldown ESCALADE à chaque rate-limit répété (30→60→120→…→300 s) via
+  /// un compteur dédié, et le proxy est blacklisté après 6 rate-limits —
+  /// avant, l'exposant lisait _failCounts jamais incrémenté ici, donc tout
+  /// restait bloqué à 30 s sans jamais retirer un proxy perpétuellement limité.
   void reportRateLimit(String proxy) {
     if (proxy.isEmpty) return;
-    final fails = _failCounts[proxy] ?? 0;
-    final exp = fails.clamp(0, 13);
+    final rl = (_rateLimitCounts[proxy] ?? 0) + 1;
+    _rateLimitCounts[proxy] = rl;
+    if (rl >= 6) { _blacklist.add(proxy); return; }
+    final exp = (rl - 1).clamp(0, 13);
     final delaySec = min(_ratelimitBaseSec * (1 << exp), 300);
     _cooldowns[proxy] = DateTime.now().add(Duration(seconds: delaySec));
   }
@@ -177,6 +187,7 @@ class ProxyManager {
     _blacklist.removeWhere((p) => !_proxies.contains(p));
     _failCounts.removeWhere((p, _) => !_proxies.contains(p));
     _consecutiveFails.removeWhere((p, _) => !_proxies.contains(p));
+    _rateLimitCounts.removeWhere((p, _) => !_proxies.contains(p));
     _successCounts.removeWhere((p, _) => !_proxies.contains(p));
     _cooldowns.removeWhere((p, _) => !_proxies.contains(p));
     _index = 0;
