@@ -1161,13 +1161,16 @@ class ScannerService {
       MapEntry("Referer", hostEndpoint),
       MapEntry("Cookie", "mac=$macDecode; stb_lang=$lang; timezone=$tz; debug=1; adid=$adid${token.isNotEmpty ? '; token=$token' : ''}"),
       MapEntry("X-User-Agent", "Model: $model; Link: $link"),
+      // Spoof géo léger : X-Forwarded-For / X-Real-IP sont standards et acceptés
+      // par les portails qui filtrent le pays.
       MapEntry("X-Forwarded-For", spoofIp),
       MapEntry("X-Real-IP", spoofIp),
-      // Headers additionnels OvAin pour spoofer la géo côté Cloudflare / CDN
-      MapEntry("True-Client-IP", spoofIp),
-      MapEntry("CF-Connecting-IP", spoofIp),
-      MapEntry("Forwarded", "for=$spoofIp"),
-      MapEntry("X-Forwarded-Host", serv),
+      // NB: on N'ENVOIE PLUS True-Client-IP / CF-Connecting-IP / Forwarded /
+      // X-Forwarded-Host. Ces en-têtes sont RÉSERVÉS à Cloudflare (CF pose
+      // lui-même CF-Connecting-IP) : les falsifier côté client est anormal et
+      // déclenche des rejets au bord (ex. erreur 1000 "DNS points to prohibited
+      // IP") sur les fronts Cloudflare. Les retirer = on voit enfin les vrais
+      // 200/404 du portail au lieu d'une page d'erreur CF.
       MapEntry("X-Requested-With", "XMLHttpRequest"),
       MapEntry("Cache-Control", "no-store, no-cache, must-revalidate"),
       MapEntry("Pragma", "no-cache"),
@@ -1445,6 +1448,33 @@ class ScannerService {
       return 'managed';
     }
     return 'html';
+  }
+
+  /// Détecte une page d'ERREUR CLOUDFLARE côté origine/DNS (pas un défi bot) :
+  /// 1000 "DNS points to prohibited IP", 1001 DNS resolution error, 1016 origin
+  /// DNS error, 1020 access denied (règle), 52x origine injoignable. Ces erreurs
+  /// ne sont PAS franchissables (ni UA, ni proxy) : le front refuse de router
+  /// vers l'origine. Retourne le code CF (ex "1000") ou '' si ce n'est pas ça.
+  String _cfOriginErrorCode(String? body) {
+    if (body == null || body.isEmpty) return '';
+    final low = body.toLowerCase();
+    if (!low.contains('cloudflare')) return '';
+    // Code explicite dans la page d'erreur CF (errorCode: NNNN / "error code NNNN").
+    final m = RegExp(r'error\s*code[:\s]*?(\d{3,4})', caseSensitive: false).firstMatch(low) ??
+              RegExp(r'errorcode["\s:]*?(\d{3,4})', caseSensitive: false).firstMatch(low);
+    if (m != null) {
+      final code = m.group(1)!;
+      const originErrors = {'1000', '1001', '1002', '1016', '1018', '1020', '520', '521', '522', '523', '524', '525', '526'};
+      if (originErrors.contains(code)) return code;
+    }
+    // Repli sur les titres connus si le code n'est pas lisible.
+    if (low.contains('dns points to prohibited ip')) return '1000';
+    if (low.contains('dns resolution error')) return '1001';
+    if (low.contains('origin dns error')) return '1016';
+    if (low.contains('web server is down')) return '521';
+    if (low.contains('connection timed out')) return '522';
+    if (low.contains('origin is unreachable')) return '523';
+    return '';
   }
 
   /// Extrait le token depuis le body d'un handshake Stalker, en rejetant
@@ -2258,6 +2288,7 @@ class ScannerService {
     // phase CF/Safari (UA navigateur) comme pour un 403/302.
     bool challenge200 = false;
     String challengeKind = ''; // 'js' | 'managed' | 'html' (type du challenge 200)
+    String cfOriginError = ''; // code erreur CF origine/DNS (1000, 521...) si détecté
 
     final allMethods = [
       {'name': 'MAG200', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3', 'model': 'MAG200'},
@@ -2340,7 +2371,10 @@ class ScannerService {
                         'challenge': true, 'challengeKind': _challengeLabel(body)};
               }
             }
-            return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec};
+            // Erreur Cloudflare origine/DNS (1000, 521...) sur ce chemin.
+            final cfErr = _cfOriginErrorCode(body);
+            return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec,
+                    if (cfErr.isNotEmpty) 'cfOrigin': cfErr};
           } catch (_) {
             return {'endpoint': ep, 'status': -1};
           }
@@ -2363,6 +2397,9 @@ class ScannerService {
         if (r['challenge'] == true) {
           challenge200 = true;
           challengeKind = (r['challengeKind'] ?? 'html').toString();
+        }
+        if (r['cfOrigin'] != null && cfOriginError.isEmpty) {
+          cfOriginError = r['cfOrigin'].toString();
         }
         if (sc == 429 || sc == 503) batch429 = true;
         final ra = r['retryAfter'] as int?;
@@ -2400,6 +2437,15 @@ class ScannerService {
           if (statusCode == 404) break;
           if (statusCode == 429 || statusCode == 503) {
             if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSec);
+            break;
+          }
+          // Erreur Cloudflare origine/DNS (1000 "DNS prohibited IP", 521...) :
+          // le front refuse de router vers l'origine. Rien à franchir, c'est le
+          // serveur/nom d'hôte qui est mort → on note le code et on sort.
+          final cfErr = _cfOriginErrorCode(body);
+          if (cfErr.isNotEmpty) {
+            if (cfOriginError.isEmpty) cfOriginError = cfErr;
+            print('[SHAMMA] erreur Cloudflare origine $cfErr @ $endpoint (serveur injoignable)');
             break;
           }
           // Détection WAF (PROXY-V8-PRO, Cloudflare challenge, etc.)
@@ -2471,6 +2517,7 @@ class ScannerService {
     // en-têtes (voir cfBrowserUa plus bas) — sinon CF rebloquerait aussitôt.
     const _cfRedirectCodes = {301, 302, 307, 308};
     if (cfSafariFallback && (token == null || token == 'null') &&
+        cfOriginError.isEmpty && // origine CF morte (1000...) : inutile d'insister
         _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
         ((_wafHits[portalBase] ?? 0) > 0 || _lastHandshakeCode == 403 ||
          challenge200 ||
@@ -2582,6 +2629,22 @@ class ScannerService {
 
     if (token == null || token == 'null' || successMethod == null || successModel == null) {
       print('[SHAMMA] AUCUN TOKEN pour $macDecode (tous les chemins ont echoue)');
+      // Erreur Cloudflare origine/DNS (1000, 521...) : le serveur est injoignable
+      // par ce nom d'hôte. Ce N'EST PAS la faute du proxy → on ne le brûle PAS
+      // (pas de _noteBanIp) et on affiche un code clair plutôt que "BAN_IP".
+      if (cfOriginError.isNotEmpty) {
+        final human = cfOriginError == '1000'
+            ? '1000 — DNS pointe vers une IP interdite (serveur mort par ce nom)'
+            : (cfOriginError.startsWith('52')
+                ? '$cfOriginError — origine Cloudflare injoignable'
+                : '$cfOriginError — erreur Cloudflare origine');
+        return {
+          'valid': false,
+          'reason': 'Cloudflare $human — essaie l\'IP d\'origine réelle:port',
+          'responseCode': 'CF-$cfOriginError',
+          'cf_origin_error': cfOriginError,
+        };
+      }
       // WAF détecté (PROXY-V8-PRO, Cloudflare) → proxy brûlé sur ce serveur
       if ((_wafHits[portalBase] ?? 0) > 0) {
         return {'valid': false, 'reason': 'WAF (proxy/IP brûlée)', 'responseCode': 'WAF', 'waf': true};
