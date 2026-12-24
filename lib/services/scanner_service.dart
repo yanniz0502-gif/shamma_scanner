@@ -187,7 +187,7 @@ class ScannerService {
   static String colorBucketForHttpCode(int? code) {
     if (code == null || code <= 0) return 'none';
     if (isScannableHttpCode(code)) return 'ok';
-    if (code == 429 || code == 503) return 'transient';
+    if (code == 429 || code == 503 || code == 430) return 'transient';
     return 'error';
   }
 
@@ -735,7 +735,7 @@ class ScannerService {
       final resp = await dio.get(url, options: Options(headers: headers));
       final code = resp.statusCode ?? 0;
       if (code == 200 || code == 401 || code == 403 || code == 404 || code == 512) return 1.0;
-      if (code == 429 || code == 503) return 0.5;
+      if (code == 429 || code == 503 || code == 430) return 0.5;
       return 0.3;
     } catch (_) {
       return 0.0;
@@ -1806,7 +1806,7 @@ class ScannerService {
             (bodyLow.contains('blocked') && !bodyLow.contains('cf-ray'))) {
           return {'valid': false, 'responseCode': 'BAN', 'reason': 'blocked', 'httpStatus': code};
         }
-        if (code == 403 || code == 429 || code == 503 || code == 520 || code == 521) {
+        if (code == 403 || code == 429 || code == 503 || code == 520 || code == 521 || code == 430) {
           return {'valid': false, 'responseCode': 'BAN_IP', 'reason': 'ban $code', 'httpStatus': code};
         }
         if (code == 404) {
@@ -2439,6 +2439,14 @@ class ScannerService {
             if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSec);
             break;
           }
+          // 430 = code non standard de throttle/anti-bot (le serveur nous freine,
+          // ou en-têtes trop gros). On le traite comme un rate-limit : back-off
+          // serveur + on sort, SANS le mettre en _banCodes → le code reste visible
+          // "430" et le proxy est mis en cooldown (pas récompensé) côté dashboard.
+          if (statusCode == 430) {
+            if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSec);
+            break;
+          }
           // Erreur Cloudflare origine/DNS (1000 "DNS prohibited IP", 521...) :
           // le front refuse de router vers l'origine. Rien à franchir, c'est le
           // serveur/nom d'hôte qui est mort → on note le code et on sort.
@@ -2503,7 +2511,7 @@ class ScannerService {
       }
       if (token != null && token != 'null' && token.isNotEmpty) break;
       // Sortir aussi si le serveur rate-limite (eviter le pilonnage)
-      if (_lastHandshakeCode == 429 || _lastHandshakeCode == 503) break;
+      if (_lastHandshakeCode == 429 || _lastHandshakeCode == 503 || _lastHandshakeCode == 430) break;
     }
 
     // ── Phase 2.5 : stratégie CF/Safari (bypass Cloudflare par UA navigateur) ─
@@ -2518,7 +2526,7 @@ class ScannerService {
     const _cfRedirectCodes = {301, 302, 307, 308};
     if (cfSafariFallback && (token == null || token == 'null') &&
         cfOriginError.isEmpty && // origine CF morte (1000...) : inutile d'insister
-        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
+        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 && _lastHandshakeCode != 430 &&
         ((_wafHits[portalBase] ?? 0) > 0 || _lastHandshakeCode == 403 ||
          challenge200 ||
          _cfRedirectCodes.contains(_lastHandshakeCode))) {
@@ -2555,7 +2563,7 @@ class ScannerService {
               break;
             }
           }
-          if (sc == 429 || sc == 503) { if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSecCf); break; }
+          if (sc == 429 || sc == 503 || sc == 430) { if (proxy == null) _note429(portalBase, retryAfterSec: retryAfterSecCf); break; }
         } catch (_) {}
       }
     }
@@ -2563,7 +2571,7 @@ class ScannerService {
     // ── Phase 3 : fallback prehash=262 (certains portails stricts) ───────────
     // Seulement si phases 1+2 ont échoué ET que le serveur n'a pas rate-limité.
     if ((token == null || token == 'null') &&
-        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
+        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 && _lastHandshakeCode != 430 &&
         !_banCodes.contains(_lastHandshakeCode)) {
       final ph262Endpoints = endpoints.take(5).toList();
       for (final endpoint in ph262Endpoints) {
@@ -2597,7 +2605,7 @@ class ScannerService {
     // ── Phase 4 : fallback handshake &sn= (vieux panels Stalker) ─────────────
     // Certains panneaux anciens n'acceptent le handshake que via numéro de série.
     if ((token == null || token == 'null') &&
-        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
+        _lastHandshakeCode != 429 && _lastHandshakeCode != 503 && _lastHandshakeCode != 430 &&
         !_banCodes.contains(_lastHandshakeCode)) {
       final snFull = ids['sn_cut']!;
       for (final endpoint in endpoints.take(3)) {

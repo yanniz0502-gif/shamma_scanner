@@ -1110,6 +1110,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             if (_rc == 'WAF' || _rc == 'BAN_IP') {
               // IP du proxy grillée sur ce serveur → pénaliser (cooldown/blacklist).
               widget.proxyManager.reportFailure(_px);
+            } else if (_rc.startsWith('429') || _rc.startsWith('503') || _rc.startsWith('430')) {
+              // Rate-limit (y compris 430 = throttle/anti-bot non standard) :
+              // cooldown du proxy, AUCUNE récompense — le serveur nous freine.
+              widget.proxyManager.reportRateLimit(_px);
             } else if (_rc.startsWith('CF-')) {
               // Erreur Cloudflare origine/DNS (1000...) = serveur mort, PAS la
               // faute du proxy → ni bonus ni malus (neutre).
@@ -1136,12 +1140,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             setState(() {
               markTested();
               String code = res['responseCode'] ?? '?';
-
-              // Rate-limit 429/503 → cooldown proxy
-              if (widget.useProxies && proxyMap != null &&
-                  (code.startsWith('429') || code.startsWith('503'))) {
-                widget.proxyManager.reportRateLimit(proxyMap['http'] ?? '');
-              }
+              // (Le rate-limit proxy 429/503/430 est géré plus haut, hors setState.)
 
               final resCode = (res['responseCode'] ?? res['http_chain'] ?? '').toString();
               _botSlots[slot] = {'combo': combo, 'status': res['valid'] == true ? 'HIT' : 'DONE', 'started': _botSlots[slot]['started'], 'code': resCode};

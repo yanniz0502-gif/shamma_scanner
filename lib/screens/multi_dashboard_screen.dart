@@ -255,6 +255,9 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
               final _px = proxyMap['http'] ?? '';
               if (_rc == 'WAF' || _rc == 'BAN_IP') {
                 // pénalisé plus bas via reportFailure
+              } else if (_rc.startsWith('429') || _rc.startsWith('503') || _rc.startsWith('430') ||
+                         _rc.startsWith('403') || _rc.startsWith('502') || _rc.startsWith('520')) {
+                // rate-limit (dont 430) → cooldown plus bas, PAS de récompense
               } else if (_rc.startsWith('CF-')) {
                 // erreur CF origine/DNS = serveur mort, pas la faute du proxy → neutre
               } else if (res['valid'] == true || _rc.startsWith('200')) {
@@ -282,8 +285,9 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
                   // blacklister après quelques strikes et passer à un proxy frais.
                   widget.proxyManager.reportFailure(proxyMap['http'] ?? '');
                 } else if (code.startsWith('429') || code.startsWith('503') ||
-                           code.startsWith('403') || code.startsWith('502') || code.startsWith('520')) {
-                  // Transitoire (rate-limit) → simple cooldown.
+                           code.startsWith('403') || code.startsWith('502') ||
+                           code.startsWith('520') || code.startsWith('430')) {
+                  // Transitoire (rate-limit, dont 430 throttle/anti-bot) → cooldown.
                   widget.proxyManager.reportRateLimit(proxyMap['http'] ?? '');
                 }
               }
