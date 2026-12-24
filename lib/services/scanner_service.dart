@@ -260,11 +260,37 @@ class ScannerService {
     final b = Map<String, String>.from(h);
     b['User-Agent'] = browserUa;
     b.remove('X-User-Agent');
-    b['Accept'] = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+    b['Accept'] = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8';
     b['Accept-Language'] = 'en-US,en;q=0.9';
-    b['Sec-Fetch-Site'] = 'same-origin';
-    b['Sec-Fetch-Mode'] = 'cors';
-    b['Sec-Fetch-Dest'] = 'empty';
+    b['Accept-Encoding'] = 'gzip, deflate, br';
+    // Une page protégée par Cloudflare est chargée par le navigateur comme une
+    // NAVIGATION de document (pas un XHR). Cloudflare vérifie ces en-têtes :
+    // navigate/document + Upgrade-Insecure-Requests = empreinte d'un vrai onglet.
+    b['Sec-Fetch-Site'] = 'none';
+    b['Sec-Fetch-Mode'] = 'navigate';
+    b['Sec-Fetch-Dest'] = 'document';
+    b['Sec-Fetch-User'] = '?1';
+    b['Upgrade-Insecure-Requests'] = '1';
+    // Client Hints : Chrome les envoie TOUJOURS et Cloudflare les recoupe avec
+    // l'UA. Safari n'en envoie pas → on ne les ajoute que pour un UA Chrome,
+    // sinon l'incohérence (UA Safari + sec-ch-ua) trahirait le bot.
+    if (browserUa.contains('Chrome/')) {
+      final verMatch = RegExp(r'Chrome/(\d+)').firstMatch(browserUa);
+      final major = verMatch?.group(1) ?? '120';
+      final isWin = browserUa.contains('Windows');
+      final isMac = browserUa.contains('Macintosh');
+      final isAndroid = browserUa.contains('Android');
+      b['sec-ch-ua'] =
+          '"Not_A Brand";v="8", "Chromium";v="$major", "Google Chrome";v="$major"';
+      b['sec-ch-ua-mobile'] = isAndroid ? '?1' : '?0';
+      b['sec-ch-ua-platform'] =
+          isWin ? '"Windows"' : (isMac ? '"macOS"' : (isAndroid ? '"Android"' : '"Linux"'));
+    } else {
+      // UA Safari / autre : pas de Client Hints (cohérence).
+      b.remove('sec-ch-ua');
+      b.remove('sec-ch-ua-mobile');
+      b.remove('sec-ch-ua-platform');
+    }
     return b;
   }
 
@@ -1398,6 +1424,29 @@ class ScannerService {
     return false;
   }
 
+  /// Classe un challenge 200 pour savoir s'il est franchissable :
+  /// - 'js'      = défi JavaScript Cloudflare ("Just a moment", cf-chl) :
+  ///              NON franchissable sans exécuter du JS (libcurl ne peut pas).
+  /// - 'managed' = challenge managé / bot-fight (cf-mitigated, attention required) :
+  ///              parfois passable avec une bonne IP + en-têtes navigateur.
+  /// - 'html'    = simple page HTML (filtre UA léger) : souvent passable.
+  String _challengeLabel(String? body) {
+    if (body == null) return 'html';
+    final low = body.toLowerCase();
+    if (low.contains('just a moment') ||
+        low.contains('cf-chl') ||
+        low.contains('challenge-platform') ||
+        low.contains('checking your browser')) {
+      return 'js';
+    }
+    if (low.contains('cf-mitigated') ||
+        low.contains('attention required') ||
+        low.contains('cloudflare')) {
+      return 'managed';
+    }
+    return 'html';
+  }
+
   /// Extrait le token depuis le body d'un handshake Stalker, en rejetant
   /// explicitement les réponses "debug dump" qui simulent un 200 OK sans
   /// retourner de vrai JSON. Utilise la regex "token":"..." classique.
@@ -2208,6 +2257,7 @@ class ScannerService {
     // mais sert une page de défi au lieu du handshake. Dans ce cas on force la
     // phase CF/Safari (UA navigateur) comme pour un 403/302.
     bool challenge200 = false;
+    String challengeKind = ''; // 'js' | 'managed' | 'html' (type du challenge 200)
 
     final allMethods = [
       {'name': 'MAG200', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3', 'model': 'MAG200'},
@@ -2286,7 +2336,8 @@ class ScannerService {
               }
               // 200 sans token : challenge éventuel (HTML/Cloudflare servi en 200).
               if (_isChallenge200(body)) {
-                return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec, 'challenge': true};
+                return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec,
+                        'challenge': true, 'challengeKind': _challengeLabel(body)};
               }
             }
             return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec};
@@ -2309,7 +2360,10 @@ class ScannerService {
         }
         final sc = r['status'] as int? ?? 0;
         if (sc > 0) _lastHandshakeCode = sc;
-        if (r['challenge'] == true) challenge200 = true;
+        if (r['challenge'] == true) {
+          challenge200 = true;
+          challengeKind = (r['challengeKind'] ?? 'html').toString();
+        }
         if (sc == 429 || sc == 503) batch429 = true;
         final ra = r['retryAfter'] as int?;
         if (ra != null && (batchRetryAfter == null || ra > batchRetryAfter)) batchRetryAfter = ra;
@@ -2385,7 +2439,8 @@ class ScannerService {
             // (HTML/Cloudflare servi en 200), on force la phase CF/Safari.
             if (_isChallenge200(body)) {
               challenge200 = true;
-              print('[SHAMMA] 200 sans token = challenge @ $endpoint -> CF/Safari forcé');
+              challengeKind = _challengeLabel(body);
+              print('[SHAMMA] 200 sans token = challenge[$challengeKind] @ $endpoint -> CF/Safari forcé');
             }
           } else if (statusCode == 200 && body != null && _isDebugDumpResponse(body)) {
             print('[SHAMMA] FAKE handshake (debug dump) @ $endpoint — ignoré');
@@ -2539,7 +2594,17 @@ class ScannerService {
       // sert une page de défi au lieu du handshake. On le signale distinctement
       // pour que ce ne soit pas confondu avec un simple "pas de token".
       if (challenge200) {
-        return {'valid': false, 'reason': 'Challenge Cloudflare (200) non franchi', 'responseCode': 'CHALLENGE'};
+        final kindLabel = challengeKind == 'js'
+            ? 'JS (Just a moment) — non franchissable sans navigateur réel'
+            : challengeKind == 'managed'
+                ? 'managé/bot-fight — essaie une autre IP/proxy'
+                : 'HTML (filtre UA)';
+        return {
+          'valid': false,
+          'reason': 'Challenge Cloudflare 200 non franchi : $kindLabel',
+          'responseCode': 'CHALLENGE',
+          'challenge_kind': challengeKind,
+        };
       }
       final failCode = _lastHandshakeCode > 0 ? _lastHandshakeCode.toString() : 'FAIL';
       return {'valid': false, 'reason': 'Handshake échoué — aucun token obtenu', 'responseCode': failCode};
