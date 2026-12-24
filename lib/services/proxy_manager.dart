@@ -1,4 +1,6 @@
-﻿import 'dart:math';
+﻿import 'dart:convert';
+import 'dart:math';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'proxy_checker.dart';
 
 class ProxyManager {
@@ -28,6 +30,16 @@ class ProxyManager {
   // bursts de 10 req/sec sur le même proxy qui font flamber les 429/WAF.
   int minReuseIntervalMs = 1500;
 
+  // ── Persistance des scores entre sessions ────────────────────────────────
+  // On garde en mémoire durable (SharedPreferences) le score succès/échec par
+  // proxy : au lancement suivant, les proxys qui ont rendu des 200/HIT repartent
+  // en tête de rotation au lieu d'être réappris de zéro. On NE persiste PAS la
+  // blacklist (un proxy temporairement mauvais mérite une 2e chance chaque
+  // session ; il se re-blacklistera vite s'il est vraiment mort).
+  static const String _scoresPrefsKey = 'shamma_proxy_scores_v1';
+  int _opsSincePersist = 0;          // compteur pour l'auto-sauvegarde débouncée
+  static const int _persistEveryOps = 40;
+
   // Quarantaine exponentielle (façon Red_Bleu) : 20s→40s→80s→…→300s max
   static const int _maxFails = 8;           // blacklist permanente après 8 échecs cumulatifs
   static const int _maxConsecFails = 3;     // blacklist rapide après 3 échecs consécutifs
@@ -53,6 +65,7 @@ class ProxyManager {
     }
     enabled = _proxies.isNotEmpty;
     if (enabled) ProxyManager.shared = this;
+    loadScores(); // restaure les scores mémorisés (unawaited)
   }
 
   /// Charge les proxies vérifiés, triés par latence croissante (plus rapide = premier utilisé).
@@ -78,6 +91,7 @@ class ProxyManager {
     if (_deadCount < 0) _deadCount = 0;
     enabled = _proxies.isNotEmpty;
     if (enabled) ProxyManager.shared = this;
+    loadScores(); // restaure les scores mémorisés (unawaited)
   }
 
   /// Retourne le prochain proxy actif (hors blacklist, cooldown, et mini-cooldown).
@@ -129,6 +143,7 @@ class ProxyManager {
     _consecutiveFails[proxy] = 0;
     _rateLimitCounts[proxy] = 0; // le proxy répond à nouveau → reset rate-limit
     _successCounts[proxy] = (_successCounts[proxy] ?? 0) + (weight < 1 ? 1 : weight);
+    _maybePersist();
   }
 
   /// Signale un échec réseau : quarantaine exponentielle 20→40→80→…→300 s.
@@ -146,6 +161,7 @@ class ProxyManager {
       final delaySec = min(_quarantineBaseSec * (1 << (exp - 1)), 300);
       _cooldowns[proxy] = DateTime.now().add(Duration(seconds: delaySec));
     }
+    _maybePersist();
   }
 
   /// Mise en cooldown exponentielle après un 429 / 503 (rate-limit serveur).
@@ -174,6 +190,59 @@ class ProxyManager {
     _blacklist.add(proxy);
     _consecutiveFails[proxy] = _maxConsecFails;
     _failCounts[proxy] = _maxFails;
+    _maybePersist();
+  }
+
+  /// Recharge les scores sauvegardés pour les proxys présents dans le pool
+  /// courant. Applique une décroissance (÷2) pour que les sessions récentes
+  /// pèsent plus qu'un vieux score et éviter qu'un proxy domine éternellement.
+  /// Fire-and-forget : appelé après le chargement des proxys (tri à l'usage).
+  Future<void> loadScores() async {
+    if (_proxies.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_scoresPrefsKey);
+      if (raw == null) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final inPool = _proxies.toSet();
+      decoded.forEach((proxy, v) {
+        if (!inPool.contains(proxy)) return;
+        if (v is List && v.length >= 2) {
+          final s = (v[0] as num?)?.toInt() ?? 0;
+          final f = (v[1] as num?)?.toInt() ?? 0;
+          if (s > 0) _successCounts[proxy] = (_successCounts[proxy] ?? 0) + (s ~/ 2);
+          if (f > 0) _failCounts[proxy] = (_failCounts[proxy] ?? 0) + (f ~/ 2);
+        }
+      });
+    } catch (_) {}
+  }
+
+  /// Sauvegarde les scores succès/échec des proxys ayant un score non nul.
+  /// Borné aux 1000 proxys au plus fort |score| pour garder le prefs léger.
+  Future<void> saveScores() async {
+    try {
+      final entries = <MapEntry<String, List<int>>>[];
+      for (final p in _proxies) {
+        final s = _successCounts[p] ?? 0;
+        final f = _failCounts[p] ?? 0;
+        if (s != 0 || f != 0) entries.add(MapEntry(p, [s, f]));
+      }
+      entries.sort((a, b) =>
+          (b.value[0] - b.value[1]).abs().compareTo((a.value[0] - a.value[1]).abs()));
+      final capped = entries.take(1000);
+      final map = {for (final e in capped) e.key: e.value};
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_scoresPrefsKey, jsonEncode(map));
+    } catch (_) {}
+  }
+
+  /// Auto-sauvegarde débouncée : appelée à chaque report, écrit réellement tous
+  /// les [_persistEveryOps] signaux (unawaited, non bloquant pour le scan).
+  void _maybePersist() {
+    if (++_opsSincePersist >= _persistEveryOps) {
+      _opsSincePersist = 0;
+      saveScores();
+    }
   }
 
   int? latencyOf(String proxy) => _latencies[proxy];
@@ -237,7 +306,10 @@ class ProxyManager {
         added++;
       }
     }
-    if (added > 0) enabled = _proxies.isNotEmpty;
+    if (added > 0) {
+      enabled = _proxies.isNotEmpty;
+      loadScores(); // restaure les scores des proxys fusionnés (unawaited)
+    }
     return added;
   }
 }
