@@ -1371,6 +1371,33 @@ class ScannerService {
     return false;
   }
 
+  /// Détecte un HTTP 200 qui n'est PAS un vrai handshake Stalker : page HTML,
+  /// challenge Cloudflare servi en 200, interstitiel du proxy, etc. Un vrai
+  /// handshake renvoie du JSON ({"js":... ou {"token":...). Si le corps commence
+  /// par du HTML (<) ou contient des marqueurs Cloudflare/challenge, c'est un
+  /// défi qu'il faut tenter de passer en UA navigateur (phase CF/Safari).
+  bool _isChallenge200(String? body) {
+    if (body == null || body.isEmpty) return false;
+    final trimmed = body.trimLeft();
+    // Vrai JSON Stalker → pas un challenge.
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) return false;
+    final low = body.toLowerCase();
+    // HTML ou marqueurs connus de front/anti-bot.
+    if (trimmed.startsWith('<') ||
+        low.contains('<!doctype') ||
+        low.contains('<html') ||
+        low.contains('cloudflare') ||
+        low.contains('cf-chl') ||
+        low.contains('cf-mitigated') ||
+        low.contains('just a moment') ||
+        low.contains('checking your browser') ||
+        low.contains('attention required') ||
+        low.contains('challenge-platform')) {
+      return true;
+    }
+    return false;
+  }
+
   /// Extrait le token depuis le body d'un handshake Stalker, en rejetant
   /// explicitement les réponses "debug dump" qui simulent un 200 OK sans
   /// retourner de vrai JSON. Utilise la regex "token":"..." classique.
@@ -2176,6 +2203,11 @@ class ScannerService {
     String? successModel;
     String cfBrowserUa = ''; // UA navigateur gagnant si handshake CF/Safari
     int _lastHandshakeCode = 0; // dernier code HTTP reçu (pour remplacer "NO TOKEN")
+    // Un HTTP 200 SANS token dont le corps n'est pas du JSON Stalker (HTML,
+    // challenge Cloudflare servi en 200, page du proxy...) : le front répond OK
+    // mais sert une page de défi au lieu du handshake. Dans ce cas on force la
+    // phase CF/Safari (UA navigateur) comme pour un 403/302.
+    bool challenge200 = false;
 
     final allMethods = [
       {'name': 'MAG200', 'ua': 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3', 'model': 'MAG200'},
@@ -2252,6 +2284,10 @@ class ScannerService {
               if (t != null && t != 'null' && t.isNotEmpty) {
                 return {'endpoint': ep, 'token': t, 'method': firstMethod['name'], 'model': firstMethod['model']};
               }
+              // 200 sans token : challenge éventuel (HTML/Cloudflare servi en 200).
+              if (_isChallenge200(body)) {
+                return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec, 'challenge': true};
+              }
             }
             return {'endpoint': ep, 'status': statusCode, 'retryAfter': retryAfterSec};
           } catch (_) {
@@ -2273,6 +2309,7 @@ class ScannerService {
         }
         final sc = r['status'] as int? ?? 0;
         if (sc > 0) _lastHandshakeCode = sc;
+        if (r['challenge'] == true) challenge200 = true;
         if (sc == 429 || sc == 503) batch429 = true;
         final ra = r['retryAfter'] as int?;
         if (ra != null && (batchRetryAfter == null || ra > batchRetryAfter)) batchRetryAfter = ra;
@@ -2344,6 +2381,12 @@ class ScannerService {
               print('[SHAMMA] TOKEN OK via ${method['name']} @ $endpoint');
               break;
             }
+            // 200 mais pas de token : si le corps est une page de challenge
+            // (HTML/Cloudflare servi en 200), on force la phase CF/Safari.
+            if (_isChallenge200(body)) {
+              challenge200 = true;
+              print('[SHAMMA] 200 sans token = challenge @ $endpoint -> CF/Safari forcé');
+            }
           } else if (statusCode == 200 && body != null && _isDebugDumpResponse(body)) {
             print('[SHAMMA] FAKE handshake (debug dump) @ $endpoint — ignoré');
             // Blacklist immédiate du proxy coupable : il pollue tout le scan
@@ -2375,6 +2418,7 @@ class ScannerService {
     if (cfSafariFallback && (token == null || token == 'null') &&
         _lastHandshakeCode != 429 && _lastHandshakeCode != 503 &&
         ((_wafHits[portalBase] ?? 0) > 0 || _lastHandshakeCode == 403 ||
+         challenge200 ||
          _cfRedirectCodes.contains(_lastHandshakeCode))) {
       // Liste d'essais aplatie : le couple (endpoint, UA) gagnant déjà mémorisé
       // pour ce serveur D'ABORD, puis la recherche complète en repli.
@@ -2490,6 +2534,12 @@ class ScannerService {
       if (_banCodes.contains(_lastHandshakeCode)) {
         if (proxy == null) _noteBanIp(portalBase, _lastHandshakeCode);
         return {'valid': false, 'reason': 'IP bloquée au handshake (HTTP $_lastHandshakeCode)', 'responseCode': 'BAN_IP'};
+      }
+      // Challenge 200 non franchi même en UA navigateur : le front (Cloudflare)
+      // sert une page de défi au lieu du handshake. On le signale distinctement
+      // pour que ce ne soit pas confondu avec un simple "pas de token".
+      if (challenge200) {
+        return {'valid': false, 'reason': 'Challenge Cloudflare (200) non franchi', 'responseCode': 'CHALLENGE'};
       }
       final failCode = _lastHandshakeCode > 0 ? _lastHandshakeCode.toString() : 'FAIL';
       return {'valid': false, 'reason': 'Handshake échoué — aucun token obtenu', 'responseCode': failCode};
