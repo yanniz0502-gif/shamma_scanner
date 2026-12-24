@@ -252,8 +252,17 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
             // boucle). Le WAF/BAN_IP est pénalisé plus bas via reportFailure.
             if (widget.useProxies && proxyMap != null) {
               final _rc = (res['responseCode'] ?? '').toString();
-              if (_rc != 'WAF' && _rc != 'BAN_IP') {
-                widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+              final _px = proxyMap['http'] ?? '';
+              if (_rc == 'WAF' || _rc == 'BAN_IP') {
+                // pénalisé plus bas via reportFailure
+              } else if (_rc.startsWith('CF-')) {
+                // erreur CF origine/DNS = serveur mort, pas la faute du proxy → neutre
+              } else if (res['valid'] == true || _rc.startsWith('200')) {
+                // vrai 200 / HIT = proxy productif → gros bonus (remonte en tête)
+                widget.proxyManager.reportSuccess(_px, weight: 3);
+              } else {
+                // a répondu (404/challenge...) → petit bonus
+                widget.proxyManager.reportSuccess(_px, weight: 1);
               }
             }
 

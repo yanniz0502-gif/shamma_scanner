@@ -1106,10 +1106,21 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           // blacklistée après quelques échecs, et qu'un proxy frais prenne le relais.
           if (widget.useProxies && proxyMap != null) {
             final _rc = (res['responseCode'] ?? '').toString();
+            final _px = proxyMap['http'] ?? '';
             if (_rc == 'WAF' || _rc == 'BAN_IP') {
-              widget.proxyManager.reportFailure(proxyMap['http'] ?? '');
+              // IP du proxy grillée sur ce serveur → pénaliser (cooldown/blacklist).
+              widget.proxyManager.reportFailure(_px);
+            } else if (_rc.startsWith('CF-')) {
+              // Erreur Cloudflare origine/DNS (1000...) = serveur mort, PAS la
+              // faute du proxy → ni bonus ni malus (neutre).
+            } else if (res['valid'] == true || _rc.startsWith('200')) {
+              // Vrai handshake 200 ou HIT = proxy productif → gros bonus pour
+              // qu'il remonte en tête de rotation.
+              widget.proxyManager.reportSuccess(_px, weight: 3);
             } else {
-              widget.proxyManager.reportSuccess(proxyMap['http'] ?? '');
+              // A répondu (404 chemin absent, challenge...) : petit bonus, on le
+              // garde en vie mais sans le prioriser comme un vrai 200.
+              widget.proxyManager.reportSuccess(_px, weight: 1);
             }
           }
 

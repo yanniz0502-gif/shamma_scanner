@@ -121,11 +121,14 @@ class ProxyManager {
   }
 
   /// Signale un succès : incrémente le score, réinitialise les échecs consécutifs.
-  void reportSuccess(String proxy) {
+  /// [weight] pondère le bonus : un vrai handshake 200 (proxy productif) mérite
+  /// plus qu'un simple "a répondu" (404/challenge). Le tri de getProxy() fait
+  /// alors remonter en priorité les proxys qui rendent des 200.
+  void reportSuccess(String proxy, {int weight = 1}) {
     if (proxy.isEmpty) return;
     _consecutiveFails[proxy] = 0;
     _rateLimitCounts[proxy] = 0; // le proxy répond à nouveau → reset rate-limit
-    _successCounts[proxy] = (_successCounts[proxy] ?? 0) + 1;
+    _successCounts[proxy] = (_successCounts[proxy] ?? 0) + (weight < 1 ? 1 : weight);
   }
 
   /// Signale un échec réseau : quarantaine exponentielle 20→40→80→…→300 s.
