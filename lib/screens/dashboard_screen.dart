@@ -109,6 +109,17 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   int _banThresholdBeforeToggle = 1;
   int _banCount = 0;
   DateTime? _lastAirplaneToggle;
+  // ── Bandeau VPN/proxy requis (v6.9.4) ──────────────────────────────────
+  // On regarde la toute première fenêtre du scan : si parmi les N premières
+  // tentatives on ne voit AUCUN signal positif (HIT, 200, 404) et qu'au
+  // moins K sont des BAN/WAF/CF-origin/FAIL, c'est que l'IP ou le proxy est
+  // grillé — on avertit l'utilisateur plutôt que de laisser tourner 500 MACs.
+  int _vpnEarlyWindow = 0;        // compte des MACs testés tant que la fenêtre dure
+  int _vpnEarlyBans = 0;          // dont bannis / WAF / CF-origin / FAIL / T/O
+  bool _vpnEarlyPositiveSeen = false; // true dès un HIT ou un code 2xx/404
+  bool _showVpnBanner = false;
+  static const int _vpnEarlyWindowSize = 20;
+  static const int _vpnEarlyBanTrigger = 15;
   Set<String> _hitLangFilters = {'ALL'};
   bool _smartBouquetOnly = false;
   int _minLiveFilter = 0;
@@ -499,6 +510,27 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     } catch (_) {}
   }
 
+  // ── Fenêtre VPN : alerte précoce proxy/IP grillé(e) (v6.9.4) ────────────
+  void _vpnStreakUpdate({required bool isHit, required String code}) {
+    if (_showVpnBanner) return;                   // déjà averti
+    if (_vpnEarlyPositiveSeen) return;            // on a vu un signe de vie, on arrête d'écouter
+    if (_vpnEarlyWindow >= _vpnEarlyWindowSize) return; // fenêtre dépassée
+    _vpnEarlyWindow++;
+    final c = code.toUpperCase();
+    final positive = isHit || c.startsWith('200') || c.startsWith('404') || c.startsWith('512');
+    if (positive) {
+      _vpnEarlyPositiveSeen = true;
+      return;
+    }
+    final isBan = c == 'BAN_IP' || c == 'BAN' || c == 'WAF' || c == 'FAIL' || c == 'T/O'
+        || c.startsWith('CF-') || c.startsWith('429') || c.startsWith('430') || c.startsWith('503')
+        || c.startsWith('502') || c.startsWith('520');
+    if (isBan) _vpnEarlyBans++;
+    if (_vpnEarlyBans >= _vpnEarlyBanTrigger) {
+      _showVpnBanner = true;
+    }
+  }
+
   // ── Airplane mode anti-ban (Android uniquement) ─────────────────────────
   Future<void> _triggerAirplaneMode() async {
     if (!Platform.isAndroid) return;
@@ -885,6 +917,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       _tested = 0; _hits = 0; _expired = 0; _invalid = 0; _errors = 0;
       _consecutiveHits = 0; _isHoneypot = false; _bestUaLocked = false;
       _banCount = 0;
+      _vpnEarlyWindow = 0; _vpnEarlyBans = 0; _vpnEarlyPositiveSeen = false; _showVpnBanner = false;
       _foundHits.clear(); _liveLogs.clear(); _testedCombos.clear();
       _last100.clear(); _cpmHistory.clear(); _cpm = 0;
       _slotCounter = 0;
@@ -1140,6 +1173,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             setState(() {
               markTested();
               String code = res['responseCode'] ?? '?';
+              _vpnStreakUpdate(isHit: res['valid'] == true, code: code);
               // (Le rate-limit proxy 429/503/430 est géré plus haut, hors setState.)
 
               final resCode = (res['responseCode'] ?? res['http_chain'] ?? '').toString();
@@ -2031,6 +2065,31 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           final isWide = Platform.isWindows || constraints.maxWidth >= 600;
           final hPad = isNarrow ? 8.0 : 16.0;
           final banners = <Widget>[
+            if (_showVpnBanner)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Color(0xFF7F1D1D), Color(0xFFB91C1C)]),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.redAccent),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.vpn_lock, color: Colors.yellowAccent, size: 18),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'IP / proxy grillé — change de VPN ou de pool de proxys, sinon le scan ne donnera rien.',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white70, size: 18),
+                    tooltip: 'Masquer',
+                    onPressed: () => setState(() => _showVpnBanner = false),
+                  ),
+                ]),
+              ),
             if (widget.isExtreme)
               Container(
                 margin: const EdgeInsets.only(bottom: 6),
