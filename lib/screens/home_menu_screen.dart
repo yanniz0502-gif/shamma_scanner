@@ -330,28 +330,30 @@ class HomeMenuScreen extends StatelessWidget {
             const SizedBox(height: 14),
             Expanded(
               child: LayoutBuilder(builder: (ctx, c) {
-                // Grille responsive — breakpoints séparés par plateforme :
-                // sur Windows/Mac/Linux on vise 5-6 colonnes pour voir les 12
-                // tuiles sans scroll ; sur Android/iOS (tablette ou téléphone)
-                // on garde moins de colonnes pour que les tuiles soient plus
-                // grandes et lisibles au doigt — v6.9.17 (demande tablette).
+                // Grille responsive — breakpoints séparés par plateforme.
+                // v6.9.22 : sur Android/iOS on détecte tablette vs téléphone
+                // via shortestSide ≥ 600 (critère Flutter standard), au lieu
+                // de deviner selon la largeur courante qui dépend de
+                // l'orientation. Sur une tablette on garantit au minimum
+                // 3 colonnes même en portrait — avant, une tablette tenue
+                // debout tombait sous 720 px et retombait à 2 cols comme un
+                // téléphone.
                 final w = c.maxWidth;
+                final shortSide = MediaQuery.sizeOf(ctx).shortestSide;
                 final platform = Theme.of(ctx).platform;
                 final bool isTouch = platform == TargetPlatform.android
                                   || platform == TargetPlatform.iOS;
+                final bool isTablet = isTouch && shortSide >= 600;
                 final int cols;
                 final double ratio;
-                if (isTouch) {
-                  // Seuil de 4 colonnes abaissé de 1200 → 960 (v6.9.19) :
-                  // les tablettes 10" en paysage (≈1180 px utile) passent
-                  // maintenant à 4 colonnes au lieu de rester à 3, les tuiles
-                  // deviennent un peu plus petites. Portrait (768 px) garde
-                  // 3 colonnes, et le ratio est légèrement allongé pour les
-                  // rendre plus plates.
-                  if (w >= 960)        { cols = 4; ratio = 1.20; }  // tablette paysage
-                  else if (w >= 720)   { cols = 3; ratio = 1.20; }  // tablette portrait
-                  else if (w >= 480)   { cols = 2; ratio = 1.30; }  // téléphone paysage
-                  else                 { cols = 2; ratio = 1.35; }  // téléphone portrait
+                if (isTablet) {
+                  if (w >= 1100)       { cols = 5; ratio = 1.15; }  // tablette XL paysage
+                  else if (w >= 840)   { cols = 4; ratio = 1.20; }  // tablette 10" paysage
+                  else                 { cols = 3; ratio = 1.20; }  // tablette portrait
+                } else if (isTouch) {
+                  // Téléphone (vrai) — shortestSide < 600.
+                  if (w >= 600)        { cols = 3; ratio = 1.25; }  // téléphone paysage
+                  else                 { cols = 2; ratio = 1.30; }  // téléphone portrait
                 } else {
                   // Desktop (Windows, macOS, Linux) — inchangé.
                   if (w >= 1100)       { cols = 6; ratio = 1.15; }
@@ -381,7 +383,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.21',
+                child: Text('v6.9.22',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),
