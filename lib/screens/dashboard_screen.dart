@@ -2996,17 +2996,46 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             // (si.detectedPortalPath / si.portalVersion), affinés ensuite par
             // le scan en cours (_detectedEndpointPath / _detectedPortalVersion).
             // → affichés dès le démarrage, pas besoin d'attendre un hit.
-            final endpointPath = _detectedEndpointPath.isNotEmpty
+            // v6.9.34 — fallback sur le chemin de widget.server (l'URL saisie
+            // contient souvent déjà le path final : /c/, /portal.php, etc.)
+            // + un "/" tout seul n'est pas un endpoint utile → on l'ignore.
+            String endpointPath = _detectedEndpointPath.isNotEmpty
                 ? _detectedEndpointPath
                 : (si?.detectedPortalPath ?? '');
+            if (endpointPath == '/' || endpointPath.isEmpty) {
+              final p = Uri.tryParse(widget.server)?.path ?? '';
+              if (p.isNotEmpty && p != '/') endpointPath = p;
+            }
             final portalVer = _detectedPortalVersion.isNotEmpty
                 ? _detectedPortalVersion
                 : (si?.portalVersion ?? '');
             final parts = <String>[];
             if (base != null) parts.add(base);
-            if (endpointPath.isNotEmpty) parts.add(endpointPath);
+            if (endpointPath.isNotEmpty && endpointPath != '/') parts.add(endpointPath);
             if (portalVer.isNotEmpty) parts.add('v$portalVer');
             final fullPanel = parts.isEmpty ? null : parts.join(' · ');
+
+            // Libellé lisible du type de portail Stalker (v6.9.34).
+            // Même sans hit encore, on devine à partir du chemin présent
+            // dans l'URL d'origine. "en détection" si vraiment rien connu.
+            String portalType;
+            final p = endpointPath.toLowerCase();
+            if (p.contains('server/load.php')) {
+              portalType = 'STALKER server/load.php';
+            } else if (p.contains('c/portal.php')) {
+              portalType = 'STALKER c/portal.php';
+            } else if (p.endsWith('/portal.php') || p.contains('portal.php')) {
+              portalType = 'STALKER portal.php';
+            } else if (p.endsWith('/c/') || p.endsWith('/c')) {
+              portalType = 'STALKER /c/ (classique)';
+            } else if (p == '/stalker_portal/server/load.php'
+                    || p.contains('stalker_portal')) {
+              portalType = 'STALKER stalker_portal/server/load.php';
+            } else if (endpointPath.isNotEmpty) {
+              portalType = 'STALKER $endpointPath';
+            } else {
+              portalType = 'en détection…';
+            }
             final codeColor = _lastHttpCode == '200' || _lastHttpCode == '404' || _lastHttpCode == '512' || _lastHttpCode.startsWith('200')
                 ? Colors.greenAccent
                 : _lastHttpCode == 'BAN_IP' || _lastHttpCode == 'BAN' || _lastHttpCode == 'FAIL'
@@ -3031,6 +3060,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 _dashRow(Icons.developer_board, 'Panel', fullPanel, Colors.white70),
               // MODE : type serveur
               _dashRow(Icons.tune, 'MODE', modeLabel, Colors.cyanAccent),
+              // Type de portail (STALKER uniquement) — toujours visible pour
+              // qu'on voie d'un coup d'œil si c'est un /c/, portal.php ou
+              // server/load.php, demandé par Rahou (v6.9.34).
+              if (widget.serverType == 'mag' || widget.serverType == 'universal')
+                _dashRow(Icons.account_tree_outlined, 'Type', portalType,
+                    portalType == 'en détection…' ? Colors.white54 : Colors.amberAccent),
               // THREADS
               _dashRow(Icons.developer_board, 'THREADS',
                   '${widget.threads}',
