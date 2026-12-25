@@ -5,6 +5,7 @@ import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
 import '../services/translations.dart';
 import 'source_screen.dart';
+import 'server_type_screen.dart';
 import 'multi_scan_setup_screen.dart';
 import 'precheck_screen.dart';
 import 'mac_generator_screen.dart';
@@ -47,11 +48,25 @@ class HomeMenuScreen extends StatelessWidget {
     Navigator.push(ctx, MaterialPageRoute(builder: (_) => build()));
   }
 
-  /// Lance Panelhost sur une URL donnée.
+  /// Lance Panelhost sur une URL donnée. Quand l'utilisateur appuie sur
+  /// « Lancer scan » dans Panelhost, on enchaîne DIRECTEMENT sur le vrai flux
+  /// Shamma (ServerTypeScreen → combo → threads → dashboard), avec l'URL
+  /// et le type (MAG/Xtream) déjà pré-remplis — comme le fait URL Scan pour
+  /// que l'utilisateur n'ait pas à retaper l'URL.
   void _launchPanelhost(BuildContext ctx, String url) {
     _open(ctx, () => MonkeyHostScreen(
       serverUrl: url, language: language,
-      onUseScan: (u, type) { Navigator.pop(ctx); _openSource(ctx); },
+      onUseScan: (u, type) {
+        // MonkeyHostScreen pop déjà avant d'appeler onUseScan ; on push le
+        // flux de scan complet avec l'URL + le type détecté.
+        final preType = (type == 'auto' || type.isEmpty) ? null : type;
+        Navigator.push(ctx, MaterialPageRoute(builder: (_) => ServerTypeScreen(
+          server: u, language: language,
+          aiManager: aiManager, telegram: telegram, proxyManager: proxyManager,
+          scannerName: 'Panelhost',
+          initialType: preType,
+        )));
+      },
     ));
   }
 
@@ -319,7 +334,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('v6.9.9',
+                  Text('v6.9.10',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                   Text('${proxyManager.total} ${t('menu_proxies_loaded')}',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
