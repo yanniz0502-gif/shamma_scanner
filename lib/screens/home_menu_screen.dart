@@ -295,8 +295,8 @@ class HomeMenuScreen extends StatelessWidget {
           child: Column(children: [
             const SizedBox(height: 14),
             Text(t('menu_main'),
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.45),
-                    fontSize: 10, letterSpacing: 2)),
+                style: const TextStyle(color: Color(0xFF00E5FF),
+                    fontSize: 10, letterSpacing: 3, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Text(t('menu_question'),
                 style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
@@ -334,7 +334,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('v6.9.11',
+                  Text('v6.9.12',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                   Text('${proxyManager.total} ${t('menu_proxies_loaded')}',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
@@ -557,12 +557,15 @@ class _MenuTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // Titre dans la couleur d'accent de la tuile pour casser
+                  // le monochrome et donner un vrai jeu de couleurs.
                   Text(title,
-                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500)),
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.2)),
                   const SizedBox(height: 2),
                   Text(subtitle,
                       maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 10)),
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 10)),
                 ],
               ),
             ],
