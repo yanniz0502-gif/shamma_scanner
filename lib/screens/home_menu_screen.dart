@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_print
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart' show kShammaLangKey;
@@ -18,6 +19,7 @@ import 'proxy_screen.dart';
 import 'library_screen.dart';
 import 'settings_screen.dart';
 import 'urlscan_screen.dart';
+import '../services/account_library_service.dart';
 
 /// Menu d'accueil façon scannerv5 : 12 tuiles cliquables qui exposent tous
 /// les outils déjà présents dans Shamma. Affiché juste après l'écran des
@@ -299,10 +301,18 @@ class HomeMenuScreen extends StatelessWidget {
         iconTheme: const IconThemeData(color: Colors.white70),
         elevation: 0,
         title: Row(children: [
-          const Icon(Icons.radar, color: Color(0xFF00E5FF), size: 22),
-          const SizedBox(width: 8),
-          const Text('Shamma Scanner',
-              style: TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.bold, fontSize: 16)),
+          // Monogramme PRL — signature de l'auteur, en lieu et place du radar
+          // générique. Gradient cyan nuit → ambre cuivre, typographie mono.
+          const _PrlLogo(),
+          const SizedBox(width: 10),
+          const Text('SHAMMA',
+              style: TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.bold,
+                  fontSize: 16, letterSpacing: 2, fontFamily: 'monospace')),
+          const SizedBox(width: 4),
+          Text('//SCANNER',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.45),
+                  fontSize: 10, letterSpacing: 1.5, fontFamily: 'monospace',
+                  fontWeight: FontWeight.w500)),
           const Spacer(),
           // Sélecteur de langue : drapeau du courant, popup des 4 choix,
           // persistance SharedPreferences puis pushReplacement du menu
@@ -331,6 +341,11 @@ class HomeMenuScreen extends StatelessWidget {
             const SizedBox(height: 4),
             Text(t('menu_question'),
                 style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 10),
+            // Bandeau signature PRL : stats en direct (hits sauvegardés,
+            // favoris serveurs, proxys en pool) pour que l'utilisateur voie
+            // ses chiffres de chasse dès l'ouverture de l'app.
+            _PrlStatsBar(proxyManager: proxyManager),
             const SizedBox(height: 14),
             Expanded(
               child: LayoutBuilder(builder: (ctx, c) {
@@ -383,12 +398,21 @@ class HomeMenuScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
               ),
-              // Footer minimal : juste la version. Le compteur de proxys est
-              // pertinent dans la tuile Gestion proxys et pendant le scan,
-              // pas sur l'écran d'accueil (retiré v6.9.13).
-              child: Center(
-                child: Text('v6.9.24',
-                    style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
+              // Footer signé « by PRL » — identité de l'auteur, en italique
+              // ambre cuivre sur la droite de la version.
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text('v6.9.25',
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
+                  Text(' · ',
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
+                  const Text('by ',
+                      style: TextStyle(color: Color(0xFFCD7F32), fontSize: 10, fontStyle: FontStyle.italic)),
+                  const Text('PRL',
+                      style: TextStyle(color: Color(0xFFCD7F32), fontSize: 10,
+                          fontWeight: FontWeight.bold, letterSpacing: 2, fontFamily: 'monospace')),
+                ],
               ),
             ),
           ]),
@@ -511,6 +535,122 @@ extension _HomeMenuTelegram on HomeMenuScreen {
         ],
       )),
     );
+  }
+}
+
+/// Monogramme PRL — signature visuelle de l'auteur. Carré arrondi avec
+/// gradient cyan nuit → ambre cuivre et les lettres « PRL » en mono-serif
+/// serrées. Remplace l'icône radar générique partout où elle apparaissait.
+class _PrlLogo extends StatelessWidget {
+  const _PrlLogo();
+  double get size => 30;
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size, height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(size * 0.22),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xFF0a1628), Color(0xFF00d4ff), Color(0xFFCD7F32)],
+          stops: [0.0, 0.55, 1.0],
+        ),
+        boxShadow: const [BoxShadow(color: Color(0x6600E5FF), blurRadius: 10, spreadRadius: -2)],
+      ),
+      alignment: Alignment.center,
+      child: Text('PRL',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: size * 0.32,
+            fontWeight: FontWeight.w900,
+            fontFamily: 'monospace',
+            letterSpacing: -0.5,
+            height: 1,
+            shadows: const [Shadow(color: Colors.black54, blurRadius: 2)],
+          )),
+    );
+  }
+}
+
+/// Bandeau statistiques signé PRL, affiché juste sous le sous-titre du menu.
+/// Trois stats live : hits sauvegardés (AccountLibraryService), favoris
+/// serveurs (SharedPreferences shamma_favorites_v2), proxys dans le pool.
+/// Se recharge à chaque ouverture du menu.
+class _PrlStatsBar extends StatefulWidget {
+  final ProxyManager proxyManager;
+  const _PrlStatsBar({required this.proxyManager});
+  @override
+  State<_PrlStatsBar> createState() => _PrlStatsBarState();
+}
+
+class _PrlStatsBarState extends State<_PrlStatsBar> {
+  int _hits = 0;
+  int _favs = 0;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+  Future<void> _load() async {
+    try {
+      final hits = (await AccountLibraryService.list()).length;
+      final prefs = await SharedPreferences.getInstance();
+      final favRaw = prefs.getString('shamma_favorites_v2') ?? '[]';
+      int favCount = 0;
+      try {
+        final decoded = jsonDecode(favRaw);
+        if (decoded is List) favCount = decoded.length;
+      } catch (_) {}
+      if (mounted) setState(() { _hits = hits; _favs = favCount; });
+    } catch (_) {}
+  }
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF00E5FF).withValues(alpha: 0.06),
+            const Color(0xFFCD7F32).withValues(alpha: 0.06),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Row(children: [
+        _StatChip(icon: Icons.gps_fixed, label: '$_hits', hint: 'hits', color: const Color(0xFF7DFFB2)),
+        const SizedBox(width: 10),
+        _StatChip(icon: Icons.star, label: '$_favs', hint: 'favoris', color: const Color(0xFFFFB86B)),
+        const SizedBox(width: 10),
+        _StatChip(icon: Icons.dns, label: '${widget.proxyManager.total}', hint: 'proxys', color: const Color(0xFFB8A6FF)),
+        const Spacer(),
+        const Text('by ',
+            style: TextStyle(color: Color(0xFFCD7F32), fontSize: 10, fontStyle: FontStyle.italic)),
+        const Text('PRL',
+            style: TextStyle(color: Color(0xFFCD7F32), fontSize: 11,
+                fontWeight: FontWeight.bold, letterSpacing: 2, fontFamily: 'monospace')),
+      ]),
+    );
+  }
+}
+
+/// Chip compact des stats (icône couleur + nombre + hint).
+class _StatChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String hint;
+  final Color color;
+  const _StatChip({required this.icon, required this.label, required this.hint, required this.color});
+  @override
+  Widget build(BuildContext context) {
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, color: color, size: 13),
+      const SizedBox(width: 4),
+      Text(label, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'monospace')),
+      const SizedBox(width: 3),
+      Text(hint, style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
+    ]);
   }
 }
 

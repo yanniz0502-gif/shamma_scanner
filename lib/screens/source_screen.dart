@@ -1669,6 +1669,21 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(children: [
+          // Pastille de santé PRL (v6.9.25) : vert = dernier test OK,
+          // rouge = dernier test échoué, gris = jamais testé. D'un coup
+          // d'œil on sait quels favoris sont encore vivants sans retester.
+          Container(
+            width: 10, height: 10,
+            margin: const EdgeInsets.only(right: 10),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: fav.lastTestOk == true ? const Color(0xFF7DFFB2)
+                   : fav.lastTestOk == false ? const Color(0xFFFF6B6B)
+                   : Colors.white24,
+              boxShadow: fav.lastTestOk == true ? [const BoxShadow(
+                color: Color(0xFF7DFFB2), blurRadius: 6, spreadRadius: -1)] : null,
+            ),
+          ),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(fav.name,
