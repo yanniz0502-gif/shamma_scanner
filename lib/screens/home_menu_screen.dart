@@ -264,14 +264,13 @@ class HomeMenuScreen extends StatelessWidget {
           standalone: true,
         )),
       ),
+      // Tuile unique Bibliothèque : ouvre LibraryScreen qui gère à la fois
+      // les hits sauvegardés ET le lancement du lecteur EPG via PlayerScreen
+      // (qui a besoin d'un hit en argument). L'ancienne tuile « Lecteur Live »
+      // pointait vers le même écran — doublon retiré v6.9.18.
       _MenuTile(
         icon: Icons.favorite, color: const Color(0xFFFF9EC6),
         title: t('menu_library'), subtitle: t('menu_library_sub'),
-        onTap: () => _open(context, () => LibraryScreen(language: language)),
-      ),
-      _MenuTile(
-        icon: Icons.play_arrow, color: const Color(0xFF7DFFB2),
-        title: t('menu_player'), subtitle: t('menu_player_sub'),
         onTap: () => _open(context, () => LibraryScreen(language: language)),
       ),
       _MenuTile(
@@ -372,7 +371,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.17',
+                child: Text('v6.9.18',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),
