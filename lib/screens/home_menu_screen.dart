@@ -223,14 +223,24 @@ class HomeMenuScreen extends StatelessWidget {
             const SizedBox(height: 14),
             Expanded(
               child: LayoutBuilder(builder: (ctx, c) {
-                final cols = c.maxWidth >= 600 ? 3 : 2;
+                // Grille responsive : on vise à montrer les 12 tuiles sans
+                // avoir à scroller sur un PC. Sur une fenêtre large (≥1100 px)
+                // 6 colonnes × 2 rangées suffisent. Sur mobile on garde 2 cols.
+                final w = c.maxWidth;
+                final int cols;
+                final double ratio;
+                if (w >= 1100)      { cols = 6; ratio = 1.15; }
+                else if (w >= 850)  { cols = 5; ratio = 1.20; }
+                else if (w >= 650)  { cols = 4; ratio = 1.25; }
+                else if (w >= 480)  { cols = 3; ratio = 1.30; }
+                else                { cols = 2; ratio = 1.35; }
                 return GridView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                   itemCount: tiles.length,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: cols,
                     mainAxisSpacing: 8, crossAxisSpacing: 8,
-                    childAspectRatio: 1.35,
+                    childAspectRatio: ratio,
                   ),
                   itemBuilder: (_, i) => tiles[i],
                 );
@@ -244,7 +254,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('v6.9.6',
+                  Text('v6.9.7',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                   Text('${proxyManager.total} proxys chargés',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
