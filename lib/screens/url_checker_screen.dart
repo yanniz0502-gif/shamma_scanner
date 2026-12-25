@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/translations.dart';
+import '../widgets/cockpit_header.dart';
 import '../services/server_info_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
@@ -168,6 +169,11 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
         ),
         body: LayoutBuilder(builder: (ctx, c) {
           final inner = Column(children: [
+          // Header COCKPIT (v6.9.39)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: CockpitHeader(title: 'Valider les URL', accent: Color(0xFF7DFFB2)),
+          ),
           // ── Zone de saisie ────────────────────────────────────────────────
           Container(
             color: const Color(0xFF0A1520),

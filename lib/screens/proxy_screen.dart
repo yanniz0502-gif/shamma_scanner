@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'thread_screen.dart';
+import '../widgets/cockpit_header.dart';
 import '../services/translations.dart';
 import '../services/proxy_scraper.dart';
 import '../services/proxy_checker.dart';
@@ -376,6 +377,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // Header COCKPIT (v6.9.39)
+                const CockpitHeader(title: 'Gestion des proxys', accent: Color(0xFF00E5FF)),
                 // ── Panneau stats proxies ─────────────────────
                 _buildProxyStatsPanel(),
                 const SizedBox(height: 16),

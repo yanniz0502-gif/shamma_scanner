@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import '../widgets/cockpit_header.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/translations.dart';
 
@@ -197,6 +198,8 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
       ),
       body: LayoutBuilder(builder: (ctx, c) {
         final inner = ListView(padding: const EdgeInsets.all(14), children: [
+        // Header COCKPIT (v6.9.39)
+        const CockpitHeader(title: 'Générateur MAC', accent: Color(0xFFFF9EC6)),
         // ── OUI list ─────────────────────────────────────────────────────────
         _section('MAC Prefix (OUI)', Icons.tag),
         const SizedBox(height: 6),
