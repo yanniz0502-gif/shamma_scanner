@@ -668,7 +668,12 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     }
     final nameCtrl = TextEditingController(
         text: existing?.name ?? Uri.tryParse(url)?.host ?? url);
-    String type = existing?.type ?? 'auto';
+    // v6.9.24 : quand on arrive via « Scanner MAC » ou « Scan login:pass »
+    // du menu, pré-cocher le type correspondant pour que l'ajout tombe
+    // automatiquement dans le bon bac de favoris.
+    String type = existing?.type
+        ?? (widget.initialType == 'stalker' ? 'stalker'
+         : widget.initialType == 'xtream' ? 'xtream' : 'auto');
     String cc = existing?.countryCode ?? '';
     bool hasVpn = existing?.hasVpn ?? false;
     bool hasProxy = existing?.hasProxy ?? false;
@@ -1531,7 +1536,24 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
 
   // ── Section Favoris ───────────────────────────────────────────
 
+  /// Favoris visibles selon la tuile d'entrée : « Scanner MAC » ne voit que
+  /// les favoris MAG (stalker + auto), « Scan login:pass » ne voit que les
+  /// favoris Xtream (xtream + auto). Sans initialType, tout est montré.
+  /// Les actions (export, import, test-all) continuent d'agir sur la liste
+  /// complète pour ne rien perdre côté stockage (v6.9.24).
+  List<FavoriteServer> get _visibleFavorites {
+    final t = widget.initialType;
+    if (t == 'stalker') {
+      return _favorites.where((f) => f.type == 'stalker' || f.type == 'auto').toList();
+    }
+    if (t == 'xtream') {
+      return _favorites.where((f) => f.type == 'xtream' || f.type == 'auto').toList();
+    }
+    return _favorites;
+  }
+
   Widget _buildFavoritesSection(String Function(String) t) {
+    final visible = _visibleFavorites;
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF0D1A26),
@@ -1548,7 +1570,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             child: Row(children: [
               const Icon(Icons.star, color: Colors.amber, size: 16),
               const SizedBox(width: 6),
-              Text('${t('src_favorites')} (${_favorites.length})',
+              Text('${t('src_favorites')} (${visible.length})',
                   style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 13)),
               const Spacer(),
               // Export
@@ -1600,7 +1622,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         ),
         // Corps expansible
         if (_favExpanded) ...[
-          if (_favorites.isEmpty)
+          if (visible.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Text(t('src_no_favorites'),
@@ -1610,9 +1632,9 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: _favorites.length,
+              itemCount: visible.length,
               separatorBuilder: (_, __) => const Divider(height: 1, color: Colors.white10),
-              itemBuilder: (_, i) => _buildFavCard(_favorites[i]),
+              itemBuilder: (_, i) => _buildFavCard(visible[i]),
             ),
         ],
       ]),
