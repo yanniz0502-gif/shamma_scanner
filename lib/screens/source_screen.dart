@@ -10,6 +10,7 @@ import 'server_type_screen.dart';
 import 'urlscan_screen.dart';
 import 'server_test_screen.dart';
 import 'proxy_screen.dart';
+import 'monkey_host_screen.dart';
 import '../widgets/info_row.dart';
 import '../services/translations.dart';
 import '../services/server_info_service.dart';
@@ -975,6 +976,27 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
   }
 
   // ── Preflight analyse + lancement depuis la liste URLScan ────────
+  /// Ouvre Panelhost (MonkeyHostScreen) sur l'URL courante — même chemin que
+  /// la tuile Panelhost du menu d'accueil. Au retour « Lancer scan », on
+  /// enchaîne sur ServerTypeScreen avec l'URL et le type pré-remplis.
+  void _launchPanelhost() {
+    final url = _serverCtrl.text.trim();
+    if (url.isEmpty) return;
+    Navigator.push(context, MaterialPageRoute(builder: (_) => MonkeyHostScreen(
+      serverUrl: url, language: widget.language,
+      onUseScan: (u, type) {
+        final preType = (type == 'auto' || type.isEmpty) ? null : type;
+        Navigator.push(context, MaterialPageRoute(builder: (_) => ServerTypeScreen(
+          server: u, language: widget.language,
+          aiManager: widget.aiManager, telegram: widget.telegram,
+          proxyManager: widget.proxyManager,
+          scannerName: 'Panelhost',
+          initialType: preType,
+        )));
+      },
+    )));
+  }
+
   Future<void> _analyzeAndGoScan(String url, {String? forcedType}) async {
     _unfocus();
     // Si le type est forcé (depuis MonkeyHost), aller directement sans analyse
@@ -1475,7 +1497,11 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                         _buildAnalysisProxyChip(),
                         const SizedBox(height: 8),
 
-                        // Boutons Analyser / Valider
+                        // Boutons Analyser / Panelhost / Valider (v6.9.33)
+                        // L'icône Panelhost 🌐 entre Analyser et Valider lance
+                        // le flow MonkeyHostScreen sur l'URL courante — même
+                        // chemin que la tuile « Panelhost » du menu d'accueil,
+                        // sans avoir à ressortir et retaper l'URL.
                         Row(children: [
                           Expanded(
                             child: OutlinedButton.icon(
@@ -1507,7 +1533,25 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
+                          // Icône Panelhost — bascule l'URL vers MonkeyHost
+                          Tooltip(
+                            message: 'Panelhost (MonkeyHost) sur cette URL',
+                            child: OutlinedButton(
+                              onPressed: serverFilled ? _launchPanelhost : null,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFFFB86B),
+                                side: BorderSide(color: const Color(0xFFFFB86B)
+                                    .withValues(alpha: serverFilled ? 0.5 : 0.2)),
+                                backgroundColor: const Color(0xFFFFB86B)
+                                    .withValues(alpha: serverFilled ? 0.07 : 0.0),
+                                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                              child: const Icon(Icons.travel_explore, size: 19),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: serverFilled ? () => _analyzeAndGoScan(
