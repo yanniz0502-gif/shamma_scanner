@@ -155,6 +155,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   // ── Auto-refresh proxies ─────────────────────────────────────────────────
   Timer? _proxyRefreshTimer;
   bool _proxyRefreshing = false;
+  // v6.9.31 — Rafraîchissement manuel du badge réseau (clic sur le badge en
+  // haut à droite après un changement de VPN).
+  bool _netRefreshing = false;
 
   // ── Statut réseau (VPN/Proxy/Hosting + pays) ─────────────────────────────
   NetworkStatus? _netStatus;
@@ -246,10 +249,29 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _refreshLibCount();
   }
 
-  Future<void> _refreshNetworkStatus() async {
-    final s = await NetworkStatusService.fetch();
-    if (!mounted || s == null) return;
-    setState(() => _netStatus = s);
+  Future<void> _refreshNetworkStatus({bool manual = false}) async {
+    if (manual) {
+      if (_netRefreshing) return;
+      if (mounted) setState(() => _netRefreshing = true);
+    }
+    // Bypass du cache pour refléter un changement de VPN immédiat.
+    final s = await NetworkStatusService.fetch(force: manual);
+    if (!mounted) return;
+    setState(() {
+      if (s != null) _netStatus = s;
+      if (manual) _netRefreshing = false;
+    });
+    if (manual && s != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('✓ ${s.flag} ${s.country} · ${s.isp} · IP ${s.ip}'),
+            duration: const Duration(seconds: 3)),
+      );
+    } else if (manual && s == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Impossible de récupérer l\'IP actuelle'),
+            duration: Duration(seconds: 2)),
+      );
+    }
   }
 
   Widget _buildNetBadge(NetworkStatus s) {
@@ -261,28 +283,42 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 ? (Colors.amberAccent, Icons.cloud, 'HOSTING')
                 : (Colors.white54, Icons.public, 'DIRECT');
     final ispShort = s.isp.length > 14 ? '${s.isp.substring(0, 14)}…' : s.isp;
+    // v6.9.31 — Badge cliquable : rafraîchit l'IP affichée après un changement
+    // de VPN. Un spinner remplace l'icône pendant la vérif. Tooltip mis à jour
+    // pour indiquer explicitement le geste.
     return Tooltip(
-      message: '${s.country} · ${s.isp}\nIP ${s.ip}',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          border: Border.all(color: color.withValues(alpha: 0.5), width: 0.7),
-          borderRadius: BorderRadius.circular(3),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(s.flag, style: const TextStyle(fontSize: 10)),
-          const SizedBox(width: 4),
-          Icon(icon, size: 10, color: color),
-          const SizedBox(width: 3),
-          Text(label,
-              style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
-          if (ispShort.isNotEmpty) ...[
+      message: '${s.country} · ${s.isp}\nIP ${s.ip}\n(cliquer pour rafraîchir)',
+      child: InkWell(
+        onTap: _netRefreshing ? null : () => _refreshNetworkStatus(manual: true),
+        borderRadius: BorderRadius.circular(3),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            border: Border.all(color: color.withValues(alpha: 0.5), width: 0.7),
+            borderRadius: BorderRadius.circular(3),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(s.flag, style: const TextStyle(fontSize: 10)),
             const SizedBox(width: 4),
-            Text('· $ispShort',
-                style: TextStyle(color: color.withValues(alpha: 0.75), fontSize: 9)),
-          ],
-        ]),
+            if (_netRefreshing)
+              SizedBox(width: 10, height: 10,
+                  child: CircularProgressIndicator(strokeWidth: 1.4, color: color))
+            else
+              Icon(icon, size: 10, color: color),
+            const SizedBox(width: 3),
+            Text(label,
+                style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+            if (ispShort.isNotEmpty) ...[
+              const SizedBox(width: 4),
+              Text('· $ispShort',
+                  style: TextStyle(color: color.withValues(alpha: 0.75), fontSize: 9)),
+            ],
+            const SizedBox(width: 4),
+            Icon(Icons.refresh,
+                size: 10, color: color.withValues(alpha: 0.6)),
+          ]),
+        ),
       ),
     );
   }
