@@ -46,6 +46,66 @@ class HomeMenuScreen extends StatelessWidget {
     Navigator.push(ctx, MaterialPageRoute(builder: (_) => build()));
   }
 
+  /// Demande l'URL d'un portail avant d'ouvrir Panelhost. Permet d'enchaîner :
+  /// saisie URL → analyse Panelhost → bouton « Lancer scan » dans l'écran.
+  Future<void> _openPanelhostWithPrompt(BuildContext ctx) async {
+    final ctrl = TextEditingController();
+    final url = await showDialog<String>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0d0d1f),
+        title: const Row(children: [
+          Icon(Icons.travel_explore, color: Color(0xFFFFB86B), size: 20),
+          SizedBox(width: 8),
+          Text('Panelhost', style: TextStyle(color: Colors.white, fontSize: 16)),
+        ]),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('URL du portail à analyser :',
+                style: TextStyle(color: Colors.white70, fontSize: 13)),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl, autofocus: true,
+              style: const TextStyle(color: Colors.white, fontFamily: 'monospace', fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'http://portail.com:8080/c/',
+                hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 12),
+                filled: true, fillColor: Colors.white.withValues(alpha: 0.05),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: const BorderSide(color: Color(0xFFFFB86B)),
+                ),
+              ),
+              onSubmitted: (v) => Navigator.pop(dctx, v.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dctx),
+            child: const Text('Annuler', style: TextStyle(color: Colors.white54)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dctx, ctrl.text.trim()),
+            child: const Text('Analyser', style: TextStyle(color: Color(0xFFFFB86B), fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (url == null || url.isEmpty) return;
+    if (!ctx.mounted) return;
+    _open(ctx, () => MonkeyHostScreen(
+      serverUrl: url, language: language,
+      onUseScan: (u, type) { Navigator.pop(ctx); _openSource(ctx); },
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final tiles = <_MenuTile>[
@@ -92,11 +152,8 @@ class HomeMenuScreen extends StatelessWidget {
       ),
       _MenuTile(
         icon: Icons.travel_explore, color: const Color(0xFFFFB86B),
-        title: 'Panelhost', subtitle: 'Découverte de panels',
-        onTap: () => _open(context, () => MonkeyHostScreen(
-          serverUrl: '', language: language,
-          onUseScan: (url, type) { Navigator.pop(context); _openSource(context); },
-        )),
+        title: 'Panelhost', subtitle: 'Analyser une URL',
+        onTap: () => _openPanelhostWithPrompt(context),
       ),
       _MenuTile(
         icon: Icons.dns, color: const Color(0xFF00E5FF),
@@ -187,7 +244,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('v6.9.5',
+                  Text('v6.9.6',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                   Text('${proxyManager.total} proxys chargés',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
