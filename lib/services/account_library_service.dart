@@ -58,11 +58,17 @@ class AccountLibraryService {
         liveCount: old.liveCount ?? acc.liveCount,
         vodCount: old.vodCount ?? acc.vodCount,
         seriesCount: old.seriesCount ?? acc.seriesCount,
+        liveCats:   old.liveCats   ?? acc.liveCats,
+        vodCats:    old.vodCats    ?? acc.vodCats,
+        seriesCats: old.seriesCats ?? acc.seriesCats,
       );
       if (enriched.expires != old.expires ||
           enriched.liveCount != old.liveCount ||
           enriched.vodCount != old.vodCount ||
-          enriched.seriesCount != old.seriesCount) {
+          enriched.seriesCount != old.seriesCount ||
+          enriched.liveCats != old.liveCats ||
+          enriched.vodCats != old.vodCats ||
+          enriched.seriesCats != old.seriesCats) {
         _cache[idx] = enriched;
         await _save();
       }
@@ -86,6 +92,9 @@ class AccountLibraryService {
       liveCount: fresh.liveCount ?? old.liveCount,
       vodCount: fresh.vodCount ?? old.vodCount,
       seriesCount: fresh.seriesCount ?? old.seriesCount,
+      liveCats:   fresh.liveCats   ?? old.liveCats,
+      vodCats:    fresh.vodCats    ?? old.vodCats,
+      seriesCats: fresh.seriesCats ?? old.seriesCats,
     );
     await _save();
   }
@@ -166,6 +175,12 @@ class SavedAccount {
   final int? liveCount;
   final int? vodCount;
   final int? seriesCount;
+  // v6.9.28 — catégories et pays snapshotés depuis le hit : la fiche
+  // détaillée (bouton « i ») peut ainsi afficher la liste des bouquets
+  // Live / VOD / Séries et les pays détectés sans retourner au serveur.
+  final List<String>? liveCats;
+  final List<String>? vodCats;
+  final List<String>? seriesCats;
   final int addedMs;
   final int lastUsedMs;
 
@@ -176,6 +191,7 @@ class SavedAccount {
     this.mac, this.user, this.password, this.m3uUrl,
     this.label, this.notes, this.expires,
     this.liveCount, this.vodCount, this.seriesCount,
+    this.liveCats, this.vodCats, this.seriesCats,
     required this.addedMs,
     required this.lastUsedMs,
   });
@@ -186,6 +202,7 @@ class SavedAccount {
     String? mac, String? user, String? password, String? m3uUrl,
     String? label, String? notes, String? expires,
     int? liveCount, int? vodCount, int? seriesCount,
+    List<String>? liveCats, List<String>? vodCats, List<String>? seriesCats,
   }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     return SavedAccount(
@@ -194,6 +211,7 @@ class SavedAccount {
       mac: mac, user: user, password: password, m3uUrl: m3uUrl,
       label: label, notes: notes, expires: expires,
       liveCount: liveCount, vodCount: vodCount, seriesCount: seriesCount,
+      liveCats: liveCats, vodCats: vodCats, seriesCats: seriesCats,
       addedMs: now, lastUsedMs: now,
     );
   }
@@ -216,7 +234,19 @@ class SavedAccount {
       liveCount: _asInt(hit['live_count'] ?? hit['live']),
       vodCount: _asInt(hit['vod_count'] ?? hit['vod']),
       seriesCount: _asInt(hit['series_count'] ?? hit['series']),
+      liveCats:   _asStrList(hit['live_cats']),
+      vodCats:    _asStrList(hit['vod_cats']),
+      seriesCats: _asStrList(hit['series_cats']),
     );
+  }
+
+  static List<String>? _asStrList(dynamic v) {
+    if (v == null) return null;
+    if (v is List) {
+      final out = v.map((e) => e?.toString() ?? '').where((s) => s.isNotEmpty).toList();
+      return out.isEmpty ? null : out;
+    }
+    return null;
   }
 
   static int? _asInt(dynamic v) {
@@ -239,6 +269,7 @@ class SavedAccount {
   SavedAccount copyWith({
     String? label, String? notes, int? lastUsedMs,
     String? expires, int? liveCount, int? vodCount, int? seriesCount,
+    List<String>? liveCats, List<String>? vodCats, List<String>? seriesCats,
   }) =>
       SavedAccount(
         id: id, type: type, server: server,
@@ -248,6 +279,9 @@ class SavedAccount {
         liveCount: liveCount ?? this.liveCount,
         vodCount: vodCount ?? this.vodCount,
         seriesCount: seriesCount ?? this.seriesCount,
+        liveCats: liveCats ?? this.liveCats,
+        vodCats: vodCats ?? this.vodCats,
+        seriesCats: seriesCats ?? this.seriesCats,
         addedMs: addedMs,
         lastUsedMs: lastUsedMs ?? this.lastUsedMs,
       );
@@ -264,6 +298,9 @@ class SavedAccount {
     if (liveCount != null) 'live_count': liveCount,
     if (vodCount != null) 'vod_count': vodCount,
     if (seriesCount != null) 'series_count': seriesCount,
+    if (liveCats != null)   'live_cats':   liveCats,
+    if (vodCats != null)    'vod_cats':    vodCats,
+    if (seriesCats != null) 'series_cats': seriesCats,
     'added': addedMs, 'last_used': lastUsedMs,
   };
 
@@ -281,6 +318,9 @@ class SavedAccount {
     liveCount: j['live_count'] as int?,
     vodCount: j['vod_count'] as int?,
     seriesCount: j['series_count'] as int?,
+    liveCats:   _asStrList(j['live_cats']),
+    vodCats:    _asStrList(j['vod_cats']),
+    seriesCats: _asStrList(j['series_cats']),
     addedMs: j['added'] as int? ?? 0,
     lastUsedMs: j['last_used'] as int? ?? 0,
   );
@@ -302,5 +342,8 @@ class SavedAccount {
     if (vodCount != null) 'vod_count': vodCount,
     if (seriesCount != null) 'series': seriesCount,
     if (seriesCount != null) 'series_count': seriesCount,
+    if (liveCats != null)   'live_cats':   liveCats,
+    if (vodCats != null)    'vod_cats':    vodCats,
+    if (seriesCats != null) 'series_cats': seriesCats,
   };
 }

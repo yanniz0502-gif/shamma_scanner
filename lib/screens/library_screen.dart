@@ -396,6 +396,47 @@ class _LibraryScreenState extends State<LibraryScreen> {
           _detailRow('Dernière lecture', _fmtDate(a.lastUsedMs), Colors.white54),
           if (a.notes != null && a.notes!.isNotEmpty)
             _detailRow('Notes', a.notes!, Colors.white60),
+
+          // ── Catégories disponibles (v6.9.28) ─────────────────────────
+          // Snapshot des bouquets vus au moment du hit : Live / VOD / Séries
+          // en chips façon Dashboard, puis pays détectés depuis les Live.
+          if ((a.liveCats != null && a.liveCats!.isNotEmpty)
+              || (a.vodCats != null && a.vodCats!.isNotEmpty)
+              || (a.seriesCats != null && a.seriesCats!.isNotEmpty)) ...[
+            const SizedBox(height: 14),
+            const Divider(color: Colors.white12),
+            const SizedBox(height: 6),
+            Text('Catégories disponibles',
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade400,
+                    fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+            const SizedBox(height: 8),
+            if (a.liveCats != null && a.liveCats!.isNotEmpty)
+              _catBlock('📺 Live', a.liveCats!, Colors.cyanAccent),
+            if (a.vodCats != null && a.vodCats!.isNotEmpty)
+              _catBlock('🎬 VOD', a.vodCats!, Colors.pinkAccent),
+            if (a.seriesCats != null && a.seriesCats!.isNotEmpty)
+              _catBlock('📼 Séries', a.seriesCats!, Colors.purpleAccent),
+            // Pays détectés depuis les catégories Live
+            if (a.liveCats != null && a.liveCats!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Pays détectés',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade400,
+                      fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: _detectCountries(a.liveCats!)
+                  .entries.map((e) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.05),
+                  border: Border.all(color: Colors.white24, width: 0.5),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text('${e.key}  ${e.value} cat.',
+                    style: const TextStyle(color: Colors.white70, fontSize: 10)),
+              )).toList()),
+            ],
+          ],
+
           if (m3uGenerated != null) ...[
             const SizedBox(height: 14),
             const Divider(color: Colors.white12),
@@ -466,6 +507,76 @@ class _LibraryScreenState extends State<LibraryScreen> {
           style: TextStyle(color: valueColor, fontFamily: 'monospace', fontSize: 12))),
     ]),
   );
+
+  /// Chips d'une section de catégories (Live/VOD/Séries) — reprend le style
+  /// des chips du Dashboard : jusqu'à 20 visibles puis "+N".
+  Widget _catBlock(String title, List<String> cats, Color accent) {
+    const maxVisible = 20;
+    final shown = cats.length > maxVisible ? cats.sublist(0, maxVisible) : cats;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('$title  ·  ${cats.length}',
+            style: TextStyle(fontSize: 10, color: accent.withValues(alpha: 0.85),
+                fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 4, runSpacing: 4, children: [
+          ...shown.map((c) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.08),
+              border: Border.all(color: accent.withValues(alpha: 0.3)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(c,
+                style: TextStyle(fontSize: 9, color: accent.withValues(alpha: 0.9))),
+          )),
+          if (cats.length > maxVisible) Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text('+${cats.length - maxVisible}',
+                style: const TextStyle(fontSize: 9, color: Colors.white38)),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  /// Détecte les pays à partir des noms de bouquets Live (même règles que
+  /// Dashboard). Retourne {drapeau+code: nombre_de_catégories}.
+  Map<String, int> _detectCountries(List<String> cats) {
+    final upper = cats.map((c) => c.toUpperCase()).toList();
+    final rules = <String, (String, List<String>)>{
+      'FR': ('🇫🇷', ['FR|', 'FRANCE', 'FRANÇAIS', 'FRENCH']),
+      'PT': ('🇵🇹', ['PT|', 'PORTUGAL', 'PORTO', 'PORTUGUÊS']),
+      'BE': ('🇧🇪', ['BE|', 'BELGIQUE', 'BELGIUM', 'BELG']),
+      'ES': ('🇪🇸', ['ES|', 'ESPAGNE', 'SPAIN', 'ESPAÑOL', 'ESPANOL']),
+      'MA': ('🇲🇦', ['MA|', 'MAROC', 'MOROCCO', 'MAROCAIN']),
+      'DZ': ('🇩🇿', ['DZ|', 'ALGERIE', 'ALGERIA', 'ALGERIEN']),
+      'TN': ('🇹🇳', ['TN|', 'TUNISIE', 'TUNISIA', 'TUNISIEN']),
+      'TR': ('🇹🇷', ['TR|', 'TURK', 'TURKEY', 'TURQUIE']),
+      'IT': ('🇮🇹', ['IT|', 'ITALY', 'ITALIE', 'ITALIANO']),
+      'DE': ('🇩🇪', ['DE|', 'GERMAN', 'DEUTSCH', 'ALLEMAGNE']),
+      'GB': ('🇬🇧', ['UK|', 'GB|', 'ENGLAND', 'BRITISH', 'ENGLISH']),
+      'NL': ('🇳🇱', ['NL|', 'NETHERLANDS', 'PAYS-BAS', 'DUTCH']),
+      'AR': ('🇸🇦', ['AR|', 'ARABIC', 'ARAB', 'ARABE', 'MBC', 'ROTANA']),
+      'PL': ('🇵🇱', ['PL|', 'POLAND', 'POLISH', 'POLOGNE']),
+      'RO': ('🇷🇴', ['RO|', 'ROMANIA', 'ROUMANIE']),
+      'RS': ('🇷🇸', ['RS|', 'SERBIA', 'SERBIE', 'SRPSK']),
+    };
+    final result = <String, int>{};
+    for (final entry in rules.entries) {
+      final (flag, keywords) = entry.value;
+      final count = upper.where((c) => keywords.any((k) => c.contains(k))).length;
+      if (count > 0) result['$flag ${entry.key}'] = count;
+    }
+    return Map.fromEntries(
+      result.entries.toList()..sort((a, b) => b.value.compareTo(a.value)),
+    );
+  }
 
   String _fmtDate(int ms) {
     if (ms <= 0) return '—';
