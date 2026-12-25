@@ -243,6 +243,7 @@ class HomeMenuScreen extends StatelessWidget {
           language: language, aiManager: aiManager,
           telegram: telegram, proxyManager: proxyManager,
           scannerName: 'Shamma',
+          standalone: true,
         )),
       ),
       _MenuTile(
@@ -335,7 +336,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.13',
+                child: Text('v6.9.14',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),

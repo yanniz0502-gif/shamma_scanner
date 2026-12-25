@@ -1,6 +1,8 @@
 ﻿import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'thread_screen.dart';
 import '../services/translations.dart';
 import '../services/proxy_scraper.dart';
@@ -23,6 +25,11 @@ class ProxyScreen extends StatefulWidget {
   final String? portalEndpoint;
   final String? forcedUaName;
 
+  /// Mode autonome (lancé depuis le menu d'accueil, pas dans le flow de scan) :
+  /// masque le bouton « Suivant » et affiche à la place des actions d'export
+  /// pour permettre de sauvegarder le pool de proxys sur disque.
+  final bool standalone;
+
   const ProxyScreen({
     super.key,
     required this.server,
@@ -36,6 +43,7 @@ class ProxyScreen extends StatefulWidget {
     this.comboFileName,
     this.portalEndpoint,
     this.forcedUaName,
+    this.standalone = false,
   });
 
   @override
@@ -116,6 +124,40 @@ class _ProxyScreenState extends State<ProxyScreen> {
     widget.proxyManager.loadFromLines(lines);
     setState(() => _proxyCount = widget.proxyManager.total);
     _snack('$_proxyCount ${Translations.t(widget.language, 'proxy_loaded')}');
+  }
+
+  /// Sauvegarde le pool courant vers un fichier texte (1 proxy/ligne).
+  /// Sur Windows ouvre une boîte « Enregistrer sous », sur Android écrit dans
+  /// le dossier Documents de l'app puis propose le partage via share_plus.
+  Future<void> _saveProxiesToFile() async {
+    final proxies = widget.proxyManager.proxyList;
+    if (proxies.isEmpty) {
+      _snack('Aucun proxy à sauvegarder');
+      return;
+    }
+    final content = proxies.join('\n');
+    final ts = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
+    final defaultName = 'shamma_proxies_$ts.txt';
+    try {
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        final path = await FilePicker.platform.saveFile(
+          dialogTitle: 'Sauvegarder les proxys',
+          fileName: defaultName,
+          type: FileType.custom, allowedExtensions: ['txt'],
+        );
+        if (path == null) return;
+        await File(path).writeAsString(content);
+        _snack('${proxies.length} proxys sauvegardés → $path');
+      } else {
+        final dir = await getApplicationDocumentsDirectory();
+        final f = File('${dir.path}/$defaultName');
+        await f.writeAsString(content);
+        await Share.shareXFiles([XFile(f.path)],
+            subject: '${proxies.length} proxys — Shamma Scanner');
+      }
+    } catch (e) {
+      _snack('Erreur sauvegarde : $e');
+    }
   }
 
   Future<void> _loadProxiesFromFile() async {
@@ -312,6 +354,17 @@ class _ProxyScreenState extends State<ProxyScreen> {
             Text(t('proxy_title'),
                 style: const TextStyle(color: Colors.purpleAccent, fontWeight: FontWeight.bold, fontSize: 16)),
           ]),
+          actions: [
+            // En mode autonome (depuis le menu d'accueil) on expose un export
+            // pour sauvegarder le pool courant vers un fichier .txt et le
+            // partager ailleurs — c'est la fonction qui manquait.
+            if (widget.standalone)
+              IconButton(
+                icon: const Icon(Icons.save_alt, color: Colors.purpleAccent),
+                tooltip: 'Sauvegarder les proxys',
+                onPressed: _proxyCount > 0 ? _saveProxiesToFile : null,
+              ),
+          ],
         ),
         body: SafeArea(
           child: SingleChildScrollView(
@@ -663,11 +716,27 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 ),
 
                 const SizedBox(height: 10),
-                ElevatedButton(
-                  onPressed: busy ? null : _nextStep,
-                  style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),
-                  child: Text(t('next')),
-                ),
+                // En mode autonome, pas de « Suivant » vers un scan — on
+                // propose à la place un bouton d'export clair, cohérent avec
+                // la raison d'être de l'écran : gérer le pool de proxys.
+                if (widget.standalone)
+                  ElevatedButton.icon(
+                    onPressed: (busy || _proxyCount == 0) ? null : _saveProxiesToFile,
+                    icon: const Icon(Icons.save_alt),
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.all(16),
+                      backgroundColor: Colors.purpleAccent,
+                      foregroundColor: Colors.black,
+                    ),
+                    label: const Text('Sauvegarder les proxys',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                  )
+                else
+                  ElevatedButton(
+                    onPressed: busy ? null : _nextStep,
+                    style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),
+                    child: Text(t('next')),
+                  ),
               ],
             ),
           ),
