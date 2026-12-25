@@ -349,7 +349,10 @@ class HomeMenuScreen extends StatelessWidget {
             // Bandeau signature PRL : stats en direct (hits sauvegardés,
             // favoris serveurs, proxys en pool) pour que l'utilisateur voie
             // ses chiffres de chasse dès l'ouverture de l'app.
-            _PrlStatsBar(proxyManager: proxyManager),
+            _PrlStatsBar(
+              language: language, aiManager: aiManager,
+              telegram: telegram, proxyManager: proxyManager,
+            ),
             const SizedBox(height: 14),
             Expanded(
               child: LayoutBuilder(builder: (ctx, c) {
@@ -407,7 +410,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.29',
+                  Text('v6.9.30',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
@@ -581,8 +584,14 @@ class _PrlLogo extends StatelessWidget {
 /// serveurs (SharedPreferences shamma_favorites_v2), proxys dans le pool.
 /// Se recharge à chaque ouverture du menu.
 class _PrlStatsBar extends StatefulWidget {
+  final String language;
+  final AIManager aiManager;
+  final TelegramNotifier telegram;
   final ProxyManager proxyManager;
-  const _PrlStatsBar({required this.proxyManager});
+  const _PrlStatsBar({
+    required this.language, required this.aiManager,
+    required this.telegram, required this.proxyManager,
+  });
   @override
   State<_PrlStatsBar> createState() => _PrlStatsBarState();
 }
@@ -608,6 +617,78 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
       if (mounted) setState(() { _hits = hits; _favs = favCount; });
     } catch (_) {}
   }
+
+  // ── Actions des rondelles (v6.9.30) ────────────────────────────────────────
+  // Clic court : raccourci vers l'écran concerné (et on recharge au retour pour
+  // que les compteurs reflètent d'éventuelles suppressions). Clic long : propose
+  // de vider la source avec confirmation.
+
+  Future<void> _goTo(Widget Function() build) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => build()));
+    if (mounted) _load();
+  }
+
+  Future<bool> _confirm(String title, String body, String danger) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0d0d1f),
+        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 15)),
+        content: Text(body, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dctx, false),
+              child: const Text('Annuler', style: TextStyle(color: Colors.white54))),
+          TextButton(onPressed: () => Navigator.pop(dctx, true),
+              child: Text(danger, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold))),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<void> _clearHits() async {
+    if (!await _confirm('Vider la bibliothèque',
+        'Supprimer les $_hits comptes IPTV sauvegardés ? Les proxys et favoris ne sont pas touchés.',
+        'Tout vider')) return;
+    await AccountLibraryService.clearAll();
+    if (mounted) {
+      _load();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('✓ Bibliothèque vidée'), duration: Duration(seconds: 2)));
+    }
+  }
+
+  Future<void> _clearFavs() async {
+    if (!await _confirm('Vider les favoris',
+        'Supprimer les $_favs serveurs favoris ? Les comptes de la bibliothèque ne sont pas touchés.',
+        'Tout vider')) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('shamma_favorites_v2');
+    if (mounted) {
+      _load();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('✓ Favoris vidés'), duration: Duration(seconds: 2)));
+    }
+  }
+
+  Future<void> _clearProxies() async {
+    final n = widget.proxyManager.total;
+    if (n == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pool déjà vide'), duration: Duration(seconds: 2)));
+      return;
+    }
+    if (!await _confirm('Vider le pool de proxys',
+        'Retirer les $n proxys de la session courante ? (Ils seront à recharger via Gestion proxys.)',
+        'Tout vider')) return;
+    widget.proxyManager.clear();
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('✓ Pool de proxys vidé'), duration: Duration(seconds: 2)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -623,11 +704,38 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Row(children: [
-        _StatChip(icon: Icons.gps_fixed, label: '$_hits', hint: 'hits', color: const Color(0xFF7DFFB2)),
+        _StatChip(
+          icon: Icons.gps_fixed, label: '$_hits', hint: 'hits',
+          color: const Color(0xFF7DFFB2),
+          onTap: () => _goTo(() => LibraryScreen(language: widget.language)),
+          onLongPress: _clearHits,
+          tooltip: 'Bibliothèque — clic : ouvrir · appui long : vider',
+        ),
         const SizedBox(width: 10),
-        _StatChip(icon: Icons.star, label: '$_favs', hint: 'favoris', color: const Color(0xFFFFB86B)),
+        _StatChip(
+          icon: Icons.star, label: '$_favs', hint: 'favoris',
+          color: const Color(0xFFFFB86B),
+          onTap: () => _goTo(() => SourceScreen(
+            language: widget.language, aiManager: widget.aiManager,
+            telegram: widget.telegram, proxyManager: widget.proxyManager,
+          )),
+          onLongPress: _clearFavs,
+          tooltip: 'Serveurs favoris — clic : ouvrir · appui long : vider',
+        ),
         const SizedBox(width: 10),
-        _StatChip(icon: Icons.dns, label: '${widget.proxyManager.total}', hint: 'proxys', color: const Color(0xFFB8A6FF)),
+        _StatChip(
+          icon: Icons.dns, label: '${widget.proxyManager.total}', hint: 'proxys',
+          color: const Color(0xFFB8A6FF),
+          onTap: () => _goTo(() => ProxyScreen(
+            server: '', serverType: 'mag', combos: const [],
+            language: widget.language, aiManager: widget.aiManager,
+            telegram: widget.telegram, proxyManager: widget.proxyManager,
+            scannerName: 'Shamma',
+            standalone: true,
+          )),
+          onLongPress: _clearProxies,
+          tooltip: 'Pool de proxys — clic : ouvrir · appui long : vider',
+        ),
         const Spacer(),
         const Text('by ',
             style: TextStyle(color: Color(0xFFCD7F32), fontSize: 10, fontStyle: FontStyle.italic)),
@@ -639,22 +747,42 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
   }
 }
 
-/// Chip compact des stats (icône couleur + nombre + hint).
+/// Chip compact des stats (icône couleur + nombre + hint), cliquable et
+/// « long-pressable » depuis v6.9.30 — raccourci et reset en un geste.
 class _StatChip extends StatelessWidget {
   final IconData icon;
   final String label;
   final String hint;
   final Color color;
-  const _StatChip({required this.icon, required this.label, required this.hint, required this.color});
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final String? tooltip;
+  const _StatChip({
+    required this.icon, required this.label, required this.hint, required this.color,
+    this.onTap, this.onLongPress, this.tooltip,
+  });
   @override
   Widget build(BuildContext context) {
-    return Row(mainAxisSize: MainAxisSize.min, children: [
+    final row = Row(mainAxisSize: MainAxisSize.min, children: [
       Icon(icon, color: color, size: 13),
       const SizedBox(width: 4),
       Text(label, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'monospace')),
       const SizedBox(width: 3),
       Text(hint, style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
     ]);
+    final inner = InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: row,
+      ),
+    );
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, child: inner);
+    }
+    return inner;
   }
 }
 

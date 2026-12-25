@@ -46,6 +46,9 @@ class ProxyManager {
   static const int _quarantineBaseSec = 20; // base exponentielle échec réseau
   static const int _ratelimitBaseSec = 30;  // base exponentielle rate-limit
 
+  /// Vide le pool (v6.9.30) — utilisé par le reset rapide depuis le menu.
+  void clear() => loadFromLines(const []);
+
   void loadFromLines(List<String> lines) {
     _proxies.clear();
     _latencies.clear();
