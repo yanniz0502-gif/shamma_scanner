@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'source_screen.dart';
+import 'home_menu_screen.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
@@ -135,7 +135,7 @@ class LanguageScreen extends StatelessWidget {
                   itemBuilder: (ctx, i) => _LangCard(
                     entry: _languages[i],
                     onTap: () => Navigator.push(ctx, MaterialPageRoute(
-                      builder: (_) => SourceScreen(
+                      builder: (_) => HomeMenuScreen(
                         language: _languages[i].code,
                         aiManager: aiManager,
                         telegram: telegram,

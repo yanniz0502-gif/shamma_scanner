@@ -1,0 +1,262 @@
+// ignore_for_file: avoid_print
+import 'package:flutter/material.dart';
+import '../services/ai_manager.dart';
+import '../services/telegram_notifier.dart';
+import '../services/proxy_manager.dart';
+import '../services/translations.dart';
+import 'source_screen.dart';
+import 'multi_scan_setup_screen.dart';
+import 'precheck_screen.dart';
+import 'mac_generator_screen.dart';
+import 'extractor_screen.dart';
+import 'url_checker_screen.dart';
+import 'monkey_host_screen.dart';
+import 'proxy_screen.dart';
+import 'library_screen.dart';
+import 'settings_screen.dart';
+
+/// Menu d'accueil façon scannerv5 : 12 tuiles cliquables qui exposent tous
+/// les outils déjà présents dans Shamma. Affiché juste après l'écran des
+/// langues pour que l'utilisateur voie d'un coup d'œil tout ce que l'app sait
+/// faire, au lieu de devoir naviguer en cascade.
+class HomeMenuScreen extends StatelessWidget {
+  final String language;
+  final AIManager aiManager;
+  final TelegramNotifier telegram;
+  final ProxyManager proxyManager;
+
+  const HomeMenuScreen({
+    super.key,
+    required this.language,
+    required this.aiManager,
+    required this.telegram,
+    required this.proxyManager,
+  });
+
+  String t(String k) => Translations.t(language, k);
+
+  void _openSource(BuildContext ctx) {
+    Navigator.push(ctx, MaterialPageRoute(builder: (_) => SourceScreen(
+      language: language, aiManager: aiManager,
+      telegram: telegram, proxyManager: proxyManager,
+    )));
+  }
+
+  void _open(BuildContext ctx, Widget Function() build) {
+    Navigator.push(ctx, MaterialPageRoute(builder: (_) => build()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tiles = <_MenuTile>[
+      _MenuTile(
+        icon: Icons.radar, color: const Color(0xFF00E5FF), featured: true,
+        title: 'Scanner MAC', subtitle: 'MAG Stalker · Xtream',
+        onTap: () => _openSource(context),
+      ),
+      _MenuTile(
+        icon: Icons.vpn_key, color: const Color(0xFFB8A6FF),
+        title: 'Scan login:pass', subtitle: 'Combos Xtream',
+        onTap: () => _openSource(context),
+      ),
+      _MenuTile(
+        icon: Icons.grid_view, color: const Color(0xFFFFB86B),
+        title: 'Multi-serveurs', subtitle: 'Scan en parallèle',
+        onTap: () => _open(context, () => MultiScanSetupScreen(
+          language: language, aiManager: aiManager, telegram: telegram,
+          proxyManager: proxyManager, scannerName: 'Shamma',
+        )),
+      ),
+      _MenuTile(
+        icon: Icons.bolt, color: const Color(0xFF7DFFB2),
+        title: 'Precheck rapide', subtitle: 'Teste un portail',
+        onTap: () => _open(context, () => PrecheckScreen(language: language)),
+      ),
+      _MenuTile(
+        icon: Icons.casino, color: const Color(0xFFFF9EC6),
+        title: 'Générateur MAC', subtitle: 'Préfixes Infomir',
+        onTap: () => _open(context, () => MacGeneratorScreen(language: language)),
+      ),
+      _MenuTile(
+        icon: Icons.filter_alt, color: const Color(0xFFB8A6FF),
+        title: 'Extracteur', subtitle: 'MAC depuis fichiers',
+        onTap: () => _open(context, () => ExtractorScreen(language: language)),
+      ),
+      _MenuTile(
+        icon: Icons.verified_user, color: const Color(0xFF7DFFB2),
+        title: 'Valider les URL', subtitle: 'Re-test de hits',
+        onTap: () => _open(context, () => UrlCheckerScreen(
+          language: language, aiManager: aiManager,
+          telegram: telegram, proxyManager: proxyManager,
+        )),
+      ),
+      _MenuTile(
+        icon: Icons.travel_explore, color: const Color(0xFFFFB86B),
+        title: 'Panelhost', subtitle: 'Découverte de panels',
+        onTap: () => _open(context, () => MonkeyHostScreen(
+          serverUrl: '', language: language,
+          onUseScan: (url, type) { Navigator.pop(context); _openSource(context); },
+        )),
+      ),
+      _MenuTile(
+        icon: Icons.dns, color: const Color(0xFF00E5FF),
+        title: 'Gestion proxys', subtitle: 'Pool & scores',
+        onTap: () => _open(context, () => ProxyScreen(
+          server: '', serverType: 'mag', combos: const [],
+          language: language, aiManager: aiManager,
+          telegram: telegram, proxyManager: proxyManager,
+          scannerName: 'Shamma',
+        )),
+      ),
+      _MenuTile(
+        icon: Icons.favorite, color: const Color(0xFFFF9EC6),
+        title: 'Bibliothèque', subtitle: 'Hits sauvegardés',
+        onTap: () => _open(context, () => LibraryScreen(language: language)),
+      ),
+      _MenuTile(
+        icon: Icons.play_arrow, color: const Color(0xFF7DFFB2),
+        title: 'Lecteur Live', subtitle: 'EPG · enregistrement',
+        onTap: () => _open(context, () => LibraryScreen(language: language)),
+      ),
+      _MenuTile(
+        icon: Icons.telegram, color: const Color(0xFF00E5FF),
+        title: 'Telegram / IA', subtitle: 'Notifs auto',
+        onTap: () => _open(context, () => SettingsScreen(language: language)),
+      ),
+    ];
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0F1E),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF050A14),
+        iconTheme: const IconThemeData(color: Colors.white70),
+        elevation: 0,
+        title: Row(children: [
+          const Icon(Icons.radar, color: Color(0xFF00E5FF), size: 22),
+          const SizedBox(width: 8),
+          const Text('Shamma Scanner',
+              style: TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.bold, fontSize: 16)),
+          const Spacer(),
+          Text(language.toUpperCase(),
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 11)),
+          const SizedBox(width: 8),
+          IconButton(
+            icon: const Icon(Icons.settings, color: Colors.white70, size: 20),
+            tooltip: 'Réglages',
+            onPressed: () => _open(context, () => SettingsScreen(language: language)),
+          ),
+        ]),
+      ),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter, end: Alignment.bottomCenter,
+            colors: [Color(0xFF050A14), Color(0xFF0A0F1E)],
+          ),
+        ),
+        child: SafeArea(
+          child: Column(children: [
+            const SizedBox(height: 14),
+            Text('MENU PRINCIPAL',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.45),
+                    fontSize: 10, letterSpacing: 2)),
+            const SizedBox(height: 4),
+            const Text('Que veux-tu faire ?',
+                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 14),
+            Expanded(
+              child: LayoutBuilder(builder: (ctx, c) {
+                final cols = c.maxWidth >= 600 ? 3 : 2;
+                return GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  itemCount: tiles.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    mainAxisSpacing: 8, crossAxisSpacing: 8,
+                    childAspectRatio: 1.35,
+                  ),
+                  itemBuilder: (_, i) => tiles[i],
+                );
+              }),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('v6.9.5',
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
+                  Text('${proxyManager.total} proxys chargés',
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool featured;
+
+  const _MenuTile({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.featured = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = featured ? color.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.04);
+    final border = featured ? color.withValues(alpha: 0.5) : Colors.white.withValues(alpha: 0.08);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        splashColor: color.withValues(alpha: 0.2),
+        highlightColor: color.withValues(alpha: 0.1),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: border, width: featured ? 1 : 0.5),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Icon(icon, color: color, size: 22),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(title,
+                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 10)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
