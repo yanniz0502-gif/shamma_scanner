@@ -6,6 +6,10 @@ class TelegramNotifier {
   String? _chatId;
   bool enabled = false;
 
+  /// Getters publics pour pré-remplir un dialog de configuration (menu d'accueil).
+  String get token => _token ?? '';
+  String get chatId => _chatId ?? '';
+
   // ── Paramètres configurables ─────────────────────────────────────────────
   /// Template du message — variables : {{type}}, {{user}}, {{pass}}, {{mac}},
   /// {{live}}, {{vod}}, {{series}}, {{exp}}, {{host}}

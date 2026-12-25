@@ -71,20 +71,20 @@ class HomeMenuScreen extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("D'où vient l'URL du portail à analyser ?",
-                style: TextStyle(color: Colors.white70, fontSize: 13)),
+            Text(t('panelhost_source'),
+                style: const TextStyle(color: Colors.white70, fontSize: 13)),
             const SizedBox(height: 14),
             _ChoiceRow(
               icon: Icons.edit, color: const Color(0xFFFFB86B),
-              label: 'Saisir manuellement',
-              hint: 'Tape ou colle une URL',
+              label: t('panelhost_manual'),
+              hint: t('panelhost_manual_hint'),
               onTap: () => Navigator.pop(dctx, 'manual'),
             ),
             const SizedBox(height: 8),
             _ChoiceRow(
               icon: Icons.travel_explore, color: const Color(0xFF00E5FF),
-              label: 'Choisir depuis URL Scan',
-              hint: 'Résultats des 7 sources',
+              label: t('panelhost_urlscan'),
+              hint: t('panelhost_urlscan_hint'),
               onTap: () => Navigator.pop(dctx, 'urlscan'),
             ),
           ],
@@ -92,7 +92,7 @@ class HomeMenuScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dctx),
-            child: const Text('Annuler', style: TextStyle(color: Colors.white54)),
+            child: Text(t('cancel'), style: const TextStyle(color: Colors.white54)),
           ),
         ],
       ),
@@ -131,8 +131,8 @@ class HomeMenuScreen extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('URL du portail à analyser :',
-                style: TextStyle(color: Colors.white70, fontSize: 13)),
+            Text(t('panelhost_url_label'),
+                style: const TextStyle(color: Colors.white70, fontSize: 13)),
             const SizedBox(height: 10),
             TextField(
               controller: ctrl, autofocus: true,
@@ -157,11 +157,11 @@ class HomeMenuScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dctx),
-            child: const Text('Annuler', style: TextStyle(color: Colors.white54)),
+            child: Text(t('cancel'), style: const TextStyle(color: Colors.white54)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dctx, ctrl.text.trim()),
-            child: const Text('Analyser', style: TextStyle(color: Color(0xFFFFB86B), fontWeight: FontWeight.bold)),
+            child: Text(t('analyze'), style: const TextStyle(color: Color(0xFFFFB86B), fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -176,17 +176,17 @@ class HomeMenuScreen extends StatelessWidget {
     final tiles = <_MenuTile>[
       _MenuTile(
         icon: Icons.radar, color: const Color(0xFF00E5FF), featured: true,
-        title: 'Scanner MAC', subtitle: 'MAG Stalker · Xtream',
+        title: t('menu_scanner_mac'), subtitle: t('menu_scanner_mac_sub'),
         onTap: () => _openSource(context),
       ),
       _MenuTile(
         icon: Icons.vpn_key, color: const Color(0xFFB8A6FF),
-        title: 'Scan login:pass', subtitle: 'Combos Xtream',
+        title: t('menu_scan_login'), subtitle: t('menu_scan_login_sub'),
         onTap: () => _openSource(context),
       ),
       _MenuTile(
         icon: Icons.grid_view, color: const Color(0xFFFFB86B),
-        title: 'Multi-serveurs', subtitle: 'Scan en parallèle',
+        title: t('menu_multi'), subtitle: t('menu_multi_sub'),
         onTap: () => _open(context, () => MultiScanSetupScreen(
           language: language, aiManager: aiManager, telegram: telegram,
           proxyManager: proxyManager, scannerName: 'Shamma',
@@ -194,22 +194,22 @@ class HomeMenuScreen extends StatelessWidget {
       ),
       _MenuTile(
         icon: Icons.bolt, color: const Color(0xFF7DFFB2),
-        title: 'Precheck rapide', subtitle: 'Teste un portail',
+        title: t('menu_precheck'), subtitle: t('menu_precheck_sub'),
         onTap: () => _open(context, () => PrecheckScreen(language: language)),
       ),
       _MenuTile(
         icon: Icons.casino, color: const Color(0xFFFF9EC6),
-        title: 'Générateur MAC', subtitle: 'Préfixes Infomir',
+        title: t('menu_macgen'), subtitle: t('menu_macgen_sub'),
         onTap: () => _open(context, () => MacGeneratorScreen(language: language)),
       ),
       _MenuTile(
         icon: Icons.filter_alt, color: const Color(0xFFB8A6FF),
-        title: 'Extracteur', subtitle: 'MAC depuis fichiers',
+        title: t('menu_extractor'), subtitle: t('menu_extractor_sub'),
         onTap: () => _open(context, () => ExtractorScreen(language: language)),
       ),
       _MenuTile(
         icon: Icons.verified_user, color: const Color(0xFF7DFFB2),
-        title: 'Valider les URL', subtitle: 'Re-test de hits',
+        title: t('menu_validate'), subtitle: t('menu_validate_sub'),
         onTap: () => _open(context, () => UrlCheckerScreen(
           language: language, aiManager: aiManager,
           telegram: telegram, proxyManager: proxyManager,
@@ -217,12 +217,12 @@ class HomeMenuScreen extends StatelessWidget {
       ),
       _MenuTile(
         icon: Icons.travel_explore, color: const Color(0xFFFFB86B),
-        title: 'Panelhost', subtitle: 'Analyser une URL',
+        title: 'Panelhost', subtitle: t('menu_panelhost_sub'),
         onTap: () => _openPanelhostChoice(context),
       ),
       _MenuTile(
         icon: Icons.dns, color: const Color(0xFF00E5FF),
-        title: 'Gestion proxys', subtitle: 'Pool & scores',
+        title: t('menu_proxy'), subtitle: t('menu_proxy_sub'),
         onTap: () => _open(context, () => ProxyScreen(
           server: '', serverType: 'mag', combos: const [],
           language: language, aiManager: aiManager,
@@ -232,18 +232,18 @@ class HomeMenuScreen extends StatelessWidget {
       ),
       _MenuTile(
         icon: Icons.favorite, color: const Color(0xFFFF9EC6),
-        title: 'Bibliothèque', subtitle: 'Hits sauvegardés',
+        title: t('menu_library'), subtitle: t('menu_library_sub'),
         onTap: () => _open(context, () => LibraryScreen(language: language)),
       ),
       _MenuTile(
         icon: Icons.play_arrow, color: const Color(0xFF7DFFB2),
-        title: 'Lecteur Live', subtitle: 'EPG · enregistrement',
+        title: t('menu_player'), subtitle: t('menu_player_sub'),
         onTap: () => _open(context, () => LibraryScreen(language: language)),
       ),
       _MenuTile(
         icon: Icons.telegram, color: const Color(0xFF00E5FF),
-        title: 'Telegram / IA', subtitle: 'Notifs auto',
-        onTap: () => _open(context, () => SettingsScreen(language: language)),
+        title: t('menu_telegram'), subtitle: t('menu_telegram_sub'),
+        onTap: () => _openTelegramConfig(context),
       ),
     ];
 
@@ -264,7 +264,7 @@ class HomeMenuScreen extends StatelessWidget {
           const SizedBox(width: 8),
           IconButton(
             icon: const Icon(Icons.settings, color: Colors.white70, size: 20),
-            tooltip: 'Réglages',
+            tooltip: t('menu_settings_tooltip'),
             onPressed: () => _open(context, () => SettingsScreen(language: language)),
           ),
         ]),
@@ -279,12 +279,12 @@ class HomeMenuScreen extends StatelessWidget {
         child: SafeArea(
           child: Column(children: [
             const SizedBox(height: 14),
-            Text('MENU PRINCIPAL',
+            Text(t('menu_main'),
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.45),
                     fontSize: 10, letterSpacing: 2)),
             const SizedBox(height: 4),
-            const Text('Que veux-tu faire ?',
-                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
+            Text(t('menu_question'),
+                style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
             const SizedBox(height: 14),
             Expanded(
               child: LayoutBuilder(builder: (ctx, c) {
@@ -319,9 +319,9 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('v6.9.8',
+                  Text('v6.9.9',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
-                  Text('${proxyManager.total} proxys chargés',
+                  Text('${proxyManager.total} ${t('menu_proxies_loaded')}',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                 ],
               ),
@@ -329,6 +329,122 @@ class HomeMenuScreen extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// Dialog de configuration Telegram (token + chat_id) accessible depuis la
+/// tuile « Telegram / IA » du menu d'accueil. Réutilise les mêmes clés
+/// (telegram_optional / bot_token / chat_id / test_telegram / telegram_hint /
+/// telegram_configured / telegram_failed) que le bouton Telegram du Dashboard.
+extension _HomeMenuTelegram on HomeMenuScreen {
+  Future<void> _openTelegramConfig(BuildContext ctx) async {
+    final tokenCtrl = TextEditingController(text: telegram.token);
+    final chatCtrl = TextEditingController(text: telegram.chatId);
+    bool enabled = telegram.enabled;
+    await showDialog(
+      context: ctx,
+      builder: (dctx) => StatefulBuilder(builder: (dctx, setLocal) => AlertDialog(
+        backgroundColor: const Color(0xFF0d0d1f),
+        title: Row(children: [
+          const Icon(Icons.telegram, color: Color(0xFF00E5FF), size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(Translations.t(language, 'telegram_optional'),
+              style: const TextStyle(color: Colors.white, fontSize: 16))),
+        ]),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(Translations.t(language, 'telegram_optional'),
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+                value: enabled,
+                activeThumbColor: const Color(0xFF00E5FF),
+                onChanged: (v) => setLocal(() => enabled = v),
+              ),
+              if (enabled) ...[
+                TextField(
+                  controller: tokenCtrl,
+                  style: const TextStyle(color: Colors.white, fontFamily: 'monospace', fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: Translations.t(language, 'bot_token'),
+                    labelStyle: const TextStyle(color: Colors.white60),
+                    border: const OutlineInputBorder(),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: chatCtrl,
+                  style: const TextStyle(color: Colors.white, fontFamily: 'monospace', fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: Translations.t(language, 'chat_id'),
+                    labelStyle: const TextStyle(color: Colors.white60),
+                    border: const OutlineInputBorder(),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(Translations.t(language, 'telegram_hint'),
+                    style: const TextStyle(fontSize: 11, color: Colors.orange)),
+                TextButton.icon(
+                  icon: const Icon(Icons.send, size: 16, color: Color(0xFF00E5FF)),
+                  label: Text(Translations.t(language, 'test_telegram'),
+                      style: const TextStyle(color: Color(0xFF00E5FF))),
+                  onPressed: () async {
+                    await telegram.configure(tokenCtrl.text, chatCtrl.text);
+                    final err = await telegram.test();
+                    if (dctx.mounted) {
+                      ScaffoldMessenger.of(dctx).showSnackBar(SnackBar(
+                        backgroundColor: err == null ? Colors.green[800] : Colors.red[900],
+                        duration: const Duration(seconds: 6),
+                        content: Text(err ?? Translations.t(language, 'telegram_configured')),
+                      ));
+                    }
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dctx),
+            child: Text(Translations.t(language, 'skip'),
+                style: const TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E5FF)),
+            onPressed: () async {
+              if (!enabled) {
+                telegram.enabled = false;
+                if (dctx.mounted) Navigator.pop(dctx);
+                return;
+              }
+              final ok = await telegram.configure(tokenCtrl.text, chatCtrl.text);
+              if (dctx.mounted) {
+                Navigator.pop(dctx);
+                ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                  backgroundColor: ok ? Colors.green[800] : Colors.red[900],
+                  duration: const Duration(seconds: 6),
+                  content: Text(ok
+                      ? Translations.t(language, 'telegram_configured')
+                      : (telegram.lastError ?? Translations.t(language, 'telegram_failed'))),
+                ));
+              }
+            },
+            child: Text(Translations.t(language, 'next'),
+                style: const TextStyle(color: Color(0xFF003338), fontWeight: FontWeight.bold)),
+          ),
+        ],
+      )),
     );
   }
 }
