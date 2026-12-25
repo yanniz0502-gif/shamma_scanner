@@ -1201,60 +1201,57 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // ── Hero header ───────────────────────────────────────────────
+                // ── Hero header — style COCKPIT PRL (v6.9.38) ─────────────────
+                // Bandeau plat cyan→ambre fin, monogramme PRL doré, titre
+                // mono-space « /// SOURCE DU SERVEUR », chip « prêt » vert à
+                // droite. Signature cohérente avec le menu principal.
                 Container(
                   margin: const EdgeInsets.only(bottom: 16),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF0a1628), Color(0xFF0d2040)],
-                      begin: Alignment.topLeft, end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.18), width: 1),
+                    color: const Color(0xFF0A0F1E),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF00E5FF).withValues(alpha: 0.35), width: 1),
                   ),
                   child: Row(children: [
+                    // Monogramme PRL doré (signature)
                     Container(
-                      width: 40, height: 40,
+                      width: 32, height: 32,
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF00d4ff), Color(0xFF7B2FBE)],
-                        ),
+                        borderRadius: BorderRadius.circular(7),
+                        color: const Color(0xFFCD7F32),
                       ),
-                      child: RotationTransition(
-                        turns: _radarAnim,
-                        child: const Icon(Icons.radar, color: Colors.white, size: 22),
-                      ),
+                      alignment: Alignment.center,
+                      child: const Text('PRL',
+                          style: TextStyle(color: Color(0xFF0A0F1E),
+                              fontFamily: 'monospace', fontWeight: FontWeight.bold,
+                              fontSize: 11, letterSpacing: 0.5)),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
+                    // Titre mono-space cockpit
                     Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        RichText(text: const TextSpan(
-                          style: TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.bold, fontSize: 15, letterSpacing: 1),
-                          children: [
-                            TextSpan(text: 'SHAMMA', style: TextStyle(color: Color(0xFF00d4ff))),
-                            TextSpan(text: '//', style: TextStyle(color: Colors.white38)),
-                            TextSpan(text: 'SCANNER', style: TextStyle(color: Colors.white)),
-                          ],
-                        )),
-                        const SizedBox(height: 2),
-                        const Text('MAG · Xtream · M3U · Multi-Scan',
-                            style: TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.5)),
-                      ]),
+                      child: Text('/// SOURCE DU SERVEUR',
+                          style: const TextStyle(color: Color(0xFF00E5FF),
+                              fontFamily: 'monospace', fontWeight: FontWeight.w600,
+                              fontSize: 13, letterSpacing: 1.5),
+                          overflow: TextOverflow.ellipsis, maxLines: 1),
                     ),
+                    // Chip état « prêt »
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: Colors.greenAccent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.5), width: 0.8),
+                        color: const Color(0xFF7DFFB2).withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFF7DFFB2).withValues(alpha: 0.4), width: 0.8),
                       ),
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Container(width: 6, height: 6,
-                          decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.greenAccent)),
-                        const SizedBox(width: 5),
-                        Text(t('src_active'), style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                        Container(width: 5, height: 5,
+                          decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF7DFFB2))),
+                        const SizedBox(width: 4),
+                        Text(t('src_active'),
+                            style: const TextStyle(color: Color(0xFF7DFFB2),
+                                fontFamily: 'monospace', fontSize: 9,
+                                fontWeight: FontWeight.bold, letterSpacing: 0.8)),
                       ]),
                     ),
                   ]),
@@ -1321,12 +1318,14 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                       style: const TextStyle(color: Colors.white30, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
                 ),
 
-                // ── Carte TARGET // SERVER ─────────────────────
+                // ── Carte TARGET // SERVER — style COCKPIT (v6.9.38) ──────────
                 Container(
                   decoration: BoxDecoration(
-                    color: const Color(0xFF0d1a2a),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                    color: const Color(0xFF00E5FF).withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                        color: const Color(0xFF00E5FF).withValues(alpha: 0.35),
+                        width: 1.5),
                   ),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     // Header carte
@@ -1348,9 +1347,9 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                         ),
                         const SizedBox(width: 10),
                         const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('TARGET // SERVER',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold,
-                                  fontSize: 12, letterSpacing: 0.5, fontFamily: 'monospace')),
+                          Text('/// URL DU PORTAIL',
+                              style: TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.w600,
+                                  fontSize: 12, letterSpacing: 1.2, fontFamily: 'monospace')),
                           SizedBox(height: 1),
                           Text('URL · Identifiants · Scan direct',
                               style: TextStyle(color: Colors.white30, fontSize: 10)),
@@ -1516,9 +1515,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                                   const SizedBox(width: 10, height: 10,
                                       child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.orangeAccent)),
                                   const SizedBox(width: 6),
-                                  Text(t('cancel'), style: const TextStyle(fontSize: 13, color: Colors.orangeAccent)),
+                                  Text(t('cancel').toUpperCase(),
+                                      style: const TextStyle(fontSize: 11, color: Colors.orangeAccent,
+                                          fontWeight: FontWeight.w700, letterSpacing: 1)),
                                 ] else
-                                  Text(t('analyze'), style: const TextStyle(fontSize: 13)),
+                                  Text(t('analyze').toUpperCase(),
+                                      style: const TextStyle(fontSize: 11,
+                                          fontWeight: FontWeight.w700, letterSpacing: 1)),
                               ]),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: _isAnalyzing ? Colors.orangeAccent : Theme.of(context).colorScheme.primary,
@@ -1559,7 +1562,9 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                                 forcedType: widget.initialType,
                               ) : null,
                               icon: const Icon(Icons.arrow_forward_rounded, size: 17),
-                              label: Text(t('validate'), style: const TextStyle(fontSize: 13)),
+                              label: Text(t('validate').toUpperCase(),
+                                  style: const TextStyle(fontSize: 11,
+                                      fontWeight: FontWeight.w700, letterSpacing: 1)),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: Colors.white70,
                                 side: BorderSide(color: Colors.white.withValues(alpha: serverFilled ? 0.25 : 0.1)),
