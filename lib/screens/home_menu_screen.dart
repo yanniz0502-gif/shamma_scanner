@@ -294,10 +294,14 @@ class HomeMenuScreen extends StatelessWidget {
       ),
     ];
 
+    // v6.9.29 — Le fond du menu principal suit le thème sélectionné : on lit
+    // la couleur du Scaffold et de l'AppBar depuis le thème actif plutôt que
+    // de les figer en dur (sinon changer le thème ne faisait rien visible ici).
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0F1E),
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF050A14),
+        backgroundColor: theme.colorScheme.surface,
         iconTheme: const IconThemeData(color: Colors.white70),
         elevation: 0,
         title: Row(children: [
@@ -403,7 +407,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.28',
+                  Text('v6.9.29',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
