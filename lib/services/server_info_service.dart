@@ -1090,6 +1090,19 @@ class ServerInfoService {
       '/korisnici/server/load.php',
       '/c/portal.php',     // Portails Stalker classiques
       '/portal.php',       // Figaro et honeypots : /c/portal.php 404, /portal.php marche
+      // v6.9.35 — paths ScannerV5 supplémentaires : variantes /server/load.php
+      // des bases exotiques qui n'exposent pas /c/ (donc l'étape 1 version.js
+      // ne les capte pas), + fichier /magLoad.php direct racine utilisé par
+      // certains ports maison. Le cout reste raisonnable car les requêtes
+      // sortent toutes en parallèle.
+      '/magLoad.php',
+      '/bStream/server/load.php',
+      '/delko/server/load.php',
+      '/ghandi_portal/server/load.php',
+      '/tek/server/load.php',
+      '/xyc/server/load.php',
+      '/serveur/load.php',
+      '/emu2/server/load.php',
     ];
     // UAs à tester dans le fallback (les plus discriminants d'abord)
     final fallbackUas = <Map<String, String>>[
