@@ -307,12 +307,8 @@ class HomeMenuScreen extends StatelessWidget {
             current: language,
             onPick: (code) => _changeLanguage(context, code),
           ),
-          const SizedBox(width: 4),
-          IconButton(
-            icon: const Icon(Icons.settings, color: Colors.white70, size: 20),
-            tooltip: t('menu_settings_tooltip'),
-            onPressed: () => _open(context, () => SettingsScreen(language: language)),
-          ),
+          // Icône ⚙️ retirée de l'AppBar (v6.9.21) : les Réglages ont leur
+          // propre tuile dans la grille — plus de doublon.
         ]),
       ),
       body: Container(
@@ -385,7 +381,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.20',
+                child: Text('v6.9.21',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),
