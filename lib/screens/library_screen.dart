@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import '../services/account_library_service.dart';
 import '../services/scanner_service.dart';
 import '../services/translations.dart';
@@ -296,6 +297,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (_refreshing.contains(a.id))
               const SizedBox(width: 18, height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent)),
+            // Bouton « i » PRL (v6.9.26) : ouvre la fiche détail complète du
+            // compte, comme le bouton info du Dashboard sur chaque hit.
+            IconButton(
+              icon: const Icon(Icons.info_outline, color: Color(0xFF00E5FF), size: 18),
+              tooltip: 'Fiche détaillée',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              onPressed: () => _showAccountDetail(a),
+            ),
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert, color: Colors.white54, size: 18),
               color: const Color(0xFF151515),
@@ -331,4 +341,140 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ),
     child: Text(text, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w600)),
   );
+
+  /// Fiche détail complète d'un compte sauvegardé — répond à la demande
+  /// d'avoir le même bouton « i » qu'au Dashboard, mais pour la Bibliothèque.
+  /// Affiche : type, serveur, credentials, expiration, live/VOD/séries, URL
+  /// M3U générée avec copie et partage, bouton Lire (v6.9.26).
+  void _showAccountDetail(SavedAccount a) {
+    final isMag = a.type == 'mag';
+    final isXtream = a.type == 'xtream';
+    final credential = isMag ? (a.mac ?? '?')
+                     : isXtream ? '${a.user ?? '?'} : ${a.password ?? '?'}'
+                     : (a.m3uUrl ?? '?');
+    final m3uGenerated = isXtream && a.user != null && a.password != null
+        ? '${a.server}/get.php?username=${a.user}&password=${a.password}&type=m3u_plus'
+        : a.m3uUrl;
+    final total = (a.liveCount ?? 0) + (a.vodCount ?? 0) + (a.seriesCount ?? 0);
+    final typeColor = isMag ? Colors.green : isXtream ? Colors.cyanAccent : Colors.purpleAccent;
+    final typeLabel = isMag ? 'MAG / STALKER' : isXtream ? 'XTREAM' : 'M3U';
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0D1A2A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false, initialChildSize: 0.6, maxChildSize: 0.92,
+        builder: (_, ctrl) => ListView(controller: ctrl, padding: const EdgeInsets.all(20), children: [
+          Center(child: Container(width: 40, height: 4,
+              decoration: BoxDecoration(color: Colors.grey.shade700, borderRadius: BorderRadius.circular(2)))),
+          const SizedBox(height: 16),
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(color: typeColor, borderRadius: BorderRadius.circular(6)),
+              child: Text(typeLabel,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(a.displayName,
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                overflow: TextOverflow.ellipsis)),
+          ]),
+          const SizedBox(height: 16),
+          _detailRow('Credential', credential, Colors.greenAccent),
+          _detailRow('Serveur', a.server, Colors.yellow),
+          if (a.expires != null && a.expires!.isNotEmpty && a.expires != 'Inconnu')
+            _detailRow('Expire', a.expires!, Colors.orangeAccent),
+          if (a.liveCount != null)   _detailRow('Live',   '${a.liveCount}',   Colors.cyanAccent),
+          if (a.vodCount != null)    _detailRow('VOD',    '${a.vodCount}',    Colors.cyanAccent),
+          if (a.seriesCount != null) _detailRow('Séries', '${a.seriesCount}', Colors.cyanAccent),
+          if (total > 0)             _detailRow('Total chaînes', '$total', Colors.white70),
+          _detailRow('Ajouté',  _fmtDate(a.addedMs),    Colors.white54),
+          _detailRow('Dernière lecture', _fmtDate(a.lastUsedMs), Colors.white54),
+          if (a.notes != null && a.notes!.isNotEmpty)
+            _detailRow('Notes', a.notes!, Colors.white60),
+          if (m3uGenerated != null) ...[
+            const SizedBox(height: 14),
+            const Divider(color: Colors.white12),
+            const SizedBox(height: 6),
+            Text('Lien M3U', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Text(m3uGenerated,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.white70)),
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: ElevatedButton.icon(
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('Copier'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: m3uGenerated));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('✓ M3U copié'), duration: Duration(seconds: 2)));
+                },
+              )),
+              const SizedBox(width: 10),
+              Expanded(child: ElevatedButton.icon(
+                icon: const Icon(Icons.share, size: 16),
+                label: const Text('Partager'),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
+                onPressed: () => Share.share('$credential\n$m3uGenerated'),
+              )),
+            ]),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.play_circle_fill, size: 20, color: Colors.black),
+              label: const Text('Lecteur', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.cyanAccent,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () { Navigator.pop(context); _open(a); },
+            ),
+          ),
+          const SizedBox(height: 10),
+          Center(child: Text('by PRL',
+              style: TextStyle(color: const Color(0xFFCD7F32).withValues(alpha: 0.7),
+                  fontSize: 10, fontStyle: FontStyle.italic, letterSpacing: 2, fontWeight: FontWeight.bold))),
+          const SizedBox(height: 10),
+        ]),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value, Color valueColor) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(width: 110, child: Text(label,
+          style: TextStyle(color: Colors.grey.shade400, fontSize: 12))),
+      Expanded(child: SelectableText(value,
+          style: TextStyle(color: valueColor, fontFamily: 'monospace', fontSize: 12))),
+    ]),
+  );
+
+  String _fmtDate(int ms) {
+    if (ms <= 0) return '—';
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    final yy = d.year.toString().padLeft(4, '0');
+    final mm = d.month.toString().padLeft(2, '0');
+    final dd = d.day.toString().padLeft(2, '0');
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mi = d.minute.toString().padLeft(2, '0');
+    return '$yy-$mm-$dd  $hh:$mi';
+  }
 }
