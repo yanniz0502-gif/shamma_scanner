@@ -39,10 +39,14 @@ class HomeMenuScreen extends StatelessWidget {
 
   String t(String k) => Translations.t(language, k);
 
-  void _openSource(BuildContext ctx) {
+  /// Ouvre SourceScreen en pré-sélectionnant le type de serveur selon la
+  /// tuile cliquée : « Scanner MAC » (stalker) ou « Scan login:pass » (xtream).
+  /// Sans type, l'écran laisse l'utilisateur choisir comme avant.
+  void _openSource(BuildContext ctx, {String? initialType}) {
     Navigator.push(ctx, MaterialPageRoute(builder: (_) => SourceScreen(
       language: language, aiManager: aiManager,
       telegram: telegram, proxyManager: proxyManager,
+      initialType: initialType,
     )));
   }
 
@@ -210,12 +214,12 @@ class HomeMenuScreen extends StatelessWidget {
       _MenuTile(
         icon: Icons.radar, color: const Color(0xFF00E5FF), featured: true,
         title: t('menu_scanner_mac'), subtitle: t('menu_scanner_mac_sub'),
-        onTap: () => _openSource(context),
+        onTap: () => _openSource(context, initialType: 'stalker'),
       ),
       _MenuTile(
         icon: Icons.vpn_key, color: const Color(0xFFB8A6FF),
         title: t('menu_scan_login'), subtitle: t('menu_scan_login_sub'),
-        onTap: () => _openSource(context),
+        onTap: () => _openSource(context, initialType: 'xtream'),
       ),
       _MenuTile(
         icon: Icons.grid_view, color: const Color(0xFFFFB86B),
@@ -383,7 +387,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.22',
+                child: Text('v6.9.23',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),

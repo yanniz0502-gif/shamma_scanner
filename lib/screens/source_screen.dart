@@ -75,12 +75,19 @@ class SourceScreen extends StatefulWidget {
   final TelegramNotifier telegram;
   final ProxyManager proxyManager;
 
+  /// Type de serveur pré-sélectionné quand on arrive ici depuis une tuile
+  /// orientée du menu d'accueil : « Scanner MAC » → 'stalker', « Scan
+  /// login:pass » → 'xtream' (v6.9.23 — supprime le doublon où les deux
+  /// tuiles menaient exactement au même écran).
+  final String? initialType;
+
   const SourceScreen({
     super.key,
     required this.language,
     required this.aiManager,
     required this.telegram,
     required this.proxyManager,
+    this.initialType,
   });
 
   @override
@@ -1468,7 +1475,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                           const SizedBox(width: 10),
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: serverFilled ? () => _analyzeAndGoScan(_serverCtrl.text.trim()) : null,
+                              onPressed: serverFilled ? () => _analyzeAndGoScan(
+                                _serverCtrl.text.trim(),
+                                forcedType: widget.initialType,
+                              ) : null,
                               icon: const Icon(Icons.arrow_forward_rounded, size: 17),
                               label: Text(t('validate'), style: const TextStyle(fontSize: 13)),
                               style: OutlinedButton.styleFrom(
