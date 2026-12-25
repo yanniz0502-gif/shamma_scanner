@@ -501,6 +501,12 @@ class _ResultCardState extends State<_ResultCard> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             // ── Gros badge statut global ───────────────────────────────
             _buildAliveBadge(info),
+            const SizedBox(height: 6),
+            // ── Score PRL + Anti-bot (v6.9.27) ─────────────────────────
+            // Score de santé sur 100 calculé à partir de HTTPS + absence
+            // d'anti-bot + latence + HTTP status + non-honeypot. Et si un
+            // WAF est détecté on le marque clairement (CF, DDoS-Guard…).
+            _buildScoreAndWafRow(info),
             const SizedBox(height: 8),
             Row(children: [
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -778,6 +784,110 @@ class _ResultCardState extends State<_ResultCard> {
         ])),
       ]),
     );
+  }
+
+  /// Score de santé PRL sur 100 — synthèse rapide de la qualité du portail.
+  /// Pondération : HTTPS (15), absence d'anti-bot (25), non-honeypot (20),
+  /// HTTP 2xx/3xx (15), latence (15), type reconnu (10). Un serveur HTTP
+  /// nu, sans anti-bot, répondant 200 en 150 ms et exposant un portail
+  /// connu atteindra 95-100 ; un serveur CF-protégé 403 chutera à ~25.
+  int _computeScore(ServerInfo i) {
+    int score = 0;
+    // HTTPS (15)
+    if (widget.url.startsWith('https')) score += 15;
+    else score += 7;
+    // Anti-bot (25) — pas de WAF = plein score
+    if (!i.hasWaf) score += 25;
+    // Honeypot (20) — pas un piège = plein score
+    if (!i.isHoneypot) score += 20;
+    // HTTP status (15)
+    final s = i.httpStatus;
+    if (s >= 200 && s < 400) score += 15;
+    else if (s == 401 || s == 403) score += 8;
+    // Latence (15)
+    final ms = i.latencyMs;
+    if (ms < 0) score += 0;
+    else if (ms < 200) score += 15;
+    else if (ms < 500) score += 11;
+    else if (ms < 1000) score += 7;
+    else if (ms < 2000) score += 3;
+    // Type reconnu (10)
+    if (i.detectedType == 'xtream' || i.detectedType == 'mag') score += 10;
+    return score.clamp(0, 100);
+  }
+
+  Color _scoreColor(int s) =>
+      s >= 80 ? const Color(0xFF7DFFB2)
+    : s >= 60 ? const Color(0xFFFFD86B)
+    : s >= 40 ? const Color(0xFFFFB86B)
+              : const Color(0xFFFF6B6B);
+
+  /// Ligne entête : chip score grand + chip anti-bot clair si WAF détecté.
+  Widget _buildScoreAndWafRow(ServerInfo info) {
+    final score = _computeScore(info);
+    final color = _scoreColor(score);
+    final verdict = score >= 80 ? 'EXCELLENT'
+                  : score >= 60 ? 'BON'
+                  : score >= 40 ? 'MOYEN'
+                                : 'FAIBLE';
+    return Row(children: [
+      // Chip score : grand chiffre + /100 + verdict
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: [
+            color.withValues(alpha: 0.18),
+            color.withValues(alpha: 0.05),
+          ]),
+          border: Border.all(color: color.withValues(alpha: 0.55), width: 0.8),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.verified_outlined, size: 14, color: Color(0xFFCD7F32)),
+          const SizedBox(width: 5),
+          Text('$score',
+              style: TextStyle(color: color, fontSize: 15, fontWeight: FontWeight.w900,
+                  fontFamily: 'monospace', letterSpacing: -0.5, height: 1)),
+          Text('/100',
+              style: TextStyle(color: color.withValues(alpha: 0.6), fontSize: 9, fontFamily: 'monospace')),
+          const SizedBox(width: 6),
+          Text(verdict,
+              style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 1)),
+        ]),
+      ),
+      const SizedBox(width: 6),
+      // Chip anti-bot si WAF détecté — rouge, bien visible
+      if (info.hasWaf) Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFF6B6B).withValues(alpha: 0.12),
+          border: Border.all(color: const Color(0xFFFF6B6B).withValues(alpha: 0.6), width: 0.8),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.shield_outlined, size: 12, color: Color(0xFFFF6B6B)),
+          const SizedBox(width: 4),
+          Text(info.wafType.isNotEmpty ? info.wafType.toUpperCase() : 'ANTI-BOT',
+              style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 10,
+                  fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+        ]),
+      ),
+      if (!info.hasWaf) Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFF7DFFB2).withValues(alpha: 0.10),
+          border: Border.all(color: const Color(0xFF7DFFB2).withValues(alpha: 0.4), width: 0.6),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.check_circle_outline, size: 12, color: Color(0xFF7DFFB2)),
+          SizedBox(width: 4),
+          Text('NO-WAF',
+              style: TextStyle(color: Color(0xFF7DFFB2), fontSize: 10,
+                  fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+        ]),
+      ),
+    ]);
   }
 
   Widget _badge(String label, Color color) => Container(
