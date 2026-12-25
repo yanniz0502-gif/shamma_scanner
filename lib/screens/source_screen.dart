@@ -371,10 +371,40 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 subtitle: Text(
                   poolReady
                       ? 'Prend un proxy au hasard dans la file active.'
-                      : 'Charge d\'abord un pool depuis l\'onglet Proxies.',
+                      : 'Aucun proxy chargé — utilise le bouton ci-dessous pour en récupérer.',
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11),
                 ),
                 activeColor: Colors.lightBlueAccent,
+              ),
+              // v6.9.32 — Raccourci direct vers Gestion proxys quand le pool
+              // est vide. Référencer un « onglet Proxies » inexistant perdait
+              // l'utilisateur : ce bouton l'y emmène et refresh au retour.
+              if (!poolReady) Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.dns, size: 16, color: Colors.lightBlueAccent),
+                    label: const Text('Ouvrir Gestion proxys',
+                        style: TextStyle(color: Colors.lightBlueAccent)),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Colors.lightBlueAccent),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                        ProxyScreen(
+                          server: '', serverType: 'mag', combos: const [],
+                          language: widget.language, aiManager: widget.aiManager,
+                          telegram: widget.telegram, proxyManager: widget.proxyManager,
+                          scannerName: 'Shamma', standalone: true,
+                        ),
+                      ));
+                      if (mounted) _showAnalysisProxyPicker();
+                    },
+                  ),
+                ),
               ),
               RadioListTile<String>(
                 value: 'custom',
