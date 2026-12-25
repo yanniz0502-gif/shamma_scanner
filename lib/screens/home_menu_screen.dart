@@ -388,6 +388,46 @@ class HomeMenuScreen extends StatelessWidget {
                   else if (w >= 480)   { cols = 3; ratio = 1.30; }
                   else                 { cols = 2; ratio = 1.35; }
                 }
+                // v6.9.37 — Design COCKPIT HERO (signature PRL).
+                // La 1ère tuile (Scanner MAC) devient HERO : grande, à gauche,
+                // avec stats live hits/favoris. Les 2 suivantes (Scan login,
+                // Multi) deviennent mini et s'empilent verticalement à droite.
+                // Le reste des tuiles descend en grille normale en dessous.
+                // Sur phone portrait (cols=2), on ne fait pas de cockpit car
+                // la hero serait trop grande ; on garde la grille classique.
+                if (cols >= 3 && tiles.length >= 3) {
+                  final hero = tiles[0];
+                  final mini1 = tiles[1];
+                  final mini2 = tiles[2];
+                  final rest = tiles.sublist(3);
+                  return ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    children: [
+                      // Cockpit : hero 2 rangs + 2 mini empilés
+                      IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Expanded(flex: 16, child: _HeroCockpitTile(tile: hero)),
+                        const SizedBox(width: 8),
+                        Expanded(flex: 10, child: Column(children: [
+                          Expanded(child: mini1),
+                          const SizedBox(height: 8),
+                          Expanded(child: mini2),
+                        ])),
+                      ])),
+                      const SizedBox(height: 8),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: rest.length,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: cols,
+                          mainAxisSpacing: 8, crossAxisSpacing: 8,
+                          childAspectRatio: ratio,
+                        ),
+                        itemBuilder: (_, i) => rest[i],
+                      ),
+                    ],
+                  );
+                }
                 return GridView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                   itemCount: tiles.length,
@@ -410,7 +450,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.36',
+                  Text('v6.9.37',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
@@ -896,6 +936,7 @@ class _MenuTile extends StatelessWidget {
   final bool featured;
 
   const _MenuTile({
+    super.key,
     required this.icon,
     required this.color,
     required this.title,
@@ -940,6 +981,105 @@ class _MenuTile extends StatelessWidget {
                   Text(subtitle,
                       maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 10)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tuile HERO du menu — design COCKPIT (v6.9.37).
+/// Reprend les champs de _MenuTile (icon, color, title, subtitle, onTap) mais
+/// en version grosse : icône 40 px, titre 14 px, sous-titre 11 px, bandeau de
+/// stats live au pied (hits sauvegardés + favoris serveurs) pour affirmer la
+/// signature tableau de bord PRL. StatefulWidget car on charge les stats dans
+/// initState et on les met à jour quand l'écran revient en avant-plan.
+class _HeroCockpitTile extends StatefulWidget {
+  final _MenuTile tile;
+  const _HeroCockpitTile({required this.tile});
+  @override
+  State<_HeroCockpitTile> createState() => _HeroCockpitTileState();
+}
+
+class _HeroCockpitTileState extends State<_HeroCockpitTile> {
+  int _hits = 0;
+  int _favs = 0;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+  Future<void> _load() async {
+    try {
+      final hits = (await AccountLibraryService.list()).length;
+      final prefs = await SharedPreferences.getInstance();
+      final favRaw = prefs.getString('shamma_favorites_v2') ?? '[]';
+      int favCount = 0;
+      try {
+        final decoded = jsonDecode(favRaw);
+        if (decoded is List) favCount = decoded.length;
+      } catch (_) {}
+      if (mounted) setState(() { _hits = hits; _favs = favCount; });
+    } catch (_) {}
+  }
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tile;
+    final color = t.color;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: t.onTap,
+        borderRadius: BorderRadius.circular(12),
+        splashColor: color.withValues(alpha: 0.2),
+        highlightColor: color.withValues(alpha: 0.1),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: color.withValues(alpha: 0.55), width: 1.5),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Icon(t.icon, color: color, size: 40),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(t.title,
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: color, fontSize: 14,
+                          fontWeight: FontWeight.w600, letterSpacing: 0.3)),
+                  const SizedBox(height: 3),
+                  Text(t.subtitle,
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 11)),
+                  const SizedBox(height: 8),
+                  // Bandeau stats live : signature cockpit
+                  Row(children: [
+                    Icon(Icons.play_arrow, size: 11, color: const Color(0xFF7DFFB2)),
+                    const SizedBox(width: 2),
+                    Text('$_hits hits',
+                        style: const TextStyle(color: Color(0xFF7DFFB2),
+                            fontSize: 10, fontFamily: 'monospace',
+                            fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 6),
+                    Text('·',
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 10)),
+                    const SizedBox(width: 6),
+                    Icon(Icons.star, size: 10, color: const Color(0xFFFFB86B)),
+                    const SizedBox(width: 2),
+                    Text('$_favs fav',
+                        style: const TextStyle(color: Color(0xFFFFB86B),
+                            fontSize: 10, fontFamily: 'monospace',
+                            fontWeight: FontWeight.bold)),
+                  ]),
                 ],
               ),
             ],
