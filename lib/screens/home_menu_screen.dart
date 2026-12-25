@@ -327,17 +327,30 @@ class HomeMenuScreen extends StatelessWidget {
             const SizedBox(height: 14),
             Expanded(
               child: LayoutBuilder(builder: (ctx, c) {
-                // Grille responsive : on vise à montrer les 12 tuiles sans
-                // avoir à scroller sur un PC. Sur une fenêtre large (≥1100 px)
-                // 6 colonnes × 2 rangées suffisent. Sur mobile on garde 2 cols.
+                // Grille responsive — breakpoints séparés par plateforme :
+                // sur Windows/Mac/Linux on vise 5-6 colonnes pour voir les 12
+                // tuiles sans scroll ; sur Android/iOS (tablette ou téléphone)
+                // on garde moins de colonnes pour que les tuiles soient plus
+                // grandes et lisibles au doigt — v6.9.17 (demande tablette).
                 final w = c.maxWidth;
+                final platform = Theme.of(ctx).platform;
+                final bool isTouch = platform == TargetPlatform.android
+                                  || platform == TargetPlatform.iOS;
                 final int cols;
                 final double ratio;
-                if (w >= 1100)      { cols = 6; ratio = 1.15; }
-                else if (w >= 850)  { cols = 5; ratio = 1.20; }
-                else if (w >= 650)  { cols = 4; ratio = 1.25; }
-                else if (w >= 480)  { cols = 3; ratio = 1.30; }
-                else                { cols = 2; ratio = 1.35; }
+                if (isTouch) {
+                  if (w >= 1200)       { cols = 4; ratio = 1.15; }  // tablette XL paysage
+                  else if (w >= 720)   { cols = 3; ratio = 1.15; }  // tablette (portrait 768 / paysage 1024)
+                  else if (w >= 480)   { cols = 2; ratio = 1.25; }  // téléphone paysage
+                  else                 { cols = 2; ratio = 1.30; }  // téléphone portrait
+                } else {
+                  // Desktop (Windows, macOS, Linux) — inchangé.
+                  if (w >= 1100)       { cols = 6; ratio = 1.15; }
+                  else if (w >= 850)   { cols = 5; ratio = 1.20; }
+                  else if (w >= 650)   { cols = 4; ratio = 1.25; }
+                  else if (w >= 480)   { cols = 3; ratio = 1.30; }
+                  else                 { cols = 2; ratio = 1.35; }
+                }
                 return GridView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                   itemCount: tiles.length,
@@ -359,7 +372,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.16',
+                child: Text('v6.9.17',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),
