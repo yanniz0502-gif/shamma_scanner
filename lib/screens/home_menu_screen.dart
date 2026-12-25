@@ -331,14 +331,12 @@ class HomeMenuScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('v6.9.12',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
-                  Text('${proxyManager.total} ${t('menu_proxies_loaded')}',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
-                ],
+              // Footer minimal : juste la version. Le compteur de proxys est
+              // pertinent dans la tuile Gestion proxys et pendant le scan,
+              // pas sur l'écran d'accueil (retiré v6.9.13).
+              child: Center(
+                child: Text('v6.9.13',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),
           ]),
