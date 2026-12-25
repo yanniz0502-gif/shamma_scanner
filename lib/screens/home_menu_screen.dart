@@ -1,5 +1,7 @@
 // ignore_for_file: avoid_print
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../main.dart' show kShammaLangKey;
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
 import '../services/proxy_manager.dart';
@@ -67,6 +69,22 @@ class HomeMenuScreen extends StatelessWidget {
           initialType: preType,
         )));
       },
+    ));
+  }
+
+  /// Change la langue du menu : persiste dans SharedPreferences, puis
+  /// re-pousse ce même menu avec la nouvelle langue (pushReplacement) pour
+  /// que tous les textes se mettent à jour instantanément sans redémarrer.
+  Future<void> _changeLanguage(BuildContext ctx, String code) async {
+    if (code == language) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(kShammaLangKey, code);
+    if (!ctx.mounted) return;
+    Navigator.pushReplacement(ctx, MaterialPageRoute(builder: (_) =>
+      HomeMenuScreen(
+        language: code,
+        aiManager: aiManager, telegram: telegram, proxyManager: proxyManager,
+      ),
     ));
   }
 
@@ -275,9 +293,14 @@ class HomeMenuScreen extends StatelessWidget {
           const Text('Shamma Scanner',
               style: TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.bold, fontSize: 16)),
           const Spacer(),
-          Text(language.toUpperCase(),
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 11)),
-          const SizedBox(width: 8),
+          // Sélecteur de langue : drapeau du courant, popup des 4 choix,
+          // persistance SharedPreferences puis pushReplacement du menu
+          // avec la nouvelle langue — remplace l'ancien écran LanguageScreen.
+          _LangFlagPicker(
+            current: language,
+            onPick: (code) => _changeLanguage(context, code),
+          ),
+          const SizedBox(width: 4),
           IconButton(
             icon: const Icon(Icons.settings, color: Colors.white70, size: 20),
             tooltip: t('menu_settings_tooltip'),
@@ -336,7 +359,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.15',
+                child: Text('v6.9.16',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),
@@ -459,6 +482,58 @@ extension _HomeMenuTelegram on HomeMenuScreen {
           ),
         ],
       )),
+    );
+  }
+}
+
+/// Bouton drapeau dans l'AppBar : affiche le drapeau de la langue courante
+/// et ouvre un menu popup des 4 langues disponibles (FR/EN/ES/DE). Remplace
+/// l'ancien écran LanguageScreen de démarrage (v6.9.16).
+class _LangFlagPicker extends StatelessWidget {
+  final String current;
+  final ValueChanged<String> onPick;
+  const _LangFlagPicker({required this.current, required this.onPick});
+
+  static const _langs = [
+    (code: 'fr', flag: '🇫🇷', label: 'Français'),
+    (code: 'en', flag: '🇬🇧', label: 'English'),
+    (code: 'es', flag: '🇪🇸', label: 'Español'),
+    (code: 'de', flag: '🇩🇪', label: 'Deutsch'),
+  ];
+
+  String _flagOf(String code) =>
+      _langs.firstWhere((l) => l.code == code, orElse: () => _langs.first).flag;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      tooltip: 'Langue · Language',
+      position: PopupMenuPosition.under,
+      color: const Color(0xFF0d0d1f),
+      onSelected: onPick,
+      itemBuilder: (ctx) => [
+        for (final l in _langs)
+          PopupMenuItem<String>(
+            value: l.code,
+            child: Row(children: [
+              Text(l.flag, style: const TextStyle(fontSize: 18)),
+              const SizedBox(width: 10),
+              Text(l.label,
+                  style: TextStyle(
+                    color: l.code == current ? const Color(0xFF00E5FF) : Colors.white70,
+                    fontWeight: l.code == current ? FontWeight.bold : FontWeight.normal,
+                  )),
+              if (l.code == current) ...[
+                const Spacer(),
+                const Icon(Icons.check, color: Color(0xFF00E5FF), size: 16),
+              ],
+            ]),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Text(_flagOf(current), style: const TextStyle(fontSize: 20)),
+      ),
     );
   }
 }

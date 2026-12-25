@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
-import 'screens/language_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'screens/home_menu_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/ai_manager.dart';
 import 'services/telegram_notifier.dart';
@@ -8,16 +9,26 @@ import 'services/proxy_manager.dart';
 import 'services/theme_provider.dart';
 import 'services/scanner_service.dart';
 
-void main() {
+/// Clé SharedPreferences pour la langue persistée. Lue au démarrage et
+/// réécrite depuis le sélecteur de langue du menu d'accueil.
+const String kShammaLangKey = 'shamma_lang';
+
+void main() async {
   // media_kit (libmpv/FFmpeg) : moteur type VLC pour lire le MPEG-TS live
   // des portails MAG dans le mini lecteur, la ou ExoPlayer calait.
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
-  runApp(const ShammaApp());
+  // Langue persistée : v6.9.16 — on démarre directement sur le menu d'accueil
+  // avec la langue mémorisée ; le sélecteur de drapeaux est dans l'AppBar
+  // du menu. L'écran LanguageScreen n'est plus dans le flow de démarrage.
+  final prefs = await SharedPreferences.getInstance();
+  final lang = prefs.getString(kShammaLangKey) ?? 'fr';
+  runApp(ShammaApp(initialLanguage: lang));
 }
 
 class ShammaApp extends StatefulWidget {
-  const ShammaApp({super.key});
+  final String initialLanguage;
+  const ShammaApp({super.key, this.initialLanguage = 'fr'});
   @override
   State<ShammaApp> createState() => _ShammaAppState();
 }
@@ -54,7 +65,8 @@ class _ShammaAppState extends State<ShammaApp> {
             child: child!,
           ),
           home: SplashScreen(
-            next: LanguageScreen(
+            next: HomeMenuScreen(
+              language: widget.initialLanguage,
               aiManager: aiManager,
               telegram: telegram,
               proxyManager: proxyManager,
