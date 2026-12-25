@@ -278,6 +278,14 @@ class HomeMenuScreen extends StatelessWidget {
         title: t('menu_telegram'), subtitle: t('menu_telegram_sub'),
         onTap: () => _openTelegramConfig(context),
       ),
+      // Tuile Réglages (v6.9.20) — ajoutée pour arriver à 12 tuiles et avoir
+      // des rangées complètes sur 2/3/4/6 colonnes. L'icône ⚙️ en AppBar reste
+      // (accès rapide), les deux pointent au même SettingsScreen.
+      _MenuTile(
+        icon: Icons.settings, color: const Color(0xFFCCD6E0),
+        title: t('menu_settings'), subtitle: t('menu_settings_sub'),
+        onTap: () => _open(context, () => SettingsScreen(language: language)),
+      ),
     ];
 
     return Scaffold(
@@ -377,7 +385,7 @@ class HomeMenuScreen extends StatelessWidget {
               // pertinent dans la tuile Gestion proxys et pendant le scan,
               // pas sur l'écran d'accueil (retiré v6.9.13).
               child: Center(
-                child: Text('v6.9.19',
+                child: Text('v6.9.20',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
               ),
             ),
