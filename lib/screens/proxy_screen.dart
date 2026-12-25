@@ -382,24 +382,29 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 const Divider(),
 
                 // ── Vouloir des proxies ? ──────────────────────
-                Text(t('proxy_use_q'),
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('OUI'),
-                      selected: _wantProxies,
-                      onSelected: (_) => setState(() => _wantProxies = true),
-                    ),
-                    ChoiceChip(
-                      label: const Text('NON'),
-                      selected: !_wantProxies,
-                      onSelected: (_) => setState(() => _wantProxies = false),
-                    ),
-                  ],
-                ),
+                // En mode autonome (gestion depuis le menu) on ne demande pas
+                // « voulez-vous des proxys » : c'est précisément la raison de
+                // l'écran. Le toggle reste pour le flow de scan.
+                if (!widget.standalone) ...[
+                  Text(t('proxy_use_q'),
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('OUI'),
+                        selected: _wantProxies,
+                        onSelected: (_) => setState(() => _wantProxies = true),
+                      ),
+                      ChoiceChip(
+                        label: const Text('NON'),
+                        selected: !_wantProxies,
+                        onSelected: (_) => setState(() => _wantProxies = false),
+                      ),
+                    ],
+                  ),
+                ],
 
                 if (_wantProxies) ...[
                   const SizedBox(height: 20),
@@ -661,6 +666,9 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 const SizedBox(height: 20),
 
                 // ── Auto-recharge des proxies ─────────────────
+                // Option 100 % liée au scan (« re-scrape auto quand le pool
+                // s'épuise pendant le scan »), hors sujet en mode gestion.
+                if (!widget.standalone)
                 GestureDetector(
                   onTap: () {
                     setState(() => _autoRefresh = !_autoRefresh);
