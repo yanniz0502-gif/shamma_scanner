@@ -410,7 +410,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.35',
+                  Text('v6.9.36',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),

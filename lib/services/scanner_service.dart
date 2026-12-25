@@ -2821,21 +2821,21 @@ class ScannerService {
           .timeout(Duration(seconds: proxy != null ? 5 : 2), onTimeout: () => (null, null));
     } catch (_) {}
 
-    // ── Latence TCP vers le portail ───────────────────────────────────────────
+    // ── Latence : mesurée sur l'appel account_info qui suit (v6.9.36) ─────────
+    // Avant : Socket.connect() dédié qui ajoutait 1-5 s par hit sur les serveurs
+    // lents (panel-infinity: 3 s rien que pour mesurer). Maintenant on prend
+    // le temps réel de la requête account_info — déjà à faire — sans round-trip
+    // TCP supplémentaire. Plus rapide, et plus représentatif de la vraie latence
+    // perçue (handshake complet, pas juste SYN/ACK).
     int latencyMs = -1;
-    try {
-      final uri = Uri.parse(portalBase);
-      final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
-      final sw = Stopwatch()..start();
-      final sock = await Socket.connect(uri.host, port, timeout: const Duration(seconds: 5));
-      sw.stop(); sock.destroy();
-      latencyMs = sw.elapsedMilliseconds;
-    } catch (_) {}
+    final latencySw = Stopwatch()..start();
 
     try {
       final accountUrl = '$hostEndpoint?type=account_info&action=get_main_info&JsHttpRequest=1-xml';
       final _cto = proxy != null ? 20 : 10; // proxy gratuit = latence 5-10s
       final (accBody, accStatus) = await _getWithCurl(accountUrl, stbHeaders, proxy: proxy, baseTimeout: _cto);
+      latencySw.stop();
+      latencyMs = latencySw.elapsedMilliseconds;
       print('[SHAMMA] account_info @ $hostEndpoint -> status $accStatus');
 
       if (accBody == null) {
