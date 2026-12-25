@@ -15,6 +15,10 @@ class UrlScanScreen extends StatefulWidget {
   final AIManager aiManager;
   final TelegramNotifier telegram;
   final ProxyManager proxyManager;
+  /// Mode « picker » : si fourni, le bouton SCANNER d'un résultat ne lance
+  /// pas le flux ServerTypeScreen mais retourne l'URL sélectionnée à l'appelant
+  /// (utilisé par le menu d'accueil pour choisir une URL à donner à Panelhost).
+  final void Function(String url)? onPick;
 
   const UrlScanScreen({
     super.key,
@@ -22,6 +26,7 @@ class UrlScanScreen extends StatefulWidget {
     required this.aiManager,
     required this.telegram,
     required this.proxyManager,
+    this.onPick,
   });
 
   @override
@@ -145,7 +150,15 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
     );
   }
 
-  void _useAsServer(UrlScanResult r) => _preflightAndScan(r);
+  void _useAsServer(UrlScanResult r) {
+    // Mode picker : on retourne l'URL au lieu de lancer le preflight+scan.
+    if (widget.onPick != null) {
+      widget.onPick!(r.baseServer);
+      Navigator.pop(context);
+      return;
+    }
+    _preflightAndScan(r);
+  }
 
   Future<void> _preflightAndScan(UrlScanResult r) async {
     ServerInfo? info;

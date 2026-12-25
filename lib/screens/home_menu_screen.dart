@@ -14,6 +14,7 @@ import 'monkey_host_screen.dart';
 import 'proxy_screen.dart';
 import 'library_screen.dart';
 import 'settings_screen.dart';
+import 'urlscan_screen.dart';
 
 /// Menu d'accueil façon scannerv5 : 12 tuiles cliquables qui exposent tous
 /// les outils déjà présents dans Shamma. Affiché juste après l'écran des
@@ -46,9 +47,76 @@ class HomeMenuScreen extends StatelessWidget {
     Navigator.push(ctx, MaterialPageRoute(builder: (_) => build()));
   }
 
-  /// Demande l'URL d'un portail avant d'ouvrir Panelhost. Permet d'enchaîner :
-  /// saisie URL → analyse Panelhost → bouton « Lancer scan » dans l'écran.
-  Future<void> _openPanelhostWithPrompt(BuildContext ctx) async {
+  /// Lance Panelhost sur une URL donnée.
+  void _launchPanelhost(BuildContext ctx, String url) {
+    _open(ctx, () => MonkeyHostScreen(
+      serverUrl: url, language: language,
+      onUseScan: (u, type) { Navigator.pop(ctx); _openSource(ctx); },
+    ));
+  }
+
+  /// Choix préalable Panelhost : saisie manuelle OU sélection depuis URL Scan.
+  /// Les deux chemins finissent par lancer MonkeyHostScreen sur l'URL retenue.
+  Future<void> _openPanelhostChoice(BuildContext ctx) async {
+    final choice = await showDialog<String>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0d0d1f),
+        title: const Row(children: [
+          Icon(Icons.travel_explore, color: Color(0xFFFFB86B), size: 20),
+          SizedBox(width: 8),
+          Text('Panelhost', style: TextStyle(color: Colors.white, fontSize: 16)),
+        ]),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text("D'où vient l'URL du portail à analyser ?",
+                style: TextStyle(color: Colors.white70, fontSize: 13)),
+            const SizedBox(height: 14),
+            _ChoiceRow(
+              icon: Icons.edit, color: const Color(0xFFFFB86B),
+              label: 'Saisir manuellement',
+              hint: 'Tape ou colle une URL',
+              onTap: () => Navigator.pop(dctx, 'manual'),
+            ),
+            const SizedBox(height: 8),
+            _ChoiceRow(
+              icon: Icons.travel_explore, color: const Color(0xFF00E5FF),
+              label: 'Choisir depuis URL Scan',
+              hint: 'Résultats des 7 sources',
+              onTap: () => Navigator.pop(dctx, 'urlscan'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dctx),
+            child: const Text('Annuler', style: TextStyle(color: Colors.white54)),
+          ),
+        ],
+      ),
+    );
+    if (!ctx.mounted) return;
+    if (choice == 'manual') {
+      await _openPanelhostManual(ctx);
+    } else if (choice == 'urlscan') {
+      _open(ctx, () => UrlScanScreen(
+        language: language, aiManager: aiManager,
+        telegram: telegram, proxyManager: proxyManager,
+        onPick: (url) {
+          // Le picker pop UrlScanScreen pour nous, puis on lance Panelhost.
+          // Le timing : on laisse pop finir avant de push.
+          Future.microtask(() {
+            if (ctx.mounted) _launchPanelhost(ctx, url);
+          });
+        },
+      ));
+    }
+  }
+
+  /// Saisie manuelle d'URL (ex-dialog d'avant). Enchaîne vers Panelhost.
+  Future<void> _openPanelhostManual(BuildContext ctx) async {
     final ctrl = TextEditingController();
     final url = await showDialog<String>(
       context: ctx,
@@ -100,10 +168,7 @@ class HomeMenuScreen extends StatelessWidget {
     );
     if (url == null || url.isEmpty) return;
     if (!ctx.mounted) return;
-    _open(ctx, () => MonkeyHostScreen(
-      serverUrl: url, language: language,
-      onUseScan: (u, type) { Navigator.pop(ctx); _openSource(ctx); },
-    ));
+    _launchPanelhost(ctx, url);
   }
 
   @override
@@ -153,7 +218,7 @@ class HomeMenuScreen extends StatelessWidget {
       _MenuTile(
         icon: Icons.travel_explore, color: const Color(0xFFFFB86B),
         title: 'Panelhost', subtitle: 'Analyser une URL',
-        onTap: () => _openPanelhostWithPrompt(context),
+        onTap: () => _openPanelhostChoice(context),
       ),
       _MenuTile(
         icon: Icons.dns, color: const Color(0xFF00E5FF),
@@ -254,13 +319,62 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('v6.9.7',
+                  Text('v6.9.8',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                   Text('${proxyManager.total} proxys chargés',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                 ],
               ),
             ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Ligne de choix utilisée dans le dialog Panelhost (saisie manuelle / URL Scan).
+class _ChoiceRow extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String hint;
+  final VoidCallback onTap;
+  const _ChoiceRow({
+    required this.icon, required this.color,
+    required this.label, required this.hint, required this.onTap,
+  });
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: color.withValues(alpha: 0.35), width: 0.6),
+          ),
+          child: Row(children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label,
+                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(hint,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11)),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: color.withValues(alpha: 0.7), size: 18),
           ]),
         ),
       ),
