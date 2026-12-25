@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/server_info_service.dart';
 import '../services/scanner_service.dart';
 import '../services/translations.dart';
+import '../widgets/cockpit_header.dart';
 
 class MonkeyHostScreen extends StatefulWidget {
   final String serverUrl;
@@ -130,6 +131,8 @@ class _MonkeyHostScreenState extends State<MonkeyHostScreen>
           vertical: 16,
         ),
         child: Column(children: [
+          // Header COCKPIT (v6.9.40)
+          const CockpitHeader(title: 'Panelhost', accent: Color(0xFFFFB86B)),
           // URL analysée
           _urlBanner(),
           const SizedBox(height: 16),

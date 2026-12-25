@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/translations.dart';
+import '../widgets/cockpit_header.dart';
 
 // ── Patterns d'extraction ──────────────────────────────────────────────────────
 final _reUserPass = RegExp(
@@ -178,6 +179,8 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // Header COCKPIT (v6.9.40)
+            const CockpitHeader(title: 'Extracteur', accent: Color(0xFFB8A6FF)),
             // ── Options ──────────────────────────────────────────────────────
             Container(
               padding: const EdgeInsets.all(14),

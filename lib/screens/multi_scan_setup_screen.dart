@@ -2,6 +2,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../widgets/cockpit_header.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/urlscan_service.dart';
@@ -197,6 +198,11 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
       ),
       body: LayoutBuilder(builder: (ctx, c) {
         final inner = Column(children: [
+        // Header COCKPIT (v6.9.40)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: CockpitHeader(title: 'Multi-serveurs', accent: Color(0xFFFFB86B)),
+        ),
         // ── Résumé config ──────────────────────────────────────────────────
         Container(
           color: const Color(0xFF0A1520),

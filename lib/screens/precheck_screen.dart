@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import '../widgets/cockpit_header.dart';
 import '../services/scanner_service.dart';
 import '../services/proxy_manager.dart';
 import '../services/proxy_scraper.dart';
@@ -1045,6 +1046,8 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Header COCKPIT (v6.9.40)
+        const CockpitHeader(title: 'Precheck rapide', accent: Color(0xFF7DFFB2)),
         // ── Sélecteur de mode Pure / iPlay / Ippon ──────────────────────────
         Row(children: [
           _modeButton('Pure',  Icons.circle_outlined, Colors.blueAccent),
