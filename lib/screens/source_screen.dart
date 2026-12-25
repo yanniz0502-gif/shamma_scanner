@@ -9,9 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'server_type_screen.dart';
 import 'urlscan_screen.dart';
 import 'server_test_screen.dart';
-import 'url_checker_screen.dart';
 import 'proxy_screen.dart';
-import 'multi_scan_setup_screen.dart';
 import '../widgets/info_row.dart';
 import '../services/translations.dart';
 import '../services/server_info_service.dart';
@@ -21,10 +19,6 @@ import '../services/proxy_manager.dart';
 import '../services/scanner_service.dart';
 import '../services/network_status_service.dart';
 import 'settings_screen.dart';
-import 'mac_generator_screen.dart';
-import 'monkey_host_screen.dart';
-import 'precheck_screen.dart';
-import 'extractor_screen.dart';
 import '../data/known_servers.dart';
 
 // ── Modèle favori ─────────────────────────────────────────────────────────────
@@ -1111,48 +1105,9 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               padding: const EdgeInsets.only(right: 4),
               child: _buildNetBadge(_netStatus!),
             ),
-            IconButton(
-              icon: const Icon(Icons.bolt, color: Colors.amberAccent),
-              tooltip: 'Precheck — test rapide d\'un portail',
-              onPressed: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => PrecheckScreen(
-                  initialUrl: _serverCtrl.text.trim(),
-                  language: widget.language,
-                ),
-              )),
-            ),
-            IconButton(
-              icon: const Icon(Icons.memory, color: Colors.amberAccent),
-              tooltip: 'MAC Generator',
-              onPressed: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => MacGeneratorScreen(language: widget.language),
-              )),
-            ),
-            IconButton(
-              icon: Icon(Icons.radar, color: Theme.of(context).colorScheme.primary),
-              tooltip: 'Panel Probe',
-              onPressed: () {
-                final url = _serverCtrl.text.trim();
-                if (url.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(t('src_enter_url_first')),
-                    duration: Duration(seconds: 2),
-                  ));
-                  return;
-                }
-                Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => MonkeyHostScreen(
-                    serverUrl: url,
-                    language: widget.language,
-                    onUseScan: (serverUrl, type) {
-                      // Remplir l'URL et naviguer vers le type de scan
-                      setState(() => _serverCtrl.text = serverUrl);
-                      _analyzeAndGoScan(serverUrl, forcedType: type);
-                    },
-                  ),
-                ));
-              },
-            ),
+            // Precheck / MAC Generator / Panel Probe retirés : accessibles depuis
+            // le menu d'accueil (tuiles « Precheck rapide », « Générateur MAC »,
+            // « Panelhost ») — on ne les duplique plus dans l'AppBar (v6.9.11).
             IconButton(
               icon: const Icon(Icons.settings_outlined),
               tooltip: 'Paramètres',
@@ -1283,65 +1238,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     ));
                   },
                 ),
-                const SizedBox(height: 8),
-                _toolCard(
-                  accentColor: Colors.tealAccent,
-                  icon: Icons.link_rounded,
-                  iconBg: const Color(0xFF00302a),
-                  title: 'URL // CHECKER',
-                  subtitle: 'Analyse portail · Détection type · M3U',
-                  badge: 'ANALYSE',
-                  badgeColor: Colors.tealAccent,
-                  onTap: () {
-                    _unfocus();
-                    Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => UrlCheckerScreen(
-                        language: widget.language,
-                        aiManager: widget.aiManager,
-                        telegram: widget.telegram,
-                        proxyManager: widget.proxyManager,
-                      ),
-                    ));
-                  },
-                ),
-                const SizedBox(height: 8),
-                _toolCard(
-                  accentColor: const Color(0xFF7B2FBE),
-                  icon: Icons.blur_on,
-                  iconBg: const Color(0xFF1e0a3a),
-                  title: 'MULTI // SCAN',
-                  subtitle: 'N serveurs simultanés · Parallèle · Brute',
-                  badge: 'SCAN',
-                  badgeColor: const Color(0xFF9B5FDE),
-                  onTap: () {
-                    _unfocus();
-                    Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => MultiScanSetupScreen(
-                        language: widget.language,
-                        aiManager: widget.aiManager,
-                        telegram: widget.telegram,
-                        proxyManager: widget.proxyManager,
-                        scannerName: _nameCtrl.text.trim().isNotEmpty ? _nameCtrl.text.trim() : 'Multi-Scan',
-                      ),
-                    ));
-                  },
-                ),
-                const SizedBox(height: 8),
-                _toolCard(
-                  accentColor: Colors.orangeAccent,
-                  icon: Icons.manage_search_rounded,
-                  iconBg: const Color(0xFF2a1a00),
-                  title: 'EXTRACTEUR // HITS',
-                  subtitle: 'Extraire user:pass et MACs depuis fichiers hits',
-                  badge: 'PARSER',
-                  badgeColor: Colors.orangeAccent,
-                  onTap: () {
-                    _unfocus();
-                    Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => ExtractorScreen(language: widget.language),
-                    ));
-                  },
-                ),
+                // URL // CHECKER, MULTI // SCAN et EXTRACTEUR // HITS retirés :
+                // accessibles depuis le menu d'accueil (tuiles « Valider les
+                // URL », « Multi-serveurs », « Extracteur ») — on ne les
+                // duplique plus ici (v6.9.11).
 
                 const Divider(height: 32),
 

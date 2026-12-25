@@ -334,7 +334,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('v6.9.10',
+                  Text('v6.9.11',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
                   Text('${proxyManager.total} ${t('menu_proxies_loaded')}',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 10)),
