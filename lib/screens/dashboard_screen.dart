@@ -1439,6 +1439,169 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     }
   }
 
+  // v6.9.46 — Diagnostic du scan en cours : compile les codes récents et
+  // explique en langage humain ce qu'il se passe (pool mort, serveur WAF,
+  // rate-limit, scan productif…). Pensé pour répondre à « pourquoi ça fail ? »
+  // sans devoir plisser les yeux sur la console défilante.
+  void _showScanDiagnostic() {
+    // Compter les derniers 100 codes
+    final recent = _liveLogs.take(100).toList();
+    final total = recent.length;
+    final byCode = <String,int>{};
+    int hits = 0, tos = 0, banIp = 0, waf = 0, rateLimit = 0, cfErr = 0, httpOk = 0, other = 0;
+    for (final log in recent) {
+      final code = (log['code']?.toString() ?? '?').toUpperCase();
+      byCode[code] = (byCode[code] ?? 0) + 1;
+      if (log['type'] == 'hit') { hits++; continue; }
+      if (code == 'T/O' || code == 'FAIL') { tos++; continue; }
+      if (code == 'BAN_IP' || code == 'BAN') { banIp++; continue; }
+      if (code == 'WAF') { waf++; continue; }
+      if (code.startsWith('429') || code.startsWith('503') || code.startsWith('430')
+          || code.startsWith('502') || code.startsWith('520')) { rateLimit++; continue; }
+      if (code.startsWith('CF-')) { cfErr++; continue; }
+      if (code.startsWith('200') || code.startsWith('401') || code.startsWith('403')
+          || code.startsWith('404') || code.startsWith('512')) { httpOk++; continue; }
+      other++;
+    }
+
+    // Classer par fréquence
+    final sortedCodes = byCode.entries.toList()
+      ..sort((a,b) => b.value.compareTo(a.value));
+
+    // Verdict
+    String verdict;
+    Color verdictColor;
+    String explanation;
+    if (total < 10) {
+      verdict = 'TROP PEU DE DONNÉES';
+      verdictColor = Colors.grey;
+      explanation = 'Le scan vient de démarrer (moins de 10 essais). Relance ce diagnostic dans quelques secondes pour avoir un vrai verdict.';
+    } else if (hits > 0) {
+      verdict = 'SCAN PRODUCTIF';
+      verdictColor = Colors.greenAccent;
+      explanation = '$hits hit(s) sur les $total derniers essais. Tout va bien, même si tu vois des fails à côté : c\'est normal.';
+    } else if (banIp + waf >= total * 0.5) {
+      verdict = 'IP / PROXYS GRILLÉS';
+      verdictColor = Colors.redAccent;
+      explanation = 'Plus de 50 % des réponses sont des BAN_IP / WAF — le serveur refuse ton origine. Si tu scannes sans proxy : change de VPN ou de connexion 4G. Avec proxys : relance le diagnostic du pool (bouton dans Gestion proxys) pour voir combien sont encore utilisables.';
+    } else if (tos >= total * 0.7) {
+      verdict = 'PROXYS LENTS OU MORTS';
+      verdictColor = Colors.orangeAccent;
+      explanation = 'Plus de 70 % de timeouts. Soit tes proxys ne répondent plus (pool mort), soit ils sont trop lents pour le timeout configuré. Teste ton pool (Gestion proxys → Diagnostic du pool) ou monte le timeout réseau dans les Réglages.';
+    } else if (rateLimit >= total * 0.5) {
+      verdict = 'SERVEUR EN RATE-LIMIT';
+      verdictColor = Colors.orangeAccent;
+      explanation = 'Le serveur cible te renvoie beaucoup de 429/503/430 — il te freine. Baisse le nombre de threads, ou attends 5-10 min avant de relancer : certains portails ne se calment qu\'après une pause.';
+    } else if (cfErr >= total * 0.3) {
+      verdict = 'CLOUDFLARE / ORIGINE';
+      verdictColor = Colors.orangeAccent;
+      explanation = 'Le serveur passe par Cloudflare qui refuse ton origine, ou l\'origine réelle est down. Sans proxy résidentiel, tu ne passeras pas. Essaie un autre scan ou un autre VPN.';
+    } else if (httpOk >= total * 0.3 && hits == 0) {
+      verdict = 'SERVEUR RÉPOND, MAUVAIS COMBO';
+      verdictColor = Colors.lightGreenAccent;
+      explanation = 'Beaucoup de 401/403/404/512 — le serveur te répond normalement mais les identifiants testés sont rejetés. Le serveur fonctionne, le scan aussi : c\'est juste que ton fichier de combos ne contient probablement pas les bons credentials pour cette cible.';
+    } else {
+      verdict = 'SITUATION MIXTE';
+      verdictColor = Colors.amberAccent;
+      explanation = 'Pas de pattern clair — regarde la distribution des codes pour comprendre. Si beaucoup de T/O + ban_ip : problème côté ton origine (proxys ou VPN). Si beaucoup de 401/403 : le combo est juste mauvais pour ce serveur.';
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0a0a0a),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (c) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.analytics_outlined, color: verdictColor, size: 20),
+            const SizedBox(width: 8),
+            const Text('Diagnostic du scan',
+                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            const Spacer(),
+            IconButton(icon: const Icon(Icons.close, color: Colors.white54), onPressed: () => Navigator.pop(c)),
+          ]),
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 10),
+          // Verdict
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: verdictColor.withValues(alpha: 0.08),
+              border: Border.all(color: verdictColor, width: 1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(verdict, textAlign: TextAlign.center,
+                style: TextStyle(color: verdictColor, fontWeight: FontWeight.bold,
+                    fontFamily: 'monospace', fontSize: 15, letterSpacing: 1.5)),
+          ),
+          const SizedBox(height: 12),
+          Text(explanation,
+              style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4)),
+          const SizedBox(height: 14),
+          const Text('DERNIERS 100 ESSAIS',
+              style: TextStyle(color: Colors.cyanAccent, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          // Barres par code
+          if (total == 0)
+            const Text('(aucun log)', style: TextStyle(color: Colors.white38, fontSize: 12))
+          else ...sortedCodes.take(8).map((e) {
+            final pct = e.value / total;
+            final isHit = e.key == 'HIT' || hits > 0 && e.key.startsWith('200');
+            final isBad = e.key == 'BAN_IP' || e.key == 'WAF' || e.key == 'T/O' || e.key == 'FAIL'
+                || e.key.startsWith('CF-') || e.key.startsWith('429') || e.key.startsWith('503');
+            final color = isHit ? Colors.greenAccent : isBad ? Colors.redAccent : Colors.amberAccent;
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(children: [
+                SizedBox(width: 80, child: Text(e.key,
+                    style: TextStyle(color: color, fontSize: 11, fontFamily: 'monospace', fontWeight: FontWeight.bold))),
+                Expanded(child: ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: pct, minHeight: 10,
+                    backgroundColor: const Color(0xFF151515),
+                    color: color,
+                  ),
+                )),
+                const SizedBox(width: 8),
+                SizedBox(width: 60, child: Text('${e.value} (${(pct*100).round()}%)',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(color: Colors.white54, fontSize: 10, fontFamily: 'monospace'))),
+              ]),
+            );
+          }),
+          const SizedBox(height: 14),
+          Row(children: [
+            Expanded(child: _scanDiagChip('Hits', '$hits', Colors.greenAccent)),
+            const SizedBox(width: 6),
+            Expanded(child: _scanDiagChip('T/O', '$tos', Colors.orangeAccent)),
+            const SizedBox(width: 6),
+            Expanded(child: _scanDiagChip('Ban/WAF', '${banIp+waf}', Colors.redAccent)),
+            const SizedBox(width: 6),
+            Expanded(child: _scanDiagChip('Rate-lim', '$rateLimit', Colors.amberAccent)),
+          ]),
+          const SizedBox(height: 12),
+        ]),
+      ),
+    );
+  }
+
+  Widget _scanDiagChip(String label, String value, Color color) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(6),
+      border: Border.all(color: color.withValues(alpha: 0.4), width: 0.8),
+    ),
+    child: Column(children: [
+      Text(value, style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+      Text(label, style: const TextStyle(color: Colors.white54, fontSize: 9)),
+    ]),
+  );
+
   String _fmtDuration(Duration d) => fmtDuration(d);
 
   // ── Computed getters (évitent de passer des vars locales aux sous-widgets) ──
@@ -1940,6 +2103,15 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           const SizedBox(width: 8),
           const Text('Shamma Scanner',
               style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 16)),
+          const Spacer(),
+          // v6.9.46 — Diagnostic scan : « Pourquoi ça fail ? »
+          Tooltip(
+            message: 'Diagnostic du scan',
+            child: IconButton(
+              icon: const Icon(Icons.analytics_outlined, color: Colors.cyanAccent, size: 20),
+              onPressed: _showScanDiagnostic,
+            ),
+          ),
         ]),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(24),

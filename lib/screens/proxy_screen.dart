@@ -889,6 +889,28 @@ class _ProxyScreenState extends State<ProxyScreen> {
                 ),
               ]),
             ],
+            // v6.9.46 — Bouton Diagnostic du pool : compile stats + verdict
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.analytics_outlined, size: 14),
+                label: const Text('Diagnostic du pool',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                onPressed: () => _showPoolDiagnostic(
+                    total: total,
+                    verified: verified,
+                    dead: dead,
+                    avgLatency: avgLatency,
+                    wasChecked: wasChecked),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.cyanAccent,
+                  side: const BorderSide(color: Colors.cyanAccent, width: 0.8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  minimumSize: const Size(0, 30),
+                ),
+              ),
+            ),
           ] else
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -901,6 +923,130 @@ class _ProxyScreenState extends State<ProxyScreen> {
       ),
     );
   }
+
+  // v6.9.46 — Diagnostic complet du pool : affiche un verdict compréhensible
+  // avec latences min/max/médiane, % d'actifs et une recommandation claire.
+  void _showPoolDiagnostic({
+    required int total,
+    required int verified,
+    required int dead,
+    required int avgLatency,
+    required bool wasChecked,
+  }) {
+    final pm = widget.proxyManager;
+    // Collecter toutes les latences connues pour min/max/médiane
+    final lats = <int>[];
+    for (final p in pm.proxyList) {
+      final l = pm.latencyOf(p);
+      if (l != null) lats.add(l);
+    }
+    lats.sort();
+    final denom = wasChecked ? total : pm.total;
+    final activeRate = denom > 0 ? (verified * 100 / denom) : 0.0;
+
+    // Verdict
+    String verdict;
+    Color verdictColor;
+    String recommendation;
+    if (!wasChecked) {
+      verdict = 'POOL NON VÉRIFIÉ';
+      verdictColor = Colors.orangeAccent;
+      recommendation = 'Lance d\'abord le bouton « Vérifier » en bas de l\'écran pour savoir combien de proxys répondent vraiment. Un proxy chargé n\'est pas un proxy actif.';
+    } else if (verified == 0) {
+      verdict = 'POOL MORT';
+      verdictColor = Colors.redAccent;
+      recommendation = 'Aucun proxy ne répond. Change de source (plusieurs sources dans l\'onglet Scraping), élargis le pays, ou charge un fichier de proxys payant/récent. Les listes publiques gratuites changent toutes les heures.';
+    } else if (activeRate < 5) {
+      verdict = 'POOL MÉDIOCRE';
+      verdictColor = Colors.orangeAccent;
+      recommendation = 'Moins de 5 % des proxys répondent — pool peu exploitable. Cumule plusieurs sources ou charge un fichier de proxys récents. Avec ${verified} actifs, les scans à ${(verified*3).clamp(10,500)}+ threads vont saturer rapidement.';
+    } else if (avgLatency > 2000) {
+      verdict = 'POOL LENT';
+      verdictColor = Colors.orangeAccent;
+      recommendation = 'Les proxys répondent mais mettent plus de 2 s en moyenne. Baisse le nombre de threads (ou augmente le timeout réseau dans les Réglages). Un proxy qui met 3 s à se connecter sature vite si tu lui envoies 10 requêtes en parallèle.';
+    } else if (activeRate > 40 && avgLatency < 1000) {
+      verdict = 'POOL EXCELLENT';
+      verdictColor = Colors.greenAccent;
+      recommendation = 'Pool rapide et dense. Tu peux pousser le nombre de threads sans problème. Si tu as quand même des fails pendant le scan, le problème est côté serveur cible (WAF, rate-limit du portail) — pas du pool.';
+    } else {
+      verdict = 'POOL CORRECT';
+      verdictColor = Colors.lightGreenAccent;
+      recommendation = 'Pool utilisable. Pour un scan serein, vise ~3 threads par proxy actif. Au-delà, tu les satures.';
+    }
+
+    showDialog(context: context, builder: (c) => AlertDialog(
+      backgroundColor: const Color(0xFF0a0a0a),
+      title: Row(children: [
+        Icon(Icons.analytics_outlined, color: verdictColor, size: 20),
+        const SizedBox(width: 8),
+        const Text('Diagnostic du pool', style: TextStyle(color: Colors.white, fontSize: 16)),
+      ]),
+      content: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          // Verdict en gros
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: verdictColor.withValues(alpha: 0.08),
+              border: Border.all(color: verdictColor, width: 1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(verdict, textAlign: TextAlign.center,
+                style: TextStyle(color: verdictColor, fontWeight: FontWeight.bold,
+                    fontFamily: 'monospace', fontSize: 15, letterSpacing: 1.5)),
+          ),
+          const SizedBox(height: 14),
+          // Stats détaillées
+          _diagRow('Total chargés', '$total'),
+          _diagRow('Vérifiés actifs', '$verified'),
+          _diagRow('Morts écartés', '$dead'),
+          _diagRow('Taux d\'actifs', '${activeRate.toStringAsFixed(1)} %'),
+          if (verified > 0) ...[
+            const Divider(color: Colors.white12, height: 20),
+            _diagRow('Latence moyenne', '${avgLatency} ms'),
+            if (lats.isNotEmpty) ...[
+              _diagRow('Latence min', '${lats.first} ms'),
+              _diagRow('Latence médiane', '${lats[lats.length ~/ 2]} ms'),
+              _diagRow('Latence max', '${lats.last} ms'),
+            ],
+          ],
+          const SizedBox(height: 14),
+          // Recommandation
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('RECOMMANDATION',
+                  style: TextStyle(color: Colors.cyanAccent, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(recommendation,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.4)),
+            ]),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: const Text('Fermer', style: TextStyle(color: Colors.white54)),
+        ),
+      ],
+    ));
+  }
+
+  Widget _diagRow(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+      Text(label, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+      Text(value, style: const TextStyle(color: Colors.white, fontSize: 12,
+          fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+    ]),
+  );
 
   Widget _proxyStatBox(String value, String label, Color color, IconData icon) {
     return Expanded(
