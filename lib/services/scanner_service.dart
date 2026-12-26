@@ -593,16 +593,22 @@ class ScannerService {
   }
 
   Dio _getDio(Map<String, String>? proxy) {
-    // Avec proxy : le CONNECT suit désormais le réglage networkTimeoutSec
-    //   (Paramètres, 8-30 s, défaut 12) au lieu d'un 8 s figé — les proxies
-    //   gratuites lentes à ÉTABLIR la connexion étaient comptées T/O à tort.
-    //   Le receive reste large (≥25 s). extremeMode garde 3 s (preset rapide).
-    // Sans proxy : connectTimeout adaptatif (extremeMode=3s, normal=12s/20s)
+    // v6.9.43 — Timeouts repensés pour le mode extrême + proxys :
+    //   Avant, extrême forçait 3 s CONNECT et 3 s RECEIVE même via proxy, mais
+    //   un proxy gratuit met 2-5 s rien que pour le CONNECT → tous les combos
+    //   partaient en T/O et la bannière « IP grillée » s'affichait alors que
+    //   c'était le timeout qui était trop court.
+    //
+    //   Sans proxy : extrême=3s (IP directe, latence réseau nulle, OK)
+    //   Avec proxy : extrême=8s connect / 10s receive (compromis rapide mais
+    //                réaliste pour proxys gratuits), normal=networkTimeoutSec
+    //                (8-30 s, défaut 12) connect / max(25, networkTimeoutSec)
+    //                receive.
     final connectSec = proxy != null
-        ? (extremeMode ? 3 : networkTimeoutSec.clamp(8, 30).toInt())
+        ? (extremeMode ? 8 : networkTimeoutSec.clamp(8, 30).toInt())
         : _baseConnectTimeout;
     final receiveSec = proxy != null
-        ? (extremeMode ? 3 : max(25, networkTimeoutSec))
+        ? (extremeMode ? 10 : max(25, networkTimeoutSec))
         : _baseReceiveTimeout;
     final dio = Dio(BaseOptions(
       connectTimeout: Duration(seconds: connectSec),

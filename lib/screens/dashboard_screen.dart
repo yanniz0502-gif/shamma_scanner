@@ -551,6 +551,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     if (_showVpnBanner) return;                   // déjà averti
     if (_vpnEarlyPositiveSeen) return;            // on a vu un signe de vie, on arrête d'écouter
     if (_vpnEarlyWindow >= _vpnEarlyWindowSize) return; // fenêtre dépassée
+    // v6.9.43 — En mode extrême AVEC proxys, les fails précoces sont normaux
+    // (proxys lents, serveurs qui rate-limit, 429 fréquents) : ne pas afficher
+    // la bannière « IP grillée » qui s'affichait systématiquement à tort.
+    if (widget.isExtreme && widget.useProxies) return;
     _vpnEarlyWindow++;
     final c = code.toUpperCase();
     final positive = isHit || c.startsWith('200') || c.startsWith('404') || c.startsWith('512');
