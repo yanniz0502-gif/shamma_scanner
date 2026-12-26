@@ -199,6 +199,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   String _lastTestedMac = '';    // dernier combo/MAC testé
   String _lastHitMac = '';       // dernier MAC qui a hit (v6.9.66)
   List<MacPrefix> _winningPrefixes = []; // préfixes gagnants appris (v6.9.66)
+  // v6.9.67 — quand la page Hits dédiée est ouverte, son StatefulBuilder.setState
+  // est stocké ici pour que les filtres (qui mutent l'état du dashboard) la
+  // rebâtissent aussi en direct.
+  void Function(void Function())? _hitsSetInner;
   String _currentMagToken = ''; // dernier token MAG obtenu sur un hit
   String _detectedEndpointPath = ''; // chemin réel du portail (/portal.php, etc.)
   bool _stealthMode = false;
@@ -2504,7 +2508,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                         _buildMacsCombosPanel(),
                       ],
                       const SizedBox(height: 8),
-                      Expanded(child: _buildHitsSection(expand: true)),
+                      _buildHitsEntry(),
                     ]),
                   ),
                 ),
@@ -2536,7 +2540,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 _buildControlButtons(),
                 const SizedBox(height: 10),
                 _buildCheckExpiry(),
-                _buildHitsSection(),
+                const SizedBox(height: 10),
+                _buildHitsEntry(),
               ],
             ),
           );
@@ -2912,7 +2917,131 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   }
 
   // ── Liste des hits ─────────────────────────────────────────────────────────
-  Widget _buildHitsSection({bool expand = false}) {
+  // v6.9.67 — Applique une mutation d'état des filtres de hits : met à jour le
+  // dashboard ET, si la page Hits dédiée est ouverte, la rebâtit.
+  void _hitsSetState(void Function() fn) {
+    setState(fn);
+    _hitsSetInner?.call(() {});
+  }
+
+  /// v6.9.67 — Carte compacte sur le dashboard : compteur + aperçu du dernier
+  /// hit + bouton qui ouvre la page Hits dédiée (plus de liste tassée en bas).
+  Widget _buildHitsEntry() {
+    if (_foundHits.isEmpty) return const SizedBox.shrink();
+    const kBgInner = Color(0xFF11111C);
+    const kMuted = Color(0xFF6A6A7A);
+    final kInfo = ThemeProvider.instance.current.cockInfo;
+    final kResult = ThemeProvider.instance.current.cockResult;
+    final last = _foundHits.last;
+    final isMag = last['type'] == 'mag';
+    final lastName = isMag ? '${last['mac'] ?? ''}' : '${last['user'] ?? ''} : ${last['pass'] ?? ''}';
+    final lastType = isMag ? 'MAG' : (last['hit_type']?.toString() ?? 'XTREAM');
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0C1A),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(Icons.verified, color: kResult, size: 15),
+          const SizedBox(width: 6),
+          Text(t('hits_found'),
+              style: TextStyle(color: kResult, fontSize: 12, fontWeight: FontWeight.w500)),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+            decoration: BoxDecoration(color: kResult.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+            child: Text('${_foundHits.length}',
+                style: TextStyle(color: kResult, fontSize: 11, fontFamily: 'monospace')),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        // Aperçu du dernier hit (cliquable → page)
+        InkWell(
+          onTap: _openHitsPage,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: kBgInner,
+              borderRadius: BorderRadius.circular(6),
+              border: Border(left: BorderSide(color: isMag ? const Color(0xFF2E6FEB) : kResult, width: 2)),
+            ),
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(color: isMag ? const Color(0xFF2E6FEB) : const Color(0xFF128a4e), borderRadius: BorderRadius.circular(3)),
+                child: Text(lastType, style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 6),
+              Expanded(child: Text(lastName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFFD0D0D8), fontSize: 11, fontFamily: 'monospace'))),
+              const SizedBox(width: 6),
+              Text(t('dash_hit_latest'), style: const TextStyle(color: kMuted, fontSize: 9)),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 10),
+        // Bouton : voir tous les hits
+        InkWell(
+          onTap: _openHitsPage,
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: kInfo.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: kInfo.withValues(alpha: 0.4)),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.grid_view_rounded, color: kInfo, size: 16),
+              const SizedBox(width: 6),
+              Text(t('dash_view_hits').replaceAll('%1\$s', '${_foundHits.length}'),
+                  style: TextStyle(color: kInfo, fontSize: 13, fontWeight: FontWeight.w500)),
+              const SizedBox(width: 4),
+              Icon(Icons.arrow_forward, color: kInfo, size: 15),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// v6.9.67 — Ouvre la page Hits dédiée : réutilise _buildHitsSection en pleine
+  /// hauteur, avec filtres au large. Son setState est branché via _hitsSetInner.
+  void _openHitsPage() {
+    if (_foundHits.isEmpty) return;
+    Navigator.push(context, MaterialPageRoute(builder: (_) {
+      return StatefulBuilder(builder: (ctx, setInner) {
+        _hitsSetInner = setInner;
+        return Scaffold(
+          backgroundColor: const Color(0xFF0A0A14),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFF0C0C1A),
+            iconTheme: const IconThemeData(color: Color(0xFFD0D0D8)),
+            title: Row(children: [
+              Icon(Icons.verified, color: ThemeProvider.instance.current.cockResult, size: 18),
+              const SizedBox(width: 8),
+              Text(t('hits_found'),
+                  style: TextStyle(color: ThemeProvider.instance.current.cockResult, fontSize: 15, fontWeight: FontWeight.w500)),
+              const SizedBox(width: 6),
+              Text('${_filteredHits.length}/${_foundHits.length}',
+                  style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 12, fontFamily: 'monospace')),
+            ]),
+          ),
+          body: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            child: _buildHitsSection(expand: true, inPage: true),
+          ),
+        );
+      });
+    })).then((_) => _hitsSetInner = null);
+  }
+
+  Widget _buildHitsSection({bool expand = false, bool inPage = false}) {
     if (_foundHits.isEmpty) return const SizedBox.shrink();
     final listView = ListView.builder(
       itemCount: _filteredHits.length,
@@ -3086,14 +3215,14 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     );
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const SizedBox(height: 8),
+      if (!inPage) const SizedBox(height: 8),
       Row(children: [
         const Icon(Icons.verified, color: Colors.green, size: 16),
         const SizedBox(width: 6),
         Text("${t('hits_found')} (${_filteredHits.length}/${_foundHits.length})", style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12)),
         const Spacer(),
         GestureDetector(
-          onTap: () => setState(() => _smartBouquetOnly = !_smartBouquetOnly),
+          onTap: () => _hitsSetState(() => _smartBouquetOnly = !_smartBouquetOnly),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
@@ -3111,7 +3240,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         child: ListView(scrollDirection: Axis.horizontal, children: _kLangFilters.map((f) {
           final active = _hitLangFilters.contains(f);
           return GestureDetector(
-            onTap: () => setState(() {
+            onTap: () => _hitsSetState(() {
               if (f == 'ALL') {
                 _hitLangFilters = {'ALL'};
               } else {
@@ -3140,7 +3269,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       const SizedBox(height: 4),
       Row(children: [
         GestureDetector(
-          onTap: () => setState(() => _hitSortOrder = _hitSortOrder == 'default' ? 'live_desc' : 'default'),
+          onTap: () => _hitsSetState(() => _hitSortOrder = _hitSortOrder == 'default' ? 'live_desc' : 'default'),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
@@ -3153,7 +3282,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         ),
         const SizedBox(width: 5),
         GestureDetector(
-          onTap: () => setState(() => _dedupByHost = !_dedupByHost),
+          onTap: () => _hitsSetState(() => _dedupByHost = !_dedupByHost),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
@@ -3178,7 +3307,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           value: _minLiveFilter.toDouble(), min: 0, max: 500, divisions: 50,
           activeColor: Colors.cyanAccent, inactiveColor: Colors.white12,
           label: _minLiveFilter == 0 ? 'Tous' : '$_minLiveFilter+',
-          onChanged: (v) => setState(() => _minLiveFilter = v.round()),
+          onChanged: (v) => _hitsSetState(() => _minLiveFilter = v.round()),
         )),
         Text('$_minLiveFilter', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10)),
       ]),
