@@ -2502,11 +2502,19 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   child: Padding(
                     padding: EdgeInsets.all(hPad),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      _buildServerInfoCompact(),
-                      if (widget.serverType == 'mag') ...[
-                        const SizedBox(height: 8),
-                        _buildMacsCombosPanel(),
-                      ],
+                      // v6.9.68 — zone qui scrolle (infos serveur + MACS)
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            _buildServerInfoCompact(),
+                            if (widget.serverType == 'mag') ...[
+                              const SizedBox(height: 8),
+                              _buildMacsCombosPanel(),
+                            ],
+                          ]),
+                        ),
+                      ),
+                      // v6.9.68 — carte Hits épinglée en bas, toujours visible
                       const SizedBox(height: 8),
                       _buildHitsEntry(),
                     ]),
