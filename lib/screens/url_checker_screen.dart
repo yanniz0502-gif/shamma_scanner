@@ -118,11 +118,11 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
     for (final url in urls) {
       final f = ServerInfoService.analyze(url)
           .timeout(const Duration(seconds: 50),
-              onTimeout: () => throw TimeoutException('Délai dépassé (50 s)', const Duration(seconds: 50)))
+              onTimeout: () => throw TimeoutException(t('uc_timeout_50'), const Duration(seconds: 50)))
           .then((info) {
         if (mounted) setState(() => _results[url] = _CheckResult.done(info));
       }).catchError((e) {
-        if (mounted) setState(() => _results[url] = _CheckResult.error(e is TimeoutException ? 'Délai dépassé — serveur trop lent ou inaccessible' : '$e'));
+        if (mounted) setState(() => _results[url] = _CheckResult.error(e is TimeoutException ? t('uc_timeout_desc') : '$e'));
       });
       semaphore.add(f);
       if (semaphore.length >= 4) {
@@ -363,32 +363,32 @@ class _ResultCardState extends State<_ResultCard> {
     final list = <_SecEntry>[];
     // HTTPS
     if (widget.url.startsWith('https')) {
-      list.add(_SecEntry('HTTPS', 'Trafic chiffré', true));
+      list.add(_SecEntry('HTTPS', t('uc_sec_https_ok'), true));
     } else {
-      list.add(_SecEntry('HTTP clair', 'Trafic non chiffré — sniffable', false));
+      list.add(_SecEntry(t('uc_sec_http_clear_label'), t('uc_sec_http_clear'), false));
     }
     // Endpoints exposés
     if (i.detectedType == 'xtream') {
-      list.add(_SecEntry('/player_api.php exposé', 'Endpoint Xtream accessible sans auth', false));
+      list.add(_SecEntry('/player_api.php${t('uc_sec_exposed_suffix')}', t('uc_sec_xtream_desc'), false));
     }
     if (i.detectedPortalPath.isNotEmpty) {
-      list.add(_SecEntry('${i.detectedPortalPath} exposé', 'Portail Stalker accessible', false));
+      list.add(_SecEntry('${i.detectedPortalPath}${t('uc_sec_exposed_suffix')}', t('uc_sec_stalker_desc'), false));
     }
     // Ports
     final dangerPorts = i.openPorts.where((p) => ['8080', '2082', '25461'].contains(p)).toList();
     if (dangerPorts.isNotEmpty) {
-      list.add(_SecEntry('Ports admin ouverts : ${dangerPorts.join(', ')}', 'Accès admin potentiellement exposé', false));
+      list.add(_SecEntry(t('uc_sec_ports_label').replaceAll('%1', dangerPorts.join(', ')), t('uc_sec_ports_desc'), false));
     }
     // Connexions actives
     if (i.activeCons != null && i.maxCons != null && i.maxCons! > 0) {
       final ratio = i.activeCons! / i.maxCons!;
       final consLabel = t('uc_active_conn').replaceAll('%1', '${i.activeCons}').replaceAll('%2', '${i.maxCons}');
       if (ratio < 0.5) {
-        list.add(_SecEntry('$consLabel (${(ratio * 100).toStringAsFixed(0)}%)', 'Faible charge — facile d\'accès', false));
+        list.add(_SecEntry('$consLabel (${(ratio * 100).toStringAsFixed(0)}%)', t('uc_sec_low_load'), false));
       } else if (ratio > 0.9) {
-        list.add(_SecEntry(consLabel, 'Saturé — scan difficile', true));
+        list.add(_SecEntry(consLabel, t('uc_sec_saturated'), true));
       } else {
-        list.add(_SecEntry(consLabel, 'Charge modérée', null));
+        list.add(_SecEntry(consLabel, t('uc_sec_moderate'), null));
       }
     }
     return list;
@@ -603,7 +603,9 @@ class _ResultCardState extends State<_ResultCard> {
                   Text(t('uc_ua_compat'), style: const TextStyle(color: Colors.white38, fontSize: 10, letterSpacing: 0.8)),
                   const SizedBox(width: 6),
                   Text(
-                    '${info.uaCompatibility.values.where((c) => c == 200).length}/${info.uaCompatibility.length} modèles OK',
+                    t('uc_models_ok')
+                        .replaceAll('%1', '${info.uaCompatibility.values.where((c) => c == 200).length}')
+                        .replaceAll('%2', '${info.uaCompatibility.length}'),
                     style: const TextStyle(color: Colors.tealAccent, fontSize: 10),
                   ),
                   const Spacer(),
@@ -623,7 +625,7 @@ class _ResultCardState extends State<_ResultCard> {
                 Icon(info.isHoneypot ? Icons.warning_amber_rounded : Icons.lightbulb_outline,
                      size: 12, color: info.isHoneypot ? Colors.redAccent : Colors.amberAccent),
                 const SizedBox(width: 6),
-                Text(info.isHoneypot ? 'PIÈGE DÉTECTÉ' : 'Recommandations de scan',
+                Text(info.isHoneypot ? t('uc_honeypot_detected') : t('uc_scan_reco'),
                      style: TextStyle(
                        color: info.isHoneypot ? Colors.redAccent : Colors.amberAccent,
                        fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
@@ -637,7 +639,7 @@ class _ResultCardState extends State<_ResultCard> {
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
                 ),
-                child: Text('Token sentinelle : ${info.honeypotToken.length > 32 ? info.honeypotToken.substring(0,32)+"…" : info.honeypotToken}',
+                child: Text('${t('uc_sentinel_token')}${info.honeypotToken.length > 32 ? info.honeypotToken.substring(0,32)+"…" : info.honeypotToken}',
                      style: const TextStyle(color: Colors.redAccent, fontSize: 9, fontFamily: 'monospace')),
               ),
               for (final tip in info.scanTips) Padding(
@@ -653,7 +655,7 @@ class _ResultCardState extends State<_ResultCard> {
                     _chip(Icons.devices, 'UA: ${info.recommendedUa}', Colors.greenAccent),
                   const SizedBox(width: 10),
                   _chip(info.recommendedUseProxy ? Icons.vpn_lock : Icons.vpn_lock_outlined,
-                        info.recommendedUseProxy ? 'Proxy: OUI' : 'Proxy: optionnel',
+                        info.recommendedUseProxy ? t('uc_proxy_yes') : t('uc_proxy_optional'),
                         info.recommendedUseProxy ? Colors.orangeAccent : Colors.white54),
                 ]),
               ],
@@ -726,49 +728,49 @@ class _ResultCardState extends State<_ResultCard> {
                       info.detectedPortalPath.isNotEmpty || info.panelSoftware.isNotEmpty;
     if (hasPortal) {
       final slow = lat > 3000;
-      label = slow ? 'ACTIF (LENT)' : 'ACTIF';
+      label = slow ? t('uc_alive_active_slow') : t('uc_alive_active');
       final typeStr = info.detectedType == 'unknown' ? 'IPTV' : info.detectedType.toUpperCase();
       final rootNote = (code >= 400 || code <= 0)
-          ? ' (racine HTTP ${code <= 0 ? '—' : code}, normal pour un portail)'
+          ? t('uc_root_note').replaceAll('%1', code <= 0 ? '—' : '$code')
           : '';
       subtitle = slow
-          ? 'Portail $typeStr vivant mais lent (${lat}ms) — scan long$rootNote'
-          : 'Portail $typeStr vivant, prêt à scanner$rootNote';
+          ? t('uc_portal_slow').replaceAll('%1', typeStr).replaceAll('%2', '$lat').replaceAll('%3', rootNote)
+          : t('uc_portal_ready').replaceAll('%1', typeStr).replaceAll('%2', rootNote);
       icon = slow ? Icons.speed : Icons.check_circle;
       color = slow ? Colors.yellowAccent : Colors.greenAccent;
     } else if (code == 0 || code == -1) {
-      label = 'INACTIF';
-      subtitle = 'Aucune réponse (timeout) — serveur hors ligne ou IP bloquée';
+      label = t('uc_alive_inactive');
+      subtitle = t('uc_no_response');
       icon = Icons.cloud_off;
       color = Colors.redAccent;
     } else if (code == 401 || code == 403 || code == 407) {
-      label = 'BLOQUÉ';
-      subtitle = 'WAF/firewall refuse ton IP (HTTP $code). Change de VPN/proxy.';
+      label = t('uc_alive_blocked');
+      subtitle = t('uc_blocked_desc').replaceAll('%1', '$code');
       icon = Icons.block;
       color = Colors.orange;
     } else if (code == 429 || code == 503) {
-      label = 'RATE-LIMIT';
-      subtitle = 'Trop de requêtes (HTTP $code). Attends ou change d\'IP.';
+      label = t('uc_alive_ratelimit');
+      subtitle = t('uc_ratelimit_desc').replaceAll('%1', '$code');
       icon = Icons.hourglass_bottom;
       color = Colors.amber;
     } else if (code >= 500) {
-      label = 'ERREUR';
-      subtitle = 'Erreur serveur HTTP $code';
+      label = t('uc_alive_error');
+      subtitle = t('uc_server_error_desc').replaceAll('%1', '$code');
       icon = Icons.error;
       color = Colors.redAccent;
     } else if (code == 404) {
-      label = 'INACTIF';
-      subtitle = 'Page inexistante (404) et aucun portail IPTV détecté';
+      label = t('uc_alive_inactive');
+      subtitle = t('uc_404_desc');
       icon = Icons.help_outline;
       color = Colors.orangeAccent;
     } else if (lat > 3000) {
-      label = 'ACTIF (LENT)';
-      subtitle = 'Répond mais très lent (${lat}ms). Scan sera très long.';
+      label = t('uc_alive_active_slow');
+      subtitle = t('uc_slow_desc').replaceAll('%1', '$lat');
       icon = Icons.speed;
       color = Colors.yellowAccent;
     } else {
-      label = 'INCERTAIN';
-      subtitle = 'Répond (HTTP $code) mais aucun protocole IPTV reconnu';
+      label = t('uc_alive_uncertain');
+      subtitle = t('uc_uncertain_desc').replaceAll('%1', '$code');
       icon = Icons.help;
       color = Colors.white54;
     }
