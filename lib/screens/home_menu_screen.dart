@@ -450,7 +450,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.58',
+                  Text('v6.9.59',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
@@ -637,6 +637,7 @@ class _PrlStatsBar extends StatefulWidget {
 }
 
 class _PrlStatsBarState extends State<_PrlStatsBar> {
+  String t(String k) => Translations.t(widget.language, k);
   int _hits = 0;
   int _favs = 0;
   @override
@@ -677,7 +678,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
         content: Text(body, style: const TextStyle(color: Colors.white70, fontSize: 12)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dctx, false),
-              child: const Text('Annuler', style: TextStyle(color: Colors.white54))),
+              child: Text(t('cancel'), style: const TextStyle(color: Colors.white54))),
           TextButton(onPressed: () => Navigator.pop(dctx, true),
               child: Text(danger, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold))),
         ],
@@ -715,7 +716,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
     final n = widget.proxyManager.total;
     if (n == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pool déjà vide'), duration: Duration(seconds: 2)));
+        SnackBar(content: Text(t('hm_pool_empty')), duration: const Duration(seconds: 2)));
       return;
     }
     if (!await _confirm('Vider le pool de proxys',

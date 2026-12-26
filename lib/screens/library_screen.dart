@@ -79,12 +79,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _delete(SavedAccount a) async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       backgroundColor: const Color(0xFF111),
-      title: const Text('Supprimer ce compte ?', style: TextStyle(color: Colors.white)),
+      title: Text(t('lib_delete_account_q'), style: const TextStyle(color: Colors.white)),
       content: Text(a.displayName, style: const TextStyle(color: Colors.white70)),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('cancel'))),
         TextButton(onPressed: () => Navigator.pop(c, true),
-            child: const Text('Supprimer', style: TextStyle(color: Colors.redAccent))),
+            child: Text(t('delete_btn'), style: const TextStyle(color: Colors.redAccent))),
       ],
     ));
     if (ok == true) {
@@ -129,7 +129,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return true;
     } catch (e) {
       if (!silent && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Erreur : $e'), backgroundColor: Colors.redAccent));
+        content: Text('${t('error_prefix')}$e'), backgroundColor: Colors.redAccent));
       return false;
     } finally {
       if (mounted) setState(() => _refreshing.remove(a.id));
@@ -157,7 +157,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final ctrl = TextEditingController(text: a.label ?? '');
     final v = await showDialog<String>(context: context, builder: (c) => AlertDialog(
       backgroundColor: const Color(0xFF111),
-      title: const Text('Renommer', style: TextStyle(color: Colors.white)),
+      title: Text(t('rename_btn'), style: const TextStyle(color: Colors.white)),
       content: TextField(
         controller: ctrl, autofocus: true,
         style: const TextStyle(color: Colors.white),
@@ -167,8 +167,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Annuler')),
-        TextButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('OK')),
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(t('cancel'))),
+        TextButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(t('ok_btn'))),
       ],
     ));
     if (v != null) {
@@ -181,8 +181,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final json = await AccountLibraryService.exportJson();
     await Clipboard.setData(ClipboardData(text: json));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('Bibliothèque copiée dans le presse-papiers'),
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(t('lib_copied_msg')),
       backgroundColor: Colors.greenAccent));
   }
 
@@ -190,7 +190,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final ctrl = TextEditingController();
     final v = await showDialog<String>(context: context, builder: (c) => AlertDialog(
       backgroundColor: const Color(0xFF111),
-      title: const Text('Importer JSON', style: TextStyle(color: Colors.white)),
+      title: Text(t('lib_import_json'), style: const TextStyle(color: Colors.white)),
       content: SizedBox(
         width: 400,
         child: TextField(
@@ -201,8 +201,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Annuler')),
-        TextButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Importer')),
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(t('cancel'))),
+        TextButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(t('import_btn'))),
       ],
     ));
     if (v != null && v.isNotEmpty) {
@@ -241,7 +241,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         backgroundColor: Colors.amber,
         foregroundColor: Colors.black,
         icon: const Icon(Icons.add),
-        label: const Text('Ajouter', style: TextStyle(fontWeight: FontWeight.bold)),
+        label: Text(t('add'), style: const TextStyle(fontWeight: FontWeight.bold)),
         onPressed: () async {
           final added = await Navigator.push<bool>(context, MaterialPageRoute(
             builder: (_) => AddAccountScreen(language: widget.language)));
@@ -282,15 +282,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     color: const Color(0xFF151515),
                     icon: const Icon(Icons.sort, color: Colors.amber),
                     onSelected: (v) => setState(() => _sortMode = v),
-                    itemBuilder: (_) => const [
+                    itemBuilder: (_) => [
                       PopupMenuItem(value: 'added_desc',
-                          child: Text('Date d\'ajout (récent)', style: TextStyle(color: Colors.white))),
+                          child: Text(t('lib_sort_date_added'), style: const TextStyle(color: Colors.white))),
                       PopupMenuItem(value: 'used_desc',
-                          child: Text('Dernière utilisation', style: TextStyle(color: Colors.white))),
+                          child: Text(t('lib_sort_last_used'), style: const TextStyle(color: Colors.white))),
                       PopupMenuItem(value: 'name_asc',
-                          child: Text('Nom (A-Z)', style: TextStyle(color: Colors.white))),
+                          child: Text(t('lib_sort_name_az'), style: const TextStyle(color: Colors.white))),
                       PopupMenuItem(value: 'channels_desc',
-                          child: Text('Nb chaînes (grand)', style: TextStyle(color: Colors.white))),
+                          child: Text(t('lib_sort_channels'), style: const TextStyle(color: Colors.white))),
                     ],
                   ),
                 ]),
@@ -323,17 +323,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ]),
               ),
               Expanded(child: filtered.isEmpty
-                  ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: const [
-                      Icon(Icons.library_books_outlined, size: 80, color: Colors.white24),
-                      SizedBox(height: 16),
-                      Text('Aucun compte sauvegardé',
-                          style: TextStyle(color: Colors.white54, fontSize: 14)),
-                      SizedBox(height: 8),
-                      Padding(padding: EdgeInsets.symmetric(horizontal: 40),
+                  ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.library_books_outlined, size: 80, color: Colors.white24),
+                      const SizedBox(height: 16),
+                      Text(t('lib_no_accounts'),
+                          style: const TextStyle(color: Colors.white54, fontSize: 14)),
+                      const SizedBox(height: 8),
+                      Padding(padding: const EdgeInsets.symmetric(horizontal: 40),
                           child: Text(
-                        'Depuis un hit, appuie sur "Sauvegarder dans ma bibliothèque".',
+                        t('lib_no_accounts_hint'),
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white38, fontSize: 12))),
+                        style: const TextStyle(color: Colors.white38, fontSize: 12))),
                     ]))
                   : ListView.builder(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -498,7 +498,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             const SizedBox(height: 14),
             const Divider(color: Colors.white12),
             const SizedBox(height: 6),
-            Text('Catégories disponibles',
+            Text(t('dash_categories'),
                 style: TextStyle(fontSize: 11, color: Colors.grey.shade400,
                     fontWeight: FontWeight.bold, letterSpacing: 0.5)),
             const SizedBox(height: 8),
@@ -511,7 +511,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             // Pays détectés depuis les catégories Live
             if (a.liveCats != null && a.liveCats!.isNotEmpty) ...[
               const SizedBox(height: 10),
-              Text('Pays détectés',
+              Text(t('dash_countries_detected'),
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade400,
                       fontWeight: FontWeight.bold, letterSpacing: 0.5)),
               const SizedBox(height: 6),
@@ -533,7 +533,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             const SizedBox(height: 14),
             const Divider(color: Colors.white12),
             const SizedBox(height: 6),
-            Text('Lien M3U', style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+            Text(t('dash_m3u_link'), style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
             const SizedBox(height: 4),
             Container(
               padding: const EdgeInsets.all(10),
@@ -549,7 +549,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             Row(children: [
               Expanded(child: ElevatedButton.icon(
                 icon: const Icon(Icons.copy, size: 16),
-                label: const Text('Copier'),
+                label: Text(t('copy_btn')),
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: m3uGenerated));
@@ -560,7 +560,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               const SizedBox(width: 10),
               Expanded(child: ElevatedButton.icon(
                 icon: const Icon(Icons.share, size: 16),
-                label: const Text('Partager'),
+                label: Text(t('share')),
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
                 onPressed: () => Share.share('$credential\n$m3uGenerated'),
               )),
@@ -571,7 +571,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             width: double.infinity,
             child: ElevatedButton.icon(
               icon: const Icon(Icons.play_circle_fill, size: 20, color: Colors.black),
-              label: const Text('Lecteur', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
+              label: Text(t('player_btn'), style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.cyanAccent,
                 padding: const EdgeInsets.symmetric(vertical: 14),

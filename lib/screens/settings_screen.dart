@@ -252,9 +252,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Icon(Icons.palette_outlined, color: Theme.of(context).colorScheme.primary, size: 17),
                 ),
                 const SizedBox(width: 12),
-                const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Thème', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                  Text('Choisir la palette de couleurs', style: TextStyle(color: Colors.white38, fontSize: 10)),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(t('set_theme'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(t('set_theme_sub'), style: const TextStyle(color: Colors.white38, fontSize: 10)),
                 ]),
               ]),
               const SizedBox(height: 10),
@@ -311,9 +311,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: const Icon(Icons.text_fields, color: Colors.purpleAccent, size: 17),
                 ),
                 const SizedBox(width: 12),
-                const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Taille du texte', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                  Text('Agrandir ou réduire l\'écriture', style: TextStyle(color: Colors.white38, fontSize: 10)),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(t('set_text_size'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(t('set_text_size_sub'), style: const TextStyle(color: Colors.white38, fontSize: 10)),
                 ]),
               ]),
               const SizedBox(height: 10),
@@ -610,11 +610,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: const Icon(Icons.library_books, color: Colors.amber, size: 18),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Mes comptes',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                  Text('Serveurs sauvegardés · rejouer sans scanner',
-                      style: TextStyle(color: Colors.white38, fontSize: 10)),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(t('set_my_accounts'),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(t('set_my_accounts_sub'),
+                      style: const TextStyle(color: Colors.white38, fontSize: 10)),
                 ])),
                 const Icon(Icons.chevron_right, color: Colors.white38, size: 20),
               ]),
@@ -638,11 +638,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: const Icon(Icons.videocam, color: Colors.redAccent, size: 18),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Mes enregistrements',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                  Text('DVR local · lecture dans un lecteur externe',
-                      style: TextStyle(color: Colors.white38, fontSize: 10)),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(t('set_my_recordings'),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(t('set_my_recordings_sub'),
+                      style: const TextStyle(color: Colors.white38, fontSize: 10)),
                 ])),
                 const Icon(Icons.chevron_right, color: Colors.white38, size: 20),
               ]),
@@ -668,11 +668,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: const Icon(Icons.psychology, color: Colors.cyanAccent, size: 18),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Base d\'apprentissage',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                  Text('Préfixes MAC appris · Générer voisins',
-                      style: TextStyle(color: Colors.white38, fontSize: 10)),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(t('set_learning_base'),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(t('set_learning_base_sub'),
+                      style: const TextStyle(color: Colors.white38, fontSize: 10)),
                 ])),
                 const Icon(Icons.chevron_right, color: Colors.white38, size: 20),
               ]),
