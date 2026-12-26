@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:executor/executor.dart';
 import '../services/scanner_service.dart';
+import '../services/theme_provider.dart';
 import '../services/mac_learning_service.dart';
 import '../services/scan_foreground_service.dart';
 import '../services/ai_manager.dart';
@@ -2481,9 +2482,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     const kBg = Color(0xFF0C0C1A);
     const kBgInner = Color(0xFF11111C);
     const kMuted = Color(0xFF6A6A7A);
-    const kResult = Color(0xFF7DFFB2);
-    const kInfo = Color(0xFF00E5FF);
-    const kWarn = Color(0xFFFFB86B);
+    final kResult = ThemeProvider.instance.current.cockResult;
+    final kInfo = ThemeProvider.instance.current.cockInfo;
+    final kWarn = ThemeProvider.instance.current.cockWarn;
 
     return Container(
       decoration: BoxDecoration(
@@ -2574,10 +2575,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     const kBg = Color(0xFF0C0C1A);
     const kBgInner = Color(0xFF11111C);
     const kMuted = Color(0xFF6A6A7A);
-    const kInfo = Color(0xFF00E5FF);
-    const kResult = Color(0xFF7DFFB2);
-    const kWarn = Color(0xFFFFB86B);
-    const kBad = Color(0xFFFF5F5F);
+    final kInfo = ThemeProvider.instance.current.cockInfo;
+    final kResult = ThemeProvider.instance.current.cockResult;
+    final kWarn = ThemeProvider.instance.current.cockWarn;
+    final kBad = ThemeProvider.instance.current.cockBad;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
@@ -2694,10 +2695,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     const kBg = Color(0xFF0C0C1A);
     const kBgInner = Color(0xFF11111C);
     const kMuted = Color(0xFF6A6A7A);
-    const kInfo = Color(0xFF00E5FF);
-    const kResult = Color(0xFF7DFFB2);
-    const kWarn = Color(0xFFFFB86B);
-    const kBad = Color(0xFFFF5F5F);
+    final kInfo = ThemeProvider.instance.current.cockInfo;
+    final kResult = ThemeProvider.instance.current.cockResult;
+    final kWarn = ThemeProvider.instance.current.cockWarn;
+    final kBad = ThemeProvider.instance.current.cockBad;
     final pm = widget.proxyManager;
     final last = pm.lastUsed;
 
@@ -3192,8 +3193,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     const kBg = Color(0xFF0C0C1A);
     const kBgInner = Color(0xFF11111C);
     const kMuted = Color(0xFF6A6A7A);
-    const kInfo = Color(0xFF00E5FF);
-    const kResult = Color(0xFF7DFFB2);
+    final kInfo = ThemeProvider.instance.current.cockInfo;
+    final kResult = ThemeProvider.instance.current.cockResult;
 
     final si = _serverInfo;
     final typeLabel = widget.serverType.toUpperCase();

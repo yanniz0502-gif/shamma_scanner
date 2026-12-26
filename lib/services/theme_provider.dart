@@ -13,6 +13,16 @@ class ShammaThemeDef {
   final Color onSurface;
   final Color onSurfaceVariant;
 
+  // v6.9.60 — Couleurs sémantiques du dashboard COCKPIT.
+  // result = résultats (hits, actifs, HTTP 2xx) ; info = infos neutres
+  // (CPM, latence, progression) ; warn = highlights (vitesse, ETA) ;
+  // bad = erreurs (fails, bannis, HTTP 5xx). Valeurs par défaut = palette
+  // Cockpit Cyan, les thèmes qui le souhaitent les redéfinissent.
+  final Color cockResult;
+  final Color cockInfo;
+  final Color cockWarn;
+  final Color cockBad;
+
   const ShammaThemeDef({
     required this.name,
     required this.emoji,
@@ -24,6 +34,10 @@ class ShammaThemeDef {
     required this.primary,
     required this.onSurface,
     required this.onSurfaceVariant,
+    this.cockResult = const Color(0xFF7DFFB2),
+    this.cockInfo = const Color(0xFF00E5FF),
+    this.cockWarn = const Color(0xFFFFB86B),
+    this.cockBad = const Color(0xFFFF5F5F),
   });
 
   Color get seed => primary;
@@ -64,6 +78,9 @@ class ThemeProvider extends ChangeNotifier {
       card:     Color(0xFFE8E8F0), border:   Color(0xFFCCCCDD),
       primary: Color(0xFF0066CC),
       onSurface: Color(0xFF1a1a1a), onSurfaceVariant: Color(0xFF555566),
+      // Couleurs plus saturées pour rester lisibles sur fond COCKPIT sombre
+      cockResult: Color(0xFF00B860), cockInfo: Color(0xFF0066CC),
+      cockWarn: Color(0xFFE08600), cockBad: Color(0xFFD32F2F),
     ),
     ShammaThemeDef(
       name: 'Océan',     emoji: '🌊', brightness: Brightness.dark,
@@ -71,6 +88,8 @@ class ThemeProvider extends ChangeNotifier {
       card:     Color(0xFF0d1b35), border:   Color(0xFF1a3050),
       primary: Color(0xFF38BDF8),
       onSurface: Colors.white, onSurfaceVariant: Color(0xB3FFFFFF),
+      cockResult: Color(0xFF34D399), cockInfo: Color(0xFF38BDF8),
+      cockWarn: Color(0xFF7DD3FC), cockBad: Color(0xFFFB7185),
     ),
     ShammaThemeDef(
       name: 'Violet',    emoji: '🟣', brightness: Brightness.dark,
@@ -78,6 +97,8 @@ class ThemeProvider extends ChangeNotifier {
       card:     Color(0xFF1a1230), border:   Color(0xFF2d1f50),
       primary: Color(0xFFA78BFA),
       onSurface: Colors.white, onSurfaceVariant: Color(0xB3FFFFFF),
+      cockResult: Color(0xFFB4FF9F), cockInfo: Color(0xFFA78BFA),
+      cockWarn: Color(0xFFF472B6), cockBad: Color(0xFFFF4D6D),
     ),
     ShammaThemeDef(
       name: 'Matrix',    emoji: '🟢', brightness: Brightness.dark,
@@ -85,6 +106,8 @@ class ThemeProvider extends ChangeNotifier {
       card:     Color(0xFF0a1f0a), border:   Color(0xFF1a3a1a),
       primary: Color(0xFF4ADE80),
       onSurface: Colors.white, onSurfaceVariant: Color(0xB3FFFFFF),
+      cockResult: Color(0xFF4ADE80), cockInfo: Color(0xFF86EFAC),
+      cockWarn: Color(0xFFBEF264), cockBad: Color(0xFFF87171),
     ),
     ShammaThemeDef(
       name: 'Rouge feu', emoji: '🔴', brightness: Brightness.dark,
@@ -92,6 +115,8 @@ class ThemeProvider extends ChangeNotifier {
       card:     Color(0xFF1f0d0d), border:   Color(0xFF3a1a1a),
       primary: Color(0xFFF87171),
       onSurface: Colors.white, onSurfaceVariant: Color(0xB3FFFFFF),
+      cockResult: Color(0xFFFFB86B), cockInfo: Color(0xFFFCA5A5),
+      cockWarn: Color(0xFFFF8A65), cockBad: Color(0xFFEF4444),
     ),
     // Drapeau portugais : vert hampe (#006600) + rouge flottant (#D52B1E) + or (#FFCC00)
     ShammaThemeDef(
@@ -100,6 +125,9 @@ class ThemeProvider extends ChangeNotifier {
       card:     Color(0xFF0E2914), border:   Color(0xFF1A4020),
       primary: Color(0xFFD52B1E),
       onSurface: Colors.white, onSurfaceVariant: Color(0xB3FFFFFF),
+      // vert hampe / or drapeau / rouge flottant
+      cockResult: Color(0xFF2ECC71), cockInfo: Color(0xFFFFCC00),
+      cockWarn: Color(0xFFFF9F1C), cockBad: Color(0xFFD52B1E),
     ),
     ShammaThemeDef(
       name: 'Portugal or', emoji: '🥇', brightness: Brightness.dark,
@@ -107,6 +135,8 @@ class ThemeProvider extends ChangeNotifier {
       card:     Color(0xFF123012), border:   Color(0xFF225022),
       primary: Color(0xFFFFCC00),
       onSurface: Colors.white, onSurfaceVariant: Color(0xB3FFFFFF),
+      cockResult: Color(0xFFD4FF4A), cockInfo: Color(0xFFFFCC00),
+      cockWarn: Color(0xFFFF9F1C), cockBad: Color(0xFFE63946),
     ),
   ];
 
