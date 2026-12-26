@@ -157,7 +157,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
       try { WakelockPlus.disable(); } catch (_) {}
       ScanForegroundService.stop();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tous les serveurs sont des honeypots — scan annulé'),
+        SnackBar(content: Text(t('md_all_honeypots')),
                        backgroundColor: Colors.redAccent));
       return;
     }

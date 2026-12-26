@@ -106,13 +106,13 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
     final added = await AccountLibraryService.add(finalAcc);
     if (!mounted) return;
     if (!added) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Ce compte est déjà dans la bibliothèque'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('aa_already')),
         backgroundColor: Colors.orangeAccent));
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('✓ Ajouté à la bibliothèque'),
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(t('aa_added')),
       backgroundColor: Colors.greenAccent));
     if (openPlayer) {
       Navigator.pushReplacement(context, MaterialPageRoute(
@@ -128,15 +128,15 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
       backgroundColor: const Color(0xFF0a0a0a),
       appBar: AppBar(
         backgroundColor: const Color(0xFF111),
-        title: const Text('➕ Ajouter un abonnement', style: TextStyle(color: Colors.amber)),
+        title: Text(t('aa_title'), style: const TextStyle(color: Colors.amber)),
         iconTheme: const IconThemeData(color: Colors.amber),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           // Sélecteur type
-          const Text('Type de compte',
-              style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
+          Text(t('aa_type'),
+              style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           Row(children: [
             _typeBtn('mag', 'MAG / Stalker', Icons.settings_input_antenna, Colors.greenAccent),
@@ -203,7 +203,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
               Expanded(child: OutlinedButton.icon(
                 onPressed: () => _saveAndClose(openPlayer: false),
                 icon: const Icon(Icons.save),
-                label: const Text('Ajouter seulement'),
+                label: Text(t('aa_add_only')),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: Colors.cyanAccent,
                   side: const BorderSide(color: Colors.cyanAccent, width: 0.5),
@@ -214,7 +214,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
               Expanded(child: ElevatedButton.icon(
                 onPressed: () => _saveAndClose(openPlayer: true),
                 icon: const Icon(Icons.play_arrow),
-                label: const Text('Ajouter et lire'),
+                label: Text(t('aa_add_play')),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.greenAccent[700],
                   foregroundColor: Colors.black,

@@ -236,7 +236,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
           // Header COCKPIT (v6.9.44)
-          const CockpitHeader(title: 'Réglages', accent: Color(0xFFCCD6E0)),
+          CockpitHeader(title: t('settings_title'), accent: const Color(0xFFCCD6E0)),
           _section('APPARENCE', Theme.of(context).colorScheme.primary),
           const SizedBox(height: 8),
           _card(child: Column(
@@ -570,7 +570,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _settingRow(
             icon: Icons.network_cell,
             iconColor: Colors.purpleAccent,
-            title: 'Version IP',
+            title: t('set_ip_version'),
             subtitle: _ipVersion == 'v4' ? 'IPv4 forcé (contourne WAF IPv6)'
                     : _ipVersion == 'v6' ? 'IPv6 forcé'
                     : 'Auto (laisse l\'OS choisir)',
@@ -624,7 +624,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 12),
           _card(child: InkWell(
             onTap: () => Navigator.push(context, MaterialPageRoute(
-              builder: (_) => const RecordingsScreen())),
+              builder: (_) => RecordingsScreen(language: widget.language))),
             borderRadius: BorderRadius.circular(8),
             child: Padding(
               padding: const EdgeInsets.all(4),

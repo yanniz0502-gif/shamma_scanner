@@ -204,9 +204,9 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
       body: LayoutBuilder(builder: (ctx, c) {
         final inner = Column(children: [
         // Header COCKPIT (v6.9.40)
-        const Padding(
-          padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: CockpitHeader(title: 'Multi-serveurs', accent: Color(0xFFFFB86B)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: CockpitHeader(title: t('ms_title'), accent: const Color(0xFFFFB86B)),
         ),
         // ── Résumé config ──────────────────────────────────────────────────
         Container(

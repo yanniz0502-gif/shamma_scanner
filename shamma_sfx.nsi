@@ -1,6 +1,6 @@
 !include "MUI2.nsh"
 
-!define APP_VERSION "6.9.61"
+!define APP_VERSION "6.9.62"
 
 Name "Shamma Scanner ${APP_VERSION}"
 OutFile "C:\Users\yanni\Desktop\Shamma_Scanner_v${APP_VERSION}.exe"

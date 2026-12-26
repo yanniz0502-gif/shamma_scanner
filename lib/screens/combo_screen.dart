@@ -210,12 +210,12 @@ class _ComboScreenState extends State<ComboScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.grey[900],
-        title: Text('Aperçu — $source', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 14)),
+        title: Text(t('cb_preview').replaceAll('%1\$s', source), style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 14)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${items.length} identifiant(s) détecté(s)', style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
+            Text(t('cb_detected').replaceAll('%1\$s', '${items.length}'), style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
             const SizedBox(height: 10),
             Text(t('combo_preview_first'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
             const SizedBox(height: 4),
@@ -243,7 +243,7 @@ class _ComboScreenState extends State<ComboScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         backgroundColor: Colors.green[800],
-        content: Text('✓ ${items.length} identifiant(s) chargés'),
+        content: Text(t('cb_loaded').replaceAll('%1\$s', '${items.length}')),
         duration: const Duration(seconds: 2),
       ));
     }

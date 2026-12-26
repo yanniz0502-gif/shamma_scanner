@@ -155,7 +155,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
                 ),
               IconButton(
                 icon: const Icon(Icons.share),
-                tooltip: 'Partager résultats',
+                tooltip: t('ex_share'),
                 onPressed: () async {
                   final all = [
                     if (_credentials.isNotEmpty) ...[
@@ -180,7 +180,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
           padding: const EdgeInsets.all(16),
           children: [
             // Header COCKPIT (v6.9.40)
-            const CockpitHeader(title: 'Extracteur', accent: Color(0xFFB8A6FF)),
+            CockpitHeader(title: t('ex_title'), accent: const Color(0xFFB8A6FF)),
             // ── Options ──────────────────────────────────────────────────────
             Container(
               padding: const EdgeInsets.all(14),

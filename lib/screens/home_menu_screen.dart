@@ -450,7 +450,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.61',
+                  Text('v6.9.62',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
@@ -695,7 +695,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
     if (mounted) {
       _load();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('✓ Bibliothèque vidée'), duration: Duration(seconds: 2)));
+        SnackBar(content: Text(t('hm_lib_cleared')), duration: const Duration(seconds: 2)));
     }
   }
 
@@ -708,7 +708,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
     if (mounted) {
       _load();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('✓ Favoris vidés'), duration: Duration(seconds: 2)));
+        SnackBar(content: Text(t('hm_favs_cleared')), duration: const Duration(seconds: 2)));
     }
   }
 
@@ -726,7 +726,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
     if (mounted) {
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('✓ Pool de proxys vidé'), duration: Duration(seconds: 2)));
+        SnackBar(content: Text(t('hm_pool_cleared')), duration: const Duration(seconds: 2)));
     }
   }
 
@@ -750,7 +750,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
           color: const Color(0xFF7DFFB2),
           onTap: () => _goTo(() => LibraryScreen(language: widget.language)),
           onLongPress: _clearHits,
-          tooltip: 'Bibliothèque — clic : ouvrir · appui long : vider',
+          tooltip: t('hm_lib_tooltip'),
         ),
         const SizedBox(width: 10),
         _StatChip(
@@ -761,7 +761,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
             telegram: widget.telegram, proxyManager: widget.proxyManager,
           )),
           onLongPress: _clearFavs,
-          tooltip: 'Serveurs favoris — clic : ouvrir · appui long : vider',
+          tooltip: t('hm_fav_tooltip'),
         ),
         const SizedBox(width: 10),
         _StatChip(
@@ -775,7 +775,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
             standalone: true,
           )),
           onLongPress: _clearProxies,
-          tooltip: 'Pool de proxys — clic : ouvrir · appui long : vider',
+          tooltip: t('hm_proxy_tooltip'),
         ),
         const Spacer(),
         const Text('by ',

@@ -170,9 +170,9 @@ class _UrlCheckerScreenState extends State<UrlCheckerScreen> {
         body: LayoutBuilder(builder: (ctx, c) {
           final inner = Column(children: [
           // Header COCKPIT (v6.9.39)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: CockpitHeader(title: 'Valider les URL', accent: Color(0xFF7DFFB2)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: CockpitHeader(title: t('uc_appbar'), accent: const Color(0xFF7DFFB2)),
           ),
           // ── Zone de saisie ────────────────────────────────────────────────
           Container(

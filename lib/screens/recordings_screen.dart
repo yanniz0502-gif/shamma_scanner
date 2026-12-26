@@ -2,14 +2,17 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/recording_service.dart';
+import '../services/translations.dart';
 
 class RecordingsScreen extends StatefulWidget {
-  const RecordingsScreen({super.key});
+  final String language;
+  const RecordingsScreen({super.key, this.language = 'fr'});
   @override
   State<RecordingsScreen> createState() => _RecordingsScreenState();
 }
 
 class _RecordingsScreenState extends State<RecordingsScreen> {
+  String t(String k) => Translations.t(widget.language, k);
   List<Map<String, dynamic>> _recordings = [];
   bool _loading = true;
 
@@ -32,7 +35,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     if (!await launchUrl(uri)) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Impossible d\'ouvrir : $path')));
+        content: Text('${t('rc_cant_open')} : $path')));
     }
   }
 
@@ -62,7 +65,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       backgroundColor: const Color(0xFF0a0a0a),
       appBar: AppBar(
         backgroundColor: const Color(0xFF111),
-        title: const Text('📼 Mes enregistrements', style: TextStyle(color: Colors.redAccent)),
+        title: Text('📼 ${t('set_my_recordings')}', style: const TextStyle(color: Colors.redAccent)),
         iconTheme: const IconThemeData(color: Colors.redAccent),
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -71,12 +74,12 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator(color: Colors.redAccent))
           : _recordings.isEmpty
-              ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.videocam_off, size: 80, color: Colors.white24),
-                  SizedBox(height: 16),
-                  Text('Aucun enregistrement', style: TextStyle(color: Colors.white54)),
-                  SizedBox(height: 8),
-                  Padding(padding: EdgeInsets.symmetric(horizontal: 40),
+              ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.videocam_off, size: 80, color: Colors.white24),
+                  const SizedBox(height: 16),
+                  Text(t('rc_none'), style: const TextStyle(color: Colors.white54)),
+                  const SizedBox(height: 8),
+                  const Padding(padding: EdgeInsets.symmetric(horizontal: 40),
                       child: Text(
                     'Appuie sur le bouton rouge dans le lecteur pour enregistrer un flux.',
                     textAlign: TextAlign.center,
@@ -111,7 +114,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                             Text('${_fmtDate(r['started'] as int)} · ${_fmtDur(r['started'] as int, r['ended'] as int)} · ${_fmtBytes(r['bytes'] as int)}',
                                 style: const TextStyle(color: Colors.white54, fontSize: 10)),
                             if (!exists)
-                              const Text('⚠ Fichier manquant',
+                              Text(t('rc_missing'),
                                   style: TextStyle(color: Colors.orangeAccent, fontSize: 10)),
                           ])),
                           IconButton(

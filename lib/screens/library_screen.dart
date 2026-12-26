@@ -124,7 +124,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // Forcer la mise à jour même si expires existait déjà
       await AccountLibraryService.updateFromHit(a.id, hit);
       if (!silent && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('✓ ${a.displayName} mis à jour'),
+        content: Text(t('lb_updated').replaceAll('%1\$s', a.displayName)),
         backgroundColor: Colors.greenAccent, duration: const Duration(seconds: 1)));
       return true;
     } catch (e) {
@@ -140,7 +140,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final targets = _accounts.where((a) => a.type != 'm3u').toList();
     if (targets.isEmpty) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('🔄 Rafraîchissement de ${targets.length} comptes...'),
+      content: Text(t('lb_refreshing').replaceAll('%1\$s', '${targets.length}')),
       backgroundColor: Colors.cyanAccent, duration: const Duration(seconds: 2)));
     int ok = 0;
     for (final a in targets) {
@@ -148,7 +148,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('✓ $ok / ${targets.length} comptes mis à jour'),
+      content: Text(t('lb_refreshed').replaceAll('%1\$s', '$ok').replaceAll('%2\$s', '${targets.length}')),
       backgroundColor: Colors.greenAccent));
     _load();
   }
@@ -161,9 +161,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       content: TextField(
         controller: ctrl, autofocus: true,
         style: const TextStyle(color: Colors.white),
-        decoration: const InputDecoration(
-          hintText: 'Nom affiché',
-          hintStyle: TextStyle(color: Colors.white38),
+        decoration: InputDecoration(
+          hintText: t('lb_name_shown_hint'),
+          hintStyle: const TextStyle(color: Colors.white38),
         ),
       ),
       actions: [
@@ -196,8 +196,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         child: TextField(
           controller: ctrl, maxLines: 8, autofocus: true,
           style: const TextStyle(color: Colors.white, fontFamily: 'monospace', fontSize: 10),
-          decoration: const InputDecoration(hintText: 'Collez le JSON ici...',
-              hintStyle: TextStyle(color: Colors.white38)),
+          decoration: InputDecoration(hintText: t('lb_paste_json_hint'),
+              hintStyle: const TextStyle(color: Colors.white38)),
         ),
       ),
       actions: [
@@ -208,7 +208,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (v != null && v.isNotEmpty) {
       final n = await AccountLibraryService.importJson(v);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('$n comptes importés'),
+        content: Text(t('lb_imported').replaceAll('%1\$s', '$n')),
         backgroundColor: n > 0 ? Colors.greenAccent : Colors.orangeAccent));
       _load();
     }
@@ -227,14 +227,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       backgroundColor: const Color(0xFF0a0a0a),
       appBar: AppBar(
         backgroundColor: const Color(0xFF111),
-        title: const Text('📚 Mes comptes', style: TextStyle(color: Colors.amber)),
+        title: Text('📚 ${t('set_my_accounts')}', style: const TextStyle(color: Colors.amber)),
         iconTheme: const IconThemeData(color: Colors.amber),
         actions: [
           IconButton(icon: const Icon(Icons.sync), onPressed: _refreshAll,
-              tooltip: 'Rafraîchir tous les comptes'),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load, tooltip: 'Recharger'),
-          IconButton(icon: const Icon(Icons.file_upload), onPressed: _importJson, tooltip: 'Importer'),
-          IconButton(icon: const Icon(Icons.file_download), onPressed: _exportAll, tooltip: 'Exporter'),
+              tooltip: t('lb_refresh_all')),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load, tooltip: t('g_reload')),
+          IconButton(icon: const Icon(Icons.file_upload), onPressed: _importJson, tooltip: t('import_btn')),
+          IconButton(icon: const Icon(Icons.file_download), onPressed: _exportAll, tooltip: t('g_export')),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -252,9 +252,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ? const Center(child: CircularProgressIndicator(color: Colors.amber))
           : Column(children: [
               // Header COCKPIT (v6.9.44)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
-                child: CockpitHeader(title: 'Bibliothèque', accent: Color(0xFFFF9EC6)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: CockpitHeader(title: t('lib_title'), accent: const Color(0xFFFF9EC6)),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
@@ -264,7 +264,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       style: const TextStyle(color: Colors.white),
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.search, color: Colors.white38, size: 18),
-                        hintText: 'Rechercher...',
+                        hintText: t('src_search_hint'),
                         hintStyle: const TextStyle(color: Colors.white38),
                         filled: true, fillColor: const Color(0xFF151515),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
@@ -278,7 +278,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   // Menu tri (v6.9.44)
                   PopupMenuButton<String>(
                     initialValue: _sortMode,
-                    tooltip: 'Trier',
+                    tooltip: t('sort_tooltip'),
                     color: const Color(0xFF151515),
                     icon: const Icon(Icons.sort, color: Colors.amber),
                     onSelected: (v) => setState(() => _sortMode = v),
@@ -393,7 +393,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             // compte, comme le bouton info du Dashboard sur chaque hit.
             IconButton(
               icon: const Icon(Icons.info_outline, color: Color(0xFF00E5FF), size: 18),
-              tooltip: 'Fiche détaillée',
+              tooltip: t('g_detail_sheet'),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               onPressed: () => _showAccountDetail(a),
@@ -411,11 +411,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(value: 'play', child: Text('▶ Lire', style: TextStyle(color: Colors.greenAccent))),
+                PopupMenuItem(value: 'play', child: Text('▶ ${t('g_read')}', style: const TextStyle(color: Colors.greenAccent))),
                 if (a.type != 'm3u')
-                  const PopupMenuItem(value: 'refresh', child: Text('🔄 Rafraîchir', style: TextStyle(color: Colors.cyanAccent))),
-                const PopupMenuItem(value: 'rename', child: Text('✎ Renommer', style: TextStyle(color: Colors.white))),
-                const PopupMenuItem(value: 'delete', child: Text('🗑 Supprimer', style: TextStyle(color: Colors.redAccent))),
+                  PopupMenuItem(value: 'refresh', child: Text('🔄 ${t('refresh_btn')}', style: const TextStyle(color: Colors.cyanAccent))),
+                PopupMenuItem(value: 'rename', child: Text('✎ ${t('rename_btn')}', style: const TextStyle(color: Colors.white))),
+                PopupMenuItem(value: 'delete', child: Text('🗑 ${t('delete_btn')}', style: const TextStyle(color: Colors.redAccent))),
               ],
             ),
           ]),
@@ -554,7 +554,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: m3uGenerated));
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('✓ M3U copié'), duration: Duration(seconds: 2)));
+                    SnackBar(content: Text(t('lb_m3u_copied')), duration: const Duration(seconds: 2)));
                 },
               )),
               const SizedBox(width: 10),

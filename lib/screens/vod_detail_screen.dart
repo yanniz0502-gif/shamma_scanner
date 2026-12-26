@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/tmdb_service.dart';
+import '../services/translations.dart';
 import '../services/recording_service.dart';
 
 /// Fiche TMDB style Netflix pour un film ou une série, avec boutons
@@ -20,6 +21,7 @@ class VodDetailScreen extends StatefulWidget {
   /// Pour une série, on enregistre l'épisode choisi via [resolveEpisodeUrl].
   final Future<String?> Function()? resolveStreamUrl;
   final Future<String?> Function(Map episode)? resolveEpisodeUrl;
+  final String language;
 
   const VodDetailScreen({
     super.key,
@@ -31,6 +33,7 @@ class VodDetailScreen extends StatefulWidget {
     this.onPlayEpisode,
     this.resolveStreamUrl,
     this.resolveEpisodeUrl,
+    this.language = 'fr',
   });
 
   @override
@@ -38,6 +41,7 @@ class VodDetailScreen extends StatefulWidget {
 }
 
 class _VodDetailScreenState extends State<VodDetailScreen> {
+  String t(String k) => Translations.t(widget.language, k);
   TmdbFullDetails? _d;
   bool _loading = true;
   bool _recording = false;
@@ -61,8 +65,8 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
       await RecordingService.stop(activeId);
       if (!mounted) return;
       setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('⏹ Enregistrement arrêté'), backgroundColor: Colors.redAccent));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('vd_rec_stopped')), backgroundColor: Colors.redAccent));
       return;
     }
     final resolver = widget.resolveStreamUrl;
@@ -72,8 +76,8 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
     if (!mounted) return;
     if (url == null || url.isEmpty) {
       setState(() => _recording = false);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('URL de flux introuvable'), backgroundColor: Colors.orangeAccent));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('vd_no_stream')), backgroundColor: Colors.orangeAccent));
       return;
     }
     final id = await RecordingService.start(streamUrl: url, channelName: widget.title);
@@ -81,11 +85,11 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
     setState(() => _recording = false);
     if (id != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('● Enregistrement de "${widget.title}" démarré'),
+        content: Text(t('vd_rec_started').replaceAll('%1\$s', widget.title)),
         backgroundColor: Colors.redAccent, duration: const Duration(seconds: 2)));
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Échec démarrage enregistrement'), backgroundColor: Colors.redAccent));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('pl_rec_start_fail')), backgroundColor: Colors.redAccent));
     }
   }
 
@@ -153,7 +157,7 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
                 ),
                 if (_d?.director != null) ...[
                   const SizedBox(height: 6),
-                  Text('Réal : ${_d!.director}',
+                  Text('${t('vd_director')}${_d!.director}',
                       style: const TextStyle(color: Colors.white54, fontSize: 11)),
                 ],
               ])),
@@ -192,15 +196,15 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
             ],
             if (_d?.overview.isNotEmpty == true) ...[
               const SizedBox(height: 20),
-              const Text('Synopsis',
-                  style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(t('vd_synopsis'),
+                  style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               Text(_d!.overview,
                   style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.4)),
             ],
             if (_d?.cast.isNotEmpty == true) ...[
               const SizedBox(height: 20),
-              const Text('Distribution',
+              Text(t('vd_cast'),
                   style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
               SizedBox(height: 120, child: ListView.builder(
@@ -235,7 +239,7 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
             ],
             if (widget.isSeries && (widget.episodes?.isNotEmpty ?? false)) ...[
               const SizedBox(height: 20),
-              Text('Épisodes (${widget.episodes!.length})',
+              Text(t('vd_episodes').replaceAll('%1\$s', '${widget.episodes!.length}'),
                   style: const TextStyle(color: Colors.white54, fontSize: 11,
                       fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),

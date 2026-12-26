@@ -12,6 +12,7 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../services/translations.dart';
 
 typedef EpgFetcher = Future<List<Map<String, dynamic>>> Function(Map channel);
 
@@ -36,6 +37,7 @@ class EpgGridScreen extends StatefulWidget {
 }
 
 class _EpgGridScreenState extends State<EpgGridScreen> {
+  String t(String k) => Translations.t(widget.language, k);
   // 1 minute = _pxPerMin pixels horizontalement.
   static const double _pxPerMin = 3.0;
   static const double _rowHeight = 62.0;
@@ -149,12 +151,12 @@ class _EpgGridScreenState extends State<EpgGridScreen> {
         title: Row(children: [
           Icon(Icons.grid_view_rounded, color: primary, size: 20),
           const SizedBox(width: 8),
-          Text('Guide TV',
+          Text(t('eg_title'),
               style: TextStyle(color: primary, fontWeight: FontWeight.bold, fontSize: 16)),
         ]),
         actions: [
           IconButton(
-            tooltip: 'Aller à maintenant',
+            tooltip: t('eg_goto_now'),
             icon: Icon(Icons.schedule, color: primary, size: 20),
             onPressed: () {
               setState(() {
@@ -363,16 +365,16 @@ class _EpgGridScreenState extends State<EpgGridScreen> {
     // États vides : charge en cours OU pas d'EPG
     Widget? emptyLabel;
     if (isLoading || progs == null) {
-      emptyLabel = const Padding(
-        padding: EdgeInsets.only(left: 10, top: 20),
-        child: Text('Chargement EPG…',
-            style: TextStyle(color: Colors.white38, fontSize: 11, fontStyle: FontStyle.italic)),
+      emptyLabel = Padding(
+        padding: const EdgeInsets.only(left: 10, top: 20),
+        child: Text(t('eg_loading'),
+            style: const TextStyle(color: Colors.white38, fontSize: 11, fontStyle: FontStyle.italic)),
       );
     } else if (today.isEmpty) {
-      emptyLabel = const Padding(
-        padding: EdgeInsets.only(left: 10, top: 20),
-        child: Text('Aucun programme disponible',
-            style: TextStyle(color: Colors.white24, fontSize: 11, fontStyle: FontStyle.italic)),
+      emptyLabel = Padding(
+        padding: const EdgeInsets.only(left: 10, top: 20),
+        child: Text(t('eg_no_prog'),
+            style: const TextStyle(color: Colors.white24, fontSize: 11, fontStyle: FontStyle.italic)),
       );
     }
 
@@ -496,8 +498,8 @@ class _EpgGridScreenState extends State<EpgGridScreen> {
                 border: Border.all(color: Colors.redAccent, width: 0.8),
                 borderRadius: BorderRadius.circular(3),
               ),
-              child: const Text('EN COURS',
-                  style: TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 1)),
+              child: Text(t('eg_now'),
+                  style: const TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 1)),
             ),
           ]),
           const SizedBox(height: 10),

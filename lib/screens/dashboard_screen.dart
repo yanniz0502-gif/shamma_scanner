@@ -269,8 +269,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       );
     } else if (manual && s == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Impossible de récupérer l\'IP actuelle'),
-            duration: Duration(seconds: 2)),
+        SnackBar(content: Text(t('db_cant_get_ip')),
+            duration: const Duration(seconds: 2)),
       );
     }
   }
@@ -1074,7 +1074,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         if (silenceMs > _silenceThresholdMs && !_isPaused && !_autoPaused) {
           setState(() { _isPaused = true; _autoPaused = true; });
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Pause auto : ${(silenceMs / 1000).round()}s sans réponse réseau'),
+            content: Text(t('db_pause_auto').replaceAll('%1\$s', '${(silenceMs / 1000).round()}')),
             backgroundColor: Colors.orange.shade800,
             duration: const Duration(seconds: 4),
           ));
@@ -1381,7 +1381,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       barrierDismissible: false,
       builder: (_) => AlertDialog(
         backgroundColor: const Color(0xFF0D1A2A),
-        title: const Text('Reprendre le scan ?', style: TextStyle(color: Colors.cyanAccent)),
+        title: Text(t('db_resume_scan_q'), style: const TextStyle(color: Colors.cyanAccent)),
         content: Text(
           'Un scan identique a été interrompu à $pct % '
           '(${cp.tested} testés, ${cp.hits} hits).\n\nReprendre d\'où ça s\'est arrêté ?',
@@ -1389,9 +1389,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false),
-            child: const Text('Tout reprendre', style: TextStyle(color: Colors.white54))),
+            child: Text(t('db_resume_all'), style: const TextStyle(color: Colors.white54))),
           TextButton(onPressed: () => Navigator.pop(context, true),
-            child: const Text('Reprendre', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold))),
+            child: Text(t('db_resume'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold))),
         ],
       ),
     );
@@ -1427,7 +1427,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     if (mounted) {
       setState(() => _checkExpiryRunning = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Check Expiry : $updated/${inconnus.length} dates récupérées'), duration: const Duration(seconds: 3)),
+        SnackBar(content: Text(t('db_check_expiry').replaceAll('%1\$s', '$updated').replaceAll('%2\$s', '${inconnus.length}')), duration: const Duration(seconds: 3)),
       );
     }
   }
@@ -1558,7 +1558,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           const SizedBox(height: 6),
           // Barres par code
           if (total == 0)
-            const Text('(aucun log)', style: TextStyle(color: Colors.white38, fontSize: 12))
+            Text(t('g_no_log'), style: const TextStyle(color: Colors.white38, fontSize: 12))
           else ...sortedCodes.take(8).map((e) {
             final pct = e.value / total;
             final isHit = e.key == 'HIT' || hits > 0 && e.key.startsWith('200');
@@ -2196,7 +2196,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         ),
         actions: [
           IconButton(
-            tooltip: 'Bibliothèque de comptes${_libCount > 0 ? " ($_libCount)" : ""}',
+            tooltip: '${t('db_accounts_lib')}${_libCount > 0 ? " ($_libCount)" : ""}',
             onPressed: _openLibrary,
             icon: Stack(clipBehavior: Clip.none, children: [
               const Icon(Icons.library_books, color: Colors.tealAccent),
@@ -2317,7 +2317,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   ),
                   IconButton(
                     icon: const Icon(Icons.close, color: Colors.white70, size: 18),
-                    tooltip: 'Masquer',
+                    tooltip: t('g_hide'),
                     onPressed: () => setState(() => _showVpnBanner = false),
                   ),
                 ]),

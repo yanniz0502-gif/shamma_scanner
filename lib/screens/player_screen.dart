@@ -432,6 +432,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final poster = item['stream_icon']?.toString() ?? item['logo']?.toString();
     await Navigator.push(context, MaterialPageRoute(builder: (_) => VodDetailScreen(
       title: name,
+      language: widget.language,
       serverPoster: poster,
       onPlay: () { Navigator.pop(context); _playMagChannel(item); },
       resolveStreamUrl: () async {
@@ -465,6 +466,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         ?? item['stream_icon']?.toString() ?? item['logo']?.toString();
     await Navigator.push(context, MaterialPageRoute(builder: (_) => VodDetailScreen(
       title: name,
+      language: widget.language,
       isSeries: true,
       serverPoster: poster,
       episodes: episodes,

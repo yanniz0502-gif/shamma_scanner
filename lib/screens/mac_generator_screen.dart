@@ -129,7 +129,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
 
   Future<void> _doGenerate() async {
     final c = int.tryParse(_countCtrl.text.trim()) ?? 1000;
-    setState(() { _count = c.clamp(1, 999999); _generating = true; _status = 'Génération...'; });
+    setState(() { _count = c.clamp(1, 999999); _generating = true; _status = t('mg_generating'); });
 
     final macs = await Future.microtask(_generate);
     if (macs.isEmpty) {
@@ -175,7 +175,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
     await dest.writeAsString(_lastMacs.join('\n'));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('✓ Sauvegardé dans combos/ — ${dest.uri.pathSegments.last}'),
+        content: Text(t('mg_saved').replaceAll('%1\$s', dest.uri.pathSegments.last)),
         duration: const Duration(seconds: 3),
         backgroundColor: Colors.amber[800],
       ));
@@ -199,7 +199,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
       body: LayoutBuilder(builder: (ctx, c) {
         final inner = ListView(padding: const EdgeInsets.all(14), children: [
         // Header COCKPIT (v6.9.39)
-        const CockpitHeader(title: 'Générateur MAC', accent: Color(0xFFFF9EC6)),
+        CockpitHeader(title: t('mg_title'), accent: const Color(0xFFFF9EC6)),
         // ── OUI list ─────────────────────────────────────────────────────────
         _section('MAC Prefix (OUI)', Icons.tag),
         const SizedBox(height: 6),
@@ -267,10 +267,10 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
               final raw = _customCtrl.text.trim().toUpperCase();
               final clean = raw.replaceAll(':', '');
               if (clean.length != 6) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                  content: Text('Format : XX:XX:XX (6 hex)'),
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(t('mg_format')),
                   backgroundColor: Colors.redAccent,
-                  duration: Duration(seconds: 2),
+                  duration: const Duration(seconds: 2),
                 ));
                 return;
               }
@@ -316,7 +316,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
         const SizedBox(height: 12),
         Row(children: [
           const SizedBox(width: 4),
-          const Text('Count :', style: TextStyle(color: Colors.white70, fontSize: 14)),
+          Text(t('mg_count'), style: const TextStyle(color: Colors.white70, fontSize: 14)),
           const SizedBox(width: 12),
           Expanded(child: TextField(
             controller: _countCtrl,
@@ -360,7 +360,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
             icon: _generating
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
                 : const Icon(Icons.bolt),
-            label: Text(_generating ? 'Génération...' : 'GÉNÉRER',
+            label: Text(_generating ? t('mg_generating') : t('mg_generate'),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
           ),
         ),
@@ -399,7 +399,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
               ),
               onPressed: _copyPath,
               icon: const Icon(Icons.copy, size: 16),
-              label: const Text('Chemin'),
+              label: Text(t('mg_path')),
             )),
           ]),
           const SizedBox(height: 8),
@@ -433,7 +433,7 @@ class _MacGeneratorScreenState extends State<MacGeneratorScreen> {
                   Navigator.pop(context);
                 },
                 icon: const Icon(Icons.check_circle_outline, size: 18),
-                label: Text('CHARGER ${_lastMacs.length} MACs COMME COMBO',
+                label: Text(t('mg_load_combo').replaceAll('%1\$s', '${_lastMacs.length}'),
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
               ),
             ),
