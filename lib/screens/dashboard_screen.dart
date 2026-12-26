@@ -1431,12 +1431,18 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     }
   }
 
+  // v6.9.57 — Dernier code reçu du serveur (mis à jour à chaque essai),
+  // pour que le panneau CIBLE affiche le code en temps réel pendant le scan
+  // au lieu du code fixe de l'analyse initiale.
+  String _lastScanCode = '';
+
   void _pushLog(String combo, String code, String type) {
     _liveLogs.insert(0, {
       'combo': combo, 'code': code, 'type': type,
       'ts': DateTime.now().millisecondsSinceEpoch,
     });
     if (_liveLogs.length > 300) _liveLogs.removeLast();
+    if (code.isNotEmpty) _lastScanCode = code.toUpperCase();
     if (_logAutoScroll) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_logScrollCtrl.hasClients) _logScrollCtrl.jumpTo(0);
@@ -3195,6 +3201,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     final cc = si?.countryCode ?? '';
     final flag = cc.isEmpty ? '🌐' : ServerInfoService.flagEmoji(cc);
     final httpStatus = si?.httpStatus ?? 0;
+    // v6.9.57 — Priorité au dernier code reçu pendant le scan (évolue en
+    // temps réel : 404, 512, 200, BAN_IP, T/O, 429…) ; fallback sur le code
+    // de l'analyse initiale du serveur si le scan n'a pas démarré.
+    final scanCode = _lastScanCode;
 
     // v6.9.55 — Infos panel/endpoint détectées (prioriser scan en cours sur
     // détection initiale). Même logique que _buildServerInfoPanel, en court.
@@ -3217,12 +3227,33 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     if (portalVer.isNotEmpty) panelParts.add('v$portalVer');
     final panelLine = panelParts.isEmpty ? '' : panelParts.join('  ·  ');
 
-    // Couleur du code HTTP : 2xx=vert, 3xx=cyan, 4xx=amber, 5xx=rouge
+    // v6.9.57 — Code à afficher : scan en priorité, sinon analyse initiale.
+    // Couleur sémantique (hit=vert, 2xx=vert, 3xx=cyan, 4xx=amber, 5xx=rouge,
+    // BAN/T/O/FAIL=rouge, WAF=amber).
+    String displayCode = '';
     Color statusColor = kMuted;
-    if (httpStatus >= 200 && httpStatus < 300) statusColor = kResult;
-    else if (httpStatus >= 300 && httpStatus < 400) statusColor = kInfo;
-    else if (httpStatus >= 400 && httpStatus < 500) statusColor = const Color(0xFFFFB86B);
-    else if (httpStatus >= 500) statusColor = const Color(0xFFFF5F5F);
+    if (scanCode.isNotEmpty) {
+      displayCode = scanCode;
+      final asInt = int.tryParse(scanCode);
+      if (asInt != null) {
+        if (asInt >= 200 && asInt < 300) statusColor = kResult;
+        else if (asInt >= 300 && asInt < 400) statusColor = kInfo;
+        else if (asInt >= 400 && asInt < 500) statusColor = const Color(0xFFFFB86B);
+        else if (asInt >= 500) statusColor = const Color(0xFFFF5F5F);
+      } else {
+        // Codes texte (BAN_IP, BAN_MAC, T/O, FAIL, WAF, EXPIRED, HIT…)
+        if (scanCode == 'HIT' || scanCode.startsWith('20')) statusColor = kResult;
+        else if (scanCode == 'WAF' || scanCode == 'T/O' || scanCode == 'EXPIRED') statusColor = const Color(0xFFFFB86B);
+        else if (scanCode == 'FAIL' || scanCode.startsWith('BAN')) statusColor = const Color(0xFFFF5F5F);
+        else statusColor = kInfo;
+      }
+    } else if (httpStatus > 0) {
+      displayCode = '$httpStatus';
+      if (httpStatus >= 200 && httpStatus < 300) statusColor = kResult;
+      else if (httpStatus >= 300 && httpStatus < 400) statusColor = kInfo;
+      else if (httpStatus >= 400 && httpStatus < 500) statusColor = const Color(0xFFFFB86B);
+      else if (httpStatus >= 500) statusColor = const Color(0xFFFF5F5F);
+    }
     final modeLabel = widget.useProxies ? 'PROXY' : 'DIRECT';
     final modeColor = widget.useProxies ? const Color(0xFFBFA060) : kInfo;
 
@@ -3292,8 +3323,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 style: TextStyle(color: modeColor, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
           ),
           const SizedBox(width: 4),
-          // Status HTTP
-          if (httpStatus > 0)
+          // Status courant (scan en temps réel ou analyse initiale)
+          if (displayCode.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
@@ -3301,7 +3332,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 borderRadius: BorderRadius.circular(3),
                 border: Border.all(color: statusColor.withValues(alpha: 0.3), width: 0.5),
               ),
-              child: Text('HTTP $httpStatus',
+              child: Text(
+                  // Ajoute "HTTP " seulement pour les codes numériques
+                  int.tryParse(displayCode) != null ? 'HTTP $displayCode' : displayCode,
                   style: TextStyle(color: statusColor, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w500, fontFamily: 'monospace')),
             ),
           const Spacer(),
