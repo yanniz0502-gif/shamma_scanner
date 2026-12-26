@@ -3179,6 +3179,37 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     final city = si?.city ?? '';
     final cc = si?.countryCode ?? '';
     final flag = cc.isEmpty ? '🌐' : ServerInfoService.flagEmoji(cc);
+    final httpStatus = si?.httpStatus ?? 0;
+
+    // v6.9.55 — Infos panel/endpoint détectées (prioriser scan en cours sur
+    // détection initiale). Même logique que _buildServerInfoPanel, en court.
+    final panelBase = _detectedPanelName.isNotEmpty
+        ? _detectedPanelName
+        : (si?.panelSoftware ?? '');
+    String endpointPath = _detectedEndpointPath.isNotEmpty
+        ? _detectedEndpointPath
+        : (si?.detectedPortalPath ?? '');
+    if (endpointPath == '/' || endpointPath.isEmpty) {
+      final p = Uri.tryParse(widget.server)?.path ?? '';
+      if (p.isNotEmpty && p != '/') endpointPath = p;
+    }
+    final portalVer = _detectedPortalVersion.isNotEmpty
+        ? _detectedPortalVersion
+        : (si?.portalVersion ?? '');
+    final panelParts = <String>[];
+    if (panelBase.isNotEmpty) panelParts.add(panelBase);
+    if (endpointPath.isNotEmpty && endpointPath != '/') panelParts.add(endpointPath);
+    if (portalVer.isNotEmpty) panelParts.add('v$portalVer');
+    final panelLine = panelParts.isEmpty ? '' : panelParts.join('  ·  ');
+
+    // Couleur du code HTTP : 2xx=vert, 3xx=cyan, 4xx=amber, 5xx=rouge
+    Color statusColor = kMuted;
+    if (httpStatus >= 200 && httpStatus < 300) statusColor = kResult;
+    else if (httpStatus >= 300 && httpStatus < 400) statusColor = kInfo;
+    else if (httpStatus >= 400 && httpStatus < 500) statusColor = const Color(0xFFFFB86B);
+    else if (httpStatus >= 500) statusColor = const Color(0xFFFF5F5F);
+    final modeLabel = widget.useProxies ? 'PROXY' : 'DIRECT';
+    final modeColor = widget.useProxies ? const Color(0xFFBFA060) : kInfo;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
@@ -3218,6 +3249,52 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 style: const TextStyle(color: Color(0xFFD0D0D8), fontSize: 11, fontFamily: 'monospace'))),
           ]),
         ),
+
+        // v6.9.55 — Ligne panel + endpoint (PPH / server/load.php / ...)
+        if (panelLine.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Row(children: [
+            Icon(Icons.memory, color: kMuted, size: 12),
+            const SizedBox(width: 6),
+            Expanded(child: Text(panelLine,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFFBFC8D0), fontSize: 10, fontFamily: 'monospace'))),
+          ]),
+        ],
+
+        // v6.9.55 — Chips MODE (direct/proxy) + STATUS HTTP, visible d'un coup
+        const SizedBox(height: 6),
+        Row(children: [
+          // Mode
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: modeColor.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: modeColor.withValues(alpha: 0.3), width: 0.5),
+            ),
+            child: Text(modeLabel,
+                style: TextStyle(color: modeColor, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
+          ),
+          const SizedBox(width: 4),
+          // Status HTTP
+          if (httpStatus > 0)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: statusColor.withValues(alpha: 0.3), width: 0.5),
+              ),
+              child: Text('HTTP $httpStatus',
+                  style: TextStyle(color: statusColor, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w500, fontFamily: 'monospace')),
+            ),
+          const Spacer(),
+          if (widget.comboFileName != null)
+            Flexible(child: Text('${widget.combos.length} MACs',
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: kMuted, fontSize: 9, fontFamily: 'monospace'))),
+        ]),
 
         // Localisation + statut scan
         if (country.isNotEmpty || city.isNotEmpty) ...[
