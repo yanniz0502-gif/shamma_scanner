@@ -2652,58 +2652,79 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   }
 
   /// v6.9.54 — Bots en barres horizontales fines, compact, scrollable.
+  /// v6.9.65 — Plafonné : en mode extrême (jusqu'à 500 threads) afficher toutes
+  /// les pastilles remplissait tout l'écran et masquait les sections du dessous.
+  /// On n'affiche plus qu'un échantillon (kMaxBots) + une pastille « +N » qui
+  /// résume les bots restants, pour garder le panneau compact quel que soit le
+  /// nombre de threads.
   Widget _buildBotsBars(Color kInfo, Color kResult, Color kWarn, Color kBad, Color kBgInner) {
     if (_botSlots.isEmpty) return const SizedBox.shrink();
-    // Jusqu'à 10 bots par ligne pour rester lisible ; au-delà, wrap.
-    return Wrap(
-      spacing: 4, runSpacing: 4,
-      children: _botSlots.asMap().entries.map((e) {
-        final i = e.key;
-        final bot = e.value;
-        final status = bot['status'] as String;
-        final code = (bot['code'] ?? '') as String;
-        final started = bot['started'] as DateTime;
-        final ms = DateTime.now().difference(started).inMilliseconds;
-        final botElapsed = ms < 1000 ? '${ms}ms' : '${(ms / 1000).toStringAsFixed(1)}s';
+    const kMaxBots = 24; // ~3 rangées sur mobile, reste lisible
+    final shown = _botSlots.length > kMaxBots ? _botSlots.sublist(0, kMaxBots) : _botSlots;
+    final hidden = _botSlots.length - shown.length;
 
-        Color col; String label;
-        if (status == 'HIT') { col = kResult; label = '✓'; }
-        else if (status == 'SCAN') {
-          final secs = ms / 1000.0;
-          final limit = _macTimeout.inSeconds.toDouble();
-          if (secs >= limit * 0.75) col = kWarn;
-          else if (secs >= limit * 0.5) col = kWarn;
-          else col = kInfo;
-          label = botElapsed;
-        }
-        else if (code == 'T/O') { col = kWarn; label = 'T/O'; }
-        else if (code == 'FAIL' || code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') { col = kBad; label = '✗'; }
-        else if (code == 'EXPIRED') { col = const Color(0xFFBFA060); label = '⌛'; }
-        else if (status == 'DONE') { col = const Color(0xFF6A6A7A); label = botElapsed; }
-        else { col = Colors.white12; label = '—'; }
+    final chips = <Widget>[
+      for (final e in shown.asMap().entries) _botChip(e.key, e.value, kInfo, kResult, kWarn, kBad, kBgInner),
+    ];
+    if (hidden > 0) {
+      chips.add(Container(
+        width: 62, height: 30,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: kBgInner,
+          borderRadius: BorderRadius.circular(6),
+          border: Border(left: BorderSide(color: const Color(0xFF6A6A7A), width: 2.5)),
+        ),
+        child: Text('+$hidden',
+            style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 11, fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+      ));
+    }
+    return Wrap(spacing: 4, runSpacing: 4, children: chips);
+  }
 
-        // Largeur : 4 par ligne sur mobile étroit = ~72px, 5 sur plus large
-        return Tooltip(
-          message: '${bot['combo'] ?? ''} ${code.isNotEmpty ? "[$code]" : ""}',
-          preferBelow: true,
-          child: Container(
-            width: 62, height: 30,
-            decoration: BoxDecoration(
-              color: kBgInner,
-              borderRadius: BorderRadius.circular(6),
-              border: Border(left: BorderSide(color: col, width: 2.5)),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text('#${i + 1}',
-                  style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 9, fontFamily: 'monospace')),
-              Flexible(child: Text(label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: col, fontSize: 10, fontWeight: FontWeight.w500, fontFamily: 'monospace'))),
-            ]),
-          ),
-        );
-      }).toList(),
+  /// Une pastille bot individuelle (extrait de _buildBotsBars pour le plafond).
+  Widget _botChip(int i, Map bot, Color kInfo, Color kResult, Color kWarn, Color kBad, Color kBgInner) {
+    final status = bot['status'] as String;
+    final code = (bot['code'] ?? '') as String;
+    final started = bot['started'] as DateTime;
+    final ms = DateTime.now().difference(started).inMilliseconds;
+    final botElapsed = ms < 1000 ? '${ms}ms' : '${(ms / 1000).toStringAsFixed(1)}s';
+
+    Color col; String label;
+    if (status == 'HIT') { col = kResult; label = '✓'; }
+    else if (status == 'SCAN') {
+      final secs = ms / 1000.0;
+      final limit = _macTimeout.inSeconds.toDouble();
+      if (secs >= limit * 0.75) col = kWarn;
+      else if (secs >= limit * 0.5) col = kWarn;
+      else col = kInfo;
+      label = botElapsed;
+    }
+    else if (code == 'T/O') { col = kWarn; label = 'T/O'; }
+    else if (code == 'FAIL' || code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') { col = kBad; label = '✗'; }
+    else if (code == 'EXPIRED') { col = const Color(0xFFBFA060); label = '⌛'; }
+    else if (status == 'DONE') { col = const Color(0xFF6A6A7A); label = botElapsed; }
+    else { col = Colors.white12; label = '—'; }
+
+    return Tooltip(
+      message: '${bot['combo'] ?? ''} ${code.isNotEmpty ? "[$code]" : ""}',
+      preferBelow: true,
+      child: Container(
+        width: 62, height: 30,
+        decoration: BoxDecoration(
+          color: kBgInner,
+          borderRadius: BorderRadius.circular(6),
+          border: Border(left: BorderSide(color: col, width: 2.5)),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text('#${i + 1}',
+              style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 9, fontFamily: 'monospace')),
+          Flexible(child: Text(label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: col, fontSize: 10, fontWeight: FontWeight.w500, fontFamily: 'monospace'))),
+        ]),
+      ),
     );
   }
 
