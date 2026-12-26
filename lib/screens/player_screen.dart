@@ -56,6 +56,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   // 'default' = ordre serveur ; 'az' = A-Z ; 'za' = Z-A
   String _liveSort = 'default', _vodSort = 'default', _seriesSort = 'default';
 
+  // v6.9.48 — Liste des comptes de la bibliothèque pour la colonne « serveurs »
+  // à gauche des bouquets (switch d'un compte à l'autre sans quitter le lecteur).
+  List<SavedAccount> _savedAccounts = [];
+
   // Items
   List<Map> _liveItems = [], _vodItems = [], _seriesItems = [];
 
@@ -118,6 +122,27 @@ class _PlayerScreenState extends State<PlayerScreen>
       final list = p.getStringList(_favKey) ?? [];
       if (mounted) setState(() { _favorites.clear(); _favorites.addAll(list); });
     } catch (_) {}
+  }
+
+  // v6.9.48 — Charge les comptes sauvegardés pour la colonne « serveurs ».
+  // Ne bloque rien si la biblio est vide : la colonne ne s'affiche tout
+  // simplement pas quand il y a moins de 2 comptes.
+  Future<void> _loadSavedAccounts() async {
+    try {
+      final list = await AccountLibraryService.list();
+      if (mounted) setState(() => _savedAccounts = list);
+    } catch (_) {}
+  }
+
+  // v6.9.48 — Switcher de compte : remplace la page par un nouveau PlayerScreen
+  // pour le compte choisi. Approche propre : pas de switch à chaud complexe,
+  // le nouveau screen recharge tout de zéro (session MAG, catalogue Xtream, EPG).
+  void _switchAccount(SavedAccount a) {
+    if (a.server == widget.hit['server']?.toString()) return; // déjà sur ce compte
+    AccountLibraryService.markUsed(a.id);
+    Navigator.pushReplacement(context, MaterialPageRoute(
+      builder: (_) => PlayerScreen(hit: a.toHit(), language: widget.language),
+    ));
   }
 
   Future<void> _saveFavorites() async {
@@ -216,6 +241,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _tab = TabController(length: 4, vsync: this);
     _tab.addListener(_onTabChange);
     _loadFavorites();
+    _loadSavedAccounts();  // v6.9.48 — pour la colonne « serveurs » du switcher
     // Options de base anti-gel appliquées dès l'init (avant tout open)
     Future.microtask(() => _applyMpvCacheOptions(true));
     _posSub = _player.stream.position.listen((p) {
@@ -1787,9 +1813,21 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     return LayoutBuilder(builder: (ctx, c) {
       final wide = c.maxWidth >= 700 && cats.isNotEmpty;
+      // v6.9.48 — Colonne « serveurs » affichée seulement si écran très large
+      // (≥ 900 px) ET plusieurs comptes sauvegardés. Sinon, seule la colonne
+      // bouquets est présente (comme v6.9.47).
+      final showServerColumn = wide && c.maxWidth >= 900 && _savedAccounts.length >= 2;
       if (wide) {
         return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // Colonne bouquets à gauche (~200 px)
+          // Colonne « serveurs » (facultative, 160 px)
+          if (showServerColumn) ...[
+            SizedBox(
+              width: 160,
+              child: _buildServersPanel(),
+            ),
+            Container(width: 0.8, color: Colors.white12),
+          ],
+          // Colonne bouquets (~200 px)
           SizedBox(
             width: 200,
             child: _buildBouquetsPanel(cats),
@@ -1822,6 +1860,63 @@ class _PlayerScreenState extends State<PlayerScreen>
         Expanded(child: channelList),
       ]);
     });
+  }
+
+  /// v6.9.48 — Panneau vertical des COMPTES de la bibliothèque (mode wide
+  /// ≥ 900 px). Clic = switch de compte via pushReplacement (nouveau
+  /// PlayerScreen qui recharge tout de zéro, pas de fuite).
+  Widget _buildServersPanel() {
+    final currentServer = widget.hit['server']?.toString() ?? '';
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      color: Colors.black.withValues(alpha: 0.2),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+          child: Row(children: [
+            Icon(Icons.dns_outlined, size: 12, color: primary),
+            const SizedBox(width: 6),
+            Text('SERVEURS', style: TextStyle(
+                color: primary, fontSize: 10, letterSpacing: 1.2,
+                fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+          ]),
+        ),
+        Expanded(child: ListView.builder(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          itemCount: _savedAccounts.length,
+          itemBuilder: (_, i) {
+            final a = _savedAccounts[i];
+            final selected = a.server == currentServer;
+            // Icône type : MAG=memory, Xtream=vpn_key, M3U=playlist
+            final typeIcon = a.type == 'mag' ? Icons.memory
+                : a.type == 'xtream' ? Icons.vpn_key
+                : Icons.playlist_play;
+            return InkWell(
+              onTap: selected ? null : () => _switchAccount(a),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: selected ? primary.withValues(alpha: 0.12) : Colors.transparent,
+                  border: Border(left: BorderSide(
+                    color: selected ? primary : Colors.transparent, width: 3)),
+                ),
+                child: Row(children: [
+                  Icon(typeIcon, size: 12, color: selected ? primary : Colors.white38),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(a.displayName,
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected ? Colors.white : Colors.white70,
+                        fontSize: 11,
+                        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                      ))),
+                ]),
+              ),
+            );
+          },
+        )),
+      ]),
+    );
   }
 
   /// v6.9.47 — Panneau vertical des bouquets (mode wide, façon TiviMate).
