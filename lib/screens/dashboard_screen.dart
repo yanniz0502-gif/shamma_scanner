@@ -1528,8 +1528,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           Row(children: [
             Icon(Icons.analytics_outlined, color: verdictColor, size: 20),
             const SizedBox(width: 8),
-            const Text('Diagnostic du scan',
-                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            Text(t('dash_scan_diag_title'),
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
             const Spacer(),
             IconButton(icon: const Icon(Icons.close, color: Colors.white54), onPressed: () => Navigator.pop(c)),
           ]),
@@ -1552,8 +1552,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           Text(explanation,
               style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4)),
           const SizedBox(height: 14),
-          const Text('DERNIERS 100 ESSAIS',
-              style: TextStyle(color: Colors.cyanAccent, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
+          Text(t('dash_last_tries'),
+              style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
           const SizedBox(height: 6),
           // Barres par code
           if (total == 0)
@@ -2494,14 +2494,16 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
       child: Column(children: [
         // HERO : grand chiffre HITS, c'est ce qui compte
-        Text('HITS TROUVÉS',
+        Text(t('dash_hits_found'),
             style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w500)),
         const SizedBox(height: 2),
         Text('$_hits',
             style: TextStyle(color: kResult, fontSize: 48, fontFamily: 'monospace',
                 height: 1.0, fontWeight: FontWeight.w500)),
         const SizedBox(height: 2),
-        Text('sur $_total testés  ·  taux ${_hitRate.toStringAsFixed(1)}%',
+        Text(t('dash_tested_suffix')
+                .replaceAll('%1\$s', '$_total')
+                .replaceAll('%2\$s', _hitRate.toStringAsFixed(1)),
             style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 11)),
         const SizedBox(height: 14),
 
@@ -2511,9 +2513,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
           child: Column(children: [
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text('PROGRESSION',
+              Text(t('dash_progression'),
                   style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
-              Text('$_percent%  ·  ETA $_etaStr',
+              Text('$_percent%  ·  ${t('dash_eta')} $_etaStr',
                   style: TextStyle(color: kWarn, fontSize: 11, fontFamily: 'monospace')),
             ]),
             const SizedBox(height: 6),
@@ -2533,9 +2535,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         Row(children: [
           Expanded(child: _buildCompactStat('$_cpm', 'CPM', kInfo, kBgInner)),
           const SizedBox(width: 6),
-          Expanded(child: _buildCompactStat('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', kWarn, kBgInner)),
+          Expanded(child: _buildCompactStat('${(_cpm / 60).toStringAsFixed(1)}/s', t('dash_speed'), kWarn, kBgInner)),
           const SizedBox(width: 6),
-          Expanded(child: _buildCompactStat(_fmtDuration(_elapsed), 'DURÉE', const Color(0xFFA0A0B0), kBgInner)),
+          Expanded(child: _buildCompactStat(_fmtDuration(_elapsed), t('dash_duration'), const Color(0xFFA0A0B0), kBgInner)),
         ]),
 
         // Sparkline optionnelle, discrète
@@ -2587,7 +2589,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // En-tête : titre + compteur threads
         Row(children: [
-          Text('${widget.threads} BOTS ACTIFS',
+          Text(t('dash_bots_active').replaceAll('%1\$s', '${widget.threads}'),
               style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
           const Spacer(),
           Text('$_tested / $_total',
@@ -2597,13 +2599,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
         // Chips résultats : hits / fails / erreurs / expirés
         Row(children: [
-          Expanded(child: _resultChip('$_hits', 'hits', kResult, kBgInner)),
+          Expanded(child: _resultChip('$_hits', t('dash_hits_lbl'), kResult, kBgInner)),
           const SizedBox(width: 4),
-          Expanded(child: _resultChip('$_invalid', 'fails', kBad, kBgInner)),
+          Expanded(child: _resultChip('$_invalid', t('dash_fails_lbl'), kBad, kBgInner)),
           const SizedBox(width: 4),
-          Expanded(child: _resultChip('$_errors', 'err.', kWarn, kBgInner)),
+          Expanded(child: _resultChip('$_errors', t('dash_err_lbl'), kWarn, kBgInner)),
           const SizedBox(width: 4),
-          Expanded(child: _resultChip('$_expired', 'exp.', const Color(0xFFBFA060), kBgInner)),
+          Expanded(child: _resultChip('$_expired', t('dash_exp_lbl'), const Color(0xFFBFA060), kBgInner)),
         ]),
         const SizedBox(height: 12),
 
@@ -2709,27 +2711,27 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // En-tête
         Row(children: [
-          Text('POOL PROXYS',
+          Text(t('dash_pool_proxys'),
               style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
           const Spacer(),
-          Text('${pm.total} total  ·  ${_formatBytes(_scanner.totalBytesDownloaded)}',
+          Text('${pm.total} ${t('dash_total_lbl')}  ·  ${_formatBytes(_scanner.totalBytesDownloaded)}',
               style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 10, fontFamily: 'monospace')),
         ]),
         const SizedBox(height: 10),
 
         // Chips compacts : actifs / morts / bannis / usés
         Row(children: [
-          Expanded(child: _resultChip('${pm.activeCount}', 'actifs', kResult, kBgInner)),
+          Expanded(child: _resultChip('${pm.activeCount}', t('dash_active_lbl'), kResult, kBgInner)),
           if (pm.deadCount > 0) ...[
             const SizedBox(width: 4),
-            Expanded(child: _resultChip('${pm.deadCount}', 'morts', kBad, kBgInner)),
+            Expanded(child: _resultChip('${pm.deadCount}', t('dash_dead_lbl'), kBad, kBgInner)),
           ],
           if (pm.blacklistedCount > 0) ...[
             const SizedBox(width: 4),
-            Expanded(child: _resultChip('${pm.blacklistedCount}', 'bannis', kWarn, kBgInner)),
+            Expanded(child: _resultChip('${pm.blacklistedCount}', t('dash_banned_lbl'), kWarn, kBgInner)),
           ],
           const SizedBox(width: 4),
-          Expanded(child: _resultChip('${pm.usedCount}', 'usés', kInfo, kBgInner)),
+          Expanded(child: _resultChip('${pm.usedCount}', t('dash_used_lbl'), kInfo, kBgInner)),
         ]),
 
         // Proxy en cours d'utilisation
@@ -3254,7 +3256,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       else if (httpStatus >= 400 && httpStatus < 500) statusColor = const Color(0xFFFFB86B);
       else if (httpStatus >= 500) statusColor = const Color(0xFFFF5F5F);
     }
-    final modeLabel = widget.useProxies ? 'PROXY' : 'DIRECT';
+    final modeLabel = widget.useProxies ? t('dash_proxy_mode') : t('dash_direct');
     final modeColor = widget.useProxies ? const Color(0xFFBFA060) : kInfo;
 
     return Container(
@@ -3267,7 +3269,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // En-tête : titre + chip type + latence
         Row(children: [
-          Text('CIBLE',
+          Text(t('dash_target'),
               style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
           const Spacer(),
           Container(
@@ -3339,7 +3341,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             ),
           const Spacer(),
           if (widget.comboFileName != null)
-            Flexible(child: Text('${widget.combos.length} MACs',
+            Flexible(child: Text(t('dash_macs_count').replaceAll('%1\$s', '${widget.combos.length}'),
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: kMuted, fontSize: 9, fontFamily: 'monospace'))),
         ]),
@@ -3357,7 +3359,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             if (_isScanning) ...[
               Container(width: 6, height: 6, decoration: BoxDecoration(color: kResult, shape: BoxShape.circle)),
               const SizedBox(width: 4),
-              Text('SCAN',
+              Text(t('dash_scan_lbl'),
                   style: TextStyle(color: kResult, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
             ],
           ]),
@@ -3384,7 +3386,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 ),
               );
             },
-            child: Text('Détails serveur  ›',
+            child: Text(t('dash_server_details'),
                 style: TextStyle(color: kInfo, fontSize: 10, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
           ),
         ),
