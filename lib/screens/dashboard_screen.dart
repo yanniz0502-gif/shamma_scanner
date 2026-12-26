@@ -555,6 +555,11 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     // (proxys lents, serveurs qui rate-limit, 429 fréquents) : ne pas afficher
     // la bannière « IP grillée » qui s'affichait systématiquement à tort.
     if (widget.isExtreme && widget.useProxies) return;
+    // v6.9.51 — En Xtream login:pass, un « FAIL » est une réponse HTTP normale
+    // (user/pass invalide → auth:0) qui ne révèle AUCUN ban. 99.99 % des
+    // essais sont des FAIL par design, donc le compteur se remplit en 20
+    // combos quelle que soit la santé du pool. Ne pas déclencher la bannière.
+    if (widget.serverType == 'xtream') return;
     _vpnEarlyWindow++;
     final c = code.toUpperCase();
     final positive = isHit || c.startsWith('200') || c.startsWith('404') || c.startsWith('512');
