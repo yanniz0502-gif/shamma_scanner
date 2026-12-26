@@ -2426,7 +2426,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   child: Padding(
                     padding: EdgeInsets.all(hPad),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      _buildServerInfoPanel(),
+                      _buildServerInfoCompact(),
                       const SizedBox(height: 8),
                       Expanded(child: _buildHitsSection(expand: true)),
                     ]),
@@ -2445,7 +2445,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               children: [
                 ...banners,
                 const SizedBox(height: 10),
-                _buildServerInfoPanel(),
+                _buildServerInfoCompact(),
                 const SizedBox(height: 10),
                 _buildStatsStrip(),
                 const SizedBox(height: 8),
@@ -2467,175 +2467,215 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   }
 
   // ── Stats strip ────────────────────────────────────────────────────────────
+  /// v6.9.54 — Refonte COCKPIT PRO : HITS en hero (grand chiffre vert),
+  /// progression propre avec ETA, 3 stats CPM/vitesse/durée en grille
+  /// compacte. Palette réduite à 3 rôles (vert = résultats, cyan = infos,
+  /// amber = highlights). Plus de 6 couleurs criardes qui se battent.
   Widget _buildStatsStrip() {
+    const kBg = Color(0xFF0C0C1A);
+    const kBgInner = Color(0xFF11111C);
+    const kMuted = Color(0xFF6A6A7A);
+    const kResult = Color(0xFF7DFFB2);
+    const kInfo = Color(0xFF00E5FF);
+    const kWarn = Color(0xFFFFB86B);
+
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF0C0C1A),
+        color: kBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 8, offset: const Offset(0, 2))],
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
       ),
+      padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
       child: Column(children: [
-        IntrinsicHeight(
-          child: Row(children: [
-            Expanded(child: _buildStatCell('$_percent%', '$_tested / $_total', Colors.cyanAccent)),
-            VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
-            Expanded(child: _buildStatCell('$_cpm', 'CPM', Colors.purpleAccent)),
-            VerticalDivider(color: Colors.white.withValues(alpha: 0.1), width: 1, thickness: 1, indent: 10, endIndent: 10),
-            Expanded(child: _buildStatCell('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', Colors.orangeAccent)),
+        // HERO : grand chiffre HITS, c'est ce qui compte
+        Text('HITS TROUVÉS',
+            style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w500)),
+        const SizedBox(height: 2),
+        Text('$_hits',
+            style: TextStyle(color: kResult, fontSize: 48, fontFamily: 'monospace',
+                height: 1.0, fontWeight: FontWeight.w500)),
+        const SizedBox(height: 2),
+        Text('sur $_total testés  ·  taux ${_hitRate.toStringAsFixed(1)}%',
+            style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 11)),
+        const SizedBox(height: 14),
+
+        // Progression + ETA
+        Container(
+          decoration: BoxDecoration(color: kBgInner, borderRadius: BorderRadius.circular(8)),
+          padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+          child: Column(children: [
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text('PROGRESSION',
+                  style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
+              Text('$_percent%  ·  ETA $_etaStr',
+                  style: TextStyle(color: kWarn, fontSize: 11, fontFamily: 'monospace')),
+            ]),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: _progress.clamp(0.0, 1.0), minHeight: 4,
+                backgroundColor: Colors.white.withValues(alpha: 0.05),
+                color: kInfo,
+              ),
+            ),
           ]),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-          child: LayoutBuilder(builder: (_, bc) {
-            final w = bc.maxWidth * _progress.clamp(0.0, 1.0);
-            return Stack(children: [
-              Container(height: 4, decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(2))),
-              AnimatedBuilder(
-                animation: _pulseAnim,
-                builder: (_, __) => AnimatedContainer(
-                  duration: const Duration(milliseconds: 400),
-                  curve: Curves.easeOut,
-                  height: 4, width: w,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(2),
-                    gradient: LinearGradient(colors: [
-                      Colors.cyanAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
-                      Colors.purpleAccent.withValues(alpha: 0.7 + 0.3 * _pulseAnim.value),
-                    ]),
-                    boxShadow: _isScanning ? [BoxShadow(color: Colors.cyanAccent.withValues(alpha: 0.35 * _pulseAnim.value), blurRadius: 6)] : null,
-                  ),
-                ),
-              ),
-            ]);
-          }),
-        ),
-        if (_cpmHistory.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
-            child: Row(children: [
-              SizedBox(
-                width: 80, height: 28,
-                child: _CpmSparkline(history: _cpmHistory.length > 10
-                    ? _cpmHistory.sublist(_cpmHistory.length - 10)
-                    : List.from(_cpmHistory)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  _liveStatMini('$_hits', 'HITS', Colors.greenAccent),
-                  _liveStatMini('${_hitRate.toStringAsFixed(1)}%', 'TAUX', Colors.amberAccent),
-                  _liveStatMini(_fmtDuration(_elapsed), 'DURÉE', Colors.cyanAccent),
-                ],
-              )),
-            ]),
+        const SizedBox(height: 8),
+
+        // 3 stats compactes en grille
+        Row(children: [
+          Expanded(child: _buildCompactStat('$_cpm', 'CPM', kInfo, kBgInner)),
+          const SizedBox(width: 6),
+          Expanded(child: _buildCompactStat('${(_cpm / 60).toStringAsFixed(1)}/s', 'VITESSE', kWarn, kBgInner)),
+          const SizedBox(width: 6),
+          Expanded(child: _buildCompactStat(_fmtDuration(_elapsed), 'DURÉE', const Color(0xFFA0A0B0), kBgInner)),
+        ]),
+
+        // Sparkline optionnelle, discrète
+        if (_cpmHistory.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 24,
+            child: _CpmSparkline(history: _cpmHistory.length > 20
+                ? _cpmHistory.sublist(_cpmHistory.length - 20)
+                : List.from(_cpmHistory)),
           ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _buildCompactStat(String value, String label, Color color, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Column(children: [
+        Text(value, style: TextStyle(color: color, fontSize: 15, fontFamily: 'monospace', fontWeight: FontWeight.w500)),
+        const SizedBox(height: 2),
+        Text(label, style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 9, letterSpacing: 0.8)),
       ]),
     );
   }
 
   // ── Bots panel ─────────────────────────────────────────────────────────────
+  /// v6.9.54 — Refonte COCKPIT PRO : les bots passent d'une grille de pastilles
+  /// 56×34 à des barres horizontales fines sur une seule ligne, résultats
+  /// (hits/fails/erreurs/expirés) en chips compacts, palette unifiée.
   Widget _buildBotsPanel() {
+    const kBg = Color(0xFF0C0C1A);
+    const kBgInner = Color(0xFF11111C);
+    const kMuted = Color(0xFF6A6A7A);
+    const kInfo = Color(0xFF00E5FF);
+    const kResult = Color(0xFF7DFFB2);
+    const kWarn = Color(0xFFFFB86B);
+    const kBad = Color(0xFFFF5F5F);
+
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF080814), Color(0xFF0D0D1E)]),
+        color: kBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.2)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // En-tête : titre + compteur threads
         Row(children: [
-          const Icon(Icons.bolt, color: Colors.yellowAccent, size: 12),
-          const SizedBox(width: 4),
-          const Text('BOTS', style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
+          Text('${widget.threads} BOTS ACTIFS',
+              style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
           const Spacer(),
-          Text('${widget.threads} threads', style: const TextStyle(color: Colors.white24, fontSize: 9)),
+          Text('$_tested / $_total',
+              style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 10, fontFamily: 'monospace')),
         ]),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
+
+        // Chips résultats : hits / fails / erreurs / expirés
         Row(children: [
-          Text('$_tested/$_total', style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 6),
-          Text('$_percent%', style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 6),
-          Text('ETA $_etaStr', style: const TextStyle(color: Colors.white38, fontSize: 10)),
+          Expanded(child: _resultChip('$_hits', 'hits', kResult, kBgInner)),
+          const SizedBox(width: 4),
+          Expanded(child: _resultChip('$_invalid', 'fails', kBad, kBgInner)),
+          const SizedBox(width: 4),
+          Expanded(child: _resultChip('$_errors', 'err.', kWarn, kBgInner)),
+          const SizedBox(width: 4),
+          Expanded(child: _resultChip('$_expired', 'exp.', const Color(0xFFBFA060), kBgInner)),
         ]),
-        const SizedBox(height: 4),
-        ClipRRect(borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: _progress, minHeight: 5, backgroundColor: Colors.grey[900], color: Colors.cyan)),
-        const SizedBox(height: 4),
-        Row(children: [
-          Text('✓$_hits', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 8),
-          Text('✗$_invalid', style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 8),
-          Text('⚡$_errors', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 8),
-          Text('⌛$_expired', style: const TextStyle(color: Colors.amber, fontSize: 10, fontWeight: FontWeight.bold)),
-        ]),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          children: _botSlots.asMap().entries.map((e) {
-            final i = e.key;
-            final bot = e.value;
-            final status = bot['status'] as String;
-            final code = (bot['code'] ?? '') as String;
-            final started = bot['started'] as DateTime;
-            final ms = DateTime.now().difference(started).inMilliseconds;
-            final botElapsed = ms < 1000 ? '${ms}ms' : '${(ms / 1000).toStringAsFixed(1)}s';
-            Color col;
-            String label;
-            if (status == 'HIT') { col = Colors.greenAccent; label = '✓'; }
-            else if (status == 'SCAN') {
-              final secs = ms / 1000.0;
-              final limit = _macTimeout.inSeconds.toDouble();
-              if (secs >= limit * 0.75) col = Colors.orangeAccent;
-              else if (secs >= limit * 0.5) col = Colors.yellowAccent;
-              else col = Colors.cyanAccent;
-              label = botElapsed;
-            }
-            else if (code == 'T/O') { col = Colors.orangeAccent; label = 'T/O'; }
-            else if (code == 'FAIL' || code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') { col = Colors.redAccent; label = '✗'; }
-            else if (code == 'EXPIRED') { col = Colors.orange; label = '⌛'; }
-            else if (status == 'DONE') { col = Colors.white30; label = botElapsed; }
-            else { col = Colors.white12; label = '—'; }
-            final List<Color> gradColors;
-            if (status == 'HIT') {
-              gradColors = [const Color(0xFF002810), const Color(0xFF004A1A)];
-            } else if (status == 'SCAN') {
-              final secs = ms / 1000.0;
-              final limit = _macTimeout.inSeconds.toDouble();
-              if (secs >= limit * 0.75) gradColors = [const Color(0xFF1A0800), const Color(0xFF2A1000)];
-              else if (secs >= limit * 0.5) gradColors = [const Color(0xFF1A1200), const Color(0xFF2A1E00)];
-              else gradColors = [const Color(0xFF001820), const Color(0xFF002A30)];
-            } else if (code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') {
-              gradColors = [const Color(0xFF1A0000), const Color(0xFF2A0808)];
-            } else {
-              gradColors = [const Color(0xFF0A0A0A), const Color(0xFF121212)];
-            }
-            return Tooltip(
-              message: '${bot['combo'] ?? ''} ${code.isNotEmpty ? "[$code]" : ""}',
-              preferBelow: true,
-              child: Container(
-                width: 56, height: 34,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: gradColors),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: col.withValues(alpha: 0.5), width: 0.8),
-                  boxShadow: status == 'HIT' || (code == 'BAN_IP' || code == 'BAN_MAC')
-                      ? [BoxShadow(color: col.withValues(alpha: 0.2), blurRadius: 4)]
-                      : null,
-                ),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Text('#${i + 1}', style: TextStyle(color: col.withValues(alpha: 0.5), fontSize: 7, height: 1.1)),
-                  Text(label, style: TextStyle(color: col, fontSize: 9, fontWeight: FontWeight.bold, height: 1.1), overflow: TextOverflow.ellipsis),
-                ]),
-              ),
-            );
-          }).toList(),
-        ),
+        const SizedBox(height: 12),
+
+        // Grille de bots en barres fines (une ligne scrollable si beaucoup)
+        _buildBotsBars(kInfo, kResult, kWarn, kBad, kBgInner),
       ]),
+    );
+  }
+
+  /// v6.9.54 — Chip résultat compact : valeur en gras + label minuscule.
+  Widget _resultChip(String value, String label, Color color, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+        border: Border(left: BorderSide(color: color, width: 2)),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(value, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w500, fontFamily: 'monospace')),
+        Text(label, style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 9)),
+      ]),
+    );
+  }
+
+  /// v6.9.54 — Bots en barres horizontales fines, compact, scrollable.
+  Widget _buildBotsBars(Color kInfo, Color kResult, Color kWarn, Color kBad, Color kBgInner) {
+    if (_botSlots.isEmpty) return const SizedBox.shrink();
+    // Jusqu'à 10 bots par ligne pour rester lisible ; au-delà, wrap.
+    return Wrap(
+      spacing: 4, runSpacing: 4,
+      children: _botSlots.asMap().entries.map((e) {
+        final i = e.key;
+        final bot = e.value;
+        final status = bot['status'] as String;
+        final code = (bot['code'] ?? '') as String;
+        final started = bot['started'] as DateTime;
+        final ms = DateTime.now().difference(started).inMilliseconds;
+        final botElapsed = ms < 1000 ? '${ms}ms' : '${(ms / 1000).toStringAsFixed(1)}s';
+
+        Color col; String label;
+        if (status == 'HIT') { col = kResult; label = '✓'; }
+        else if (status == 'SCAN') {
+          final secs = ms / 1000.0;
+          final limit = _macTimeout.inSeconds.toDouble();
+          if (secs >= limit * 0.75) col = kWarn;
+          else if (secs >= limit * 0.5) col = kWarn;
+          else col = kInfo;
+          label = botElapsed;
+        }
+        else if (code == 'T/O') { col = kWarn; label = 'T/O'; }
+        else if (code == 'FAIL' || code == 'BAN_IP' || code == 'BAN_MAC' || code == 'BAN') { col = kBad; label = '✗'; }
+        else if (code == 'EXPIRED') { col = const Color(0xFFBFA060); label = '⌛'; }
+        else if (status == 'DONE') { col = const Color(0xFF6A6A7A); label = botElapsed; }
+        else { col = Colors.white12; label = '—'; }
+
+        // Largeur : 4 par ligne sur mobile étroit = ~72px, 5 sur plus large
+        return Tooltip(
+          message: '${bot['combo'] ?? ''} ${code.isNotEmpty ? "[$code]" : ""}',
+          preferBelow: true,
+          child: Container(
+            width: 62, height: 30,
+            decoration: BoxDecoration(
+              color: kBgInner,
+              borderRadius: BorderRadius.circular(6),
+              border: Border(left: BorderSide(color: col, width: 2.5)),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text('#${i + 1}',
+                  style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 9, fontFamily: 'monospace')),
+              Flexible(child: Text(label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: col, fontSize: 10, fontWeight: FontWeight.w500, fontFamily: 'monospace'))),
+            ]),
+          ),
+        );
+      }).toList(),
     );
   }
 
@@ -3119,6 +3159,112 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       ),
     );
     return res ?? false;
+  }
+
+  /// v6.9.54 — Version COMPACTE du panneau Info Serveur pour le COCKPIT PRO :
+  /// 3 lignes essentielles (URL + type + pays/latence) au lieu de 20 champs
+  /// empilés. Un bouton « Détails » ouvre l'ancien panneau complet en
+  /// bottom-sheet pour qui veut tout voir.
+  Widget _buildServerInfoCompact() {
+    const kBg = Color(0xFF0C0C1A);
+    const kBgInner = Color(0xFF11111C);
+    const kMuted = Color(0xFF6A6A7A);
+    const kInfo = Color(0xFF00E5FF);
+    const kResult = Color(0xFF7DFFB2);
+
+    final si = _serverInfo;
+    final typeLabel = widget.serverType.toUpperCase();
+    final latencyMs = si?.latencyMs ?? 0;
+    final country = si?.country ?? '';
+    final city = si?.city ?? '';
+    final cc = si?.countryCode ?? '';
+    final flag = cc.isEmpty ? '🌐' : ServerInfoService.flagEmoji(cc);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: kBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // En-tête : titre + chip type + latence
+        Row(children: [
+          Text('CIBLE',
+              style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: kInfo.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: kInfo.withValues(alpha: 0.3), width: 0.5),
+            ),
+            child: Text('$typeLabel${latencyMs > 0 ? '  ·  ${latencyMs}ms' : ''}',
+                style: TextStyle(color: kInfo, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
+          ),
+        ]),
+        const SizedBox(height: 8),
+
+        // URL serveur
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(color: kBgInner, borderRadius: BorderRadius.circular(6)),
+          child: Row(children: [
+            Icon(Icons.dns_outlined, color: kMuted, size: 12),
+            const SizedBox(width: 6),
+            Expanded(child: Text(widget.server,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFFD0D0D8), fontSize: 11, fontFamily: 'monospace'))),
+          ]),
+        ),
+
+        // Localisation + statut scan
+        if (country.isNotEmpty || city.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Row(children: [
+            Text(flag, style: const TextStyle(fontSize: 12)),
+            const SizedBox(width: 6),
+            Expanded(child: Text(
+              [country, city].where((s) => s.isNotEmpty).join('  ·  '),
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 10))),
+            if (_isScanning) ...[
+              Container(width: 6, height: 6, decoration: BoxDecoration(color: kResult, shape: BoxShape.circle)),
+              const SizedBox(width: 4),
+              Text('SCAN',
+                  style: TextStyle(color: kResult, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
+            ],
+          ]),
+        ],
+
+        // Bouton "Détails" (ouvre l'ancien panneau complet)
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: InkWell(
+            onTap: () {
+              showModalBottomSheet(
+                context: context,
+                backgroundColor: const Color(0xFF0A0A14),
+                isScrollControlled: true,
+                shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+                builder: (_) => DraggableScrollableSheet(
+                  expand: false, initialChildSize: 0.75, minChildSize: 0.4, maxChildSize: 0.95,
+                  builder: (_, sc) => SingleChildScrollView(
+                    controller: sc,
+                    padding: const EdgeInsets.all(12),
+                    child: _buildServerInfoPanel(),
+                  ),
+                ),
+              );
+            },
+            child: Text('Détails serveur  ›',
+                style: TextStyle(color: kInfo, fontSize: 10, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
+          ),
+        ),
+      ]),
+    );
   }
 
   Widget _buildServerInfoPanel() {
