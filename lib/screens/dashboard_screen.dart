@@ -2680,51 +2680,66 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   }
 
   // ── Panneau PROXYS ─────────────────────────────────────────────────────────
+  /// v6.9.56 — Refonte COCKPIT PRO du panneau PROXYS : même esthétique que
+  /// les 3 autres sections (fond unifié, palette 3 rôles, chips compacts).
   Widget _buildProxiesPanel() {
+    const kBg = Color(0xFF0C0C1A);
+    const kBgInner = Color(0xFF11111C);
+    const kMuted = Color(0xFF6A6A7A);
+    const kInfo = Color(0xFF00E5FF);
+    const kResult = Color(0xFF7DFFB2);
+    const kWarn = Color(0xFFFFB86B);
+    const kBad = Color(0xFFFF5F5F);
     final pm = widget.proxyManager;
     final last = pm.lastUsed;
+
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF080814), Color(0xFF0D0D1E)]),
+        color: kBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.blueAccent.withValues(alpha: 0.2)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // En-tête
         Row(children: [
-          const Icon(Icons.vpn_lock, color: Colors.blueAccent, size: 12),
-          const SizedBox(width: 4),
-          Text(t('dash_proxies'), style: const TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
+          Text('POOL PROXYS',
+              style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
           const Spacer(),
-          Text('${pm.total} total', style: const TextStyle(color: Colors.white24, fontSize: 9)),
+          Text('${pm.total} total  ·  ${_formatBytes(_scanner.totalBytesDownloaded)}',
+              style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 10, fontFamily: 'monospace')),
         ]),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
+
+        // Chips compacts : actifs / morts / bannis / usés
         Row(children: [
-          Text('✅ ${pm.activeCount} actifs', style: const TextStyle(color: Colors.greenAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 10),
+          Expanded(child: _resultChip('${pm.activeCount}', 'actifs', kResult, kBgInner)),
           if (pm.deadCount > 0) ...[
-            Text('💀 ${pm.deadCount} morts', style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-            const SizedBox(width: 10),
+            const SizedBox(width: 4),
+            Expanded(child: _resultChip('${pm.deadCount}', 'morts', kBad, kBgInner)),
           ],
           if (pm.blacklistedCount > 0) ...[
-            Text('🚫 ${pm.blacklistedCount} bannis', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10, fontWeight: FontWeight.bold)),
-            const SizedBox(width: 10),
+            const SizedBox(width: 4),
+            Expanded(child: _resultChip('${pm.blacklistedCount}', 'bannis', kWarn, kBgInner)),
           ],
-          Text(_formatBytes(_scanner.totalBytesDownloaded), style: const TextStyle(color: Colors.white38, fontSize: 10)),
+          const SizedBox(width: 4),
+          Expanded(child: _resultChip('${pm.usedCount}', 'usés', kInfo, kBgInner)),
         ]),
+
+        // Proxy en cours d'utilisation
         if (last != null) ...[
-          const SizedBox(height: 6),
-          Row(children: [
-            const Icon(Icons.swap_horiz, size: 11, color: Colors.blueAccent),
-            const SizedBox(width: 5),
-            Expanded(child: Text(
-              last,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Color(0xFF5BC4F5)),
-              overflow: TextOverflow.ellipsis,
-            )),
-            const SizedBox(width: 8),
-            Text('↻ ${pm.usedCount}', style: const TextStyle(fontSize: 10, color: Colors.blueGrey, fontFamily: 'monospace')),
-          ]),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(color: kBgInner, borderRadius: BorderRadius.circular(6)),
+            child: Row(children: [
+              Icon(Icons.swap_horiz, color: kMuted, size: 12),
+              const SizedBox(width: 6),
+              Expanded(child: Text(last,
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFFD0D0D8), fontSize: 11, fontFamily: 'monospace'))),
+            ]),
+          ),
         ],
       ]),
     );
