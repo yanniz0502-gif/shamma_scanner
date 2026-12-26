@@ -2113,10 +2113,18 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 child: Row(children: [
                   const Icon(Icons.vpn_lock, color: Colors.yellowAccent, size: 18),
                   const SizedBox(width: 8),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'IP / proxy grillé — change de VPN ou de pool de proxys, sinon le scan ne donnera rien.',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                      // v6.9.41 — message précis selon le contexte : si on
+                      // tape sans proxy (direct ou extrême), seul le VPN/4G
+                      // peut aider ; avec proxys on suggère d'en charger
+                      // d'autres. L'ancien message « change de pool de
+                      // proxys » était trompeur quand les proxys n'étaient
+                      // pas utilisés (mode extrême avant v6.9.41).
+                      widget.useProxies
+                          ? 'IP ou proxys grillés — charge une nouvelle pool ou change de VPN, sinon le scan ne donnera rien.'
+                          : 'IP grillée — tu scannes sans proxy. Charge une pool de proxys ou change de VPN/4G pour continuer.',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                   ),
                   IconButton(

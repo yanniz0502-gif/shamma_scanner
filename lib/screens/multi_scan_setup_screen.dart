@@ -176,7 +176,12 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
         aiManager: widget.aiManager,
         telegram: widget.telegram,
         proxyManager: widget.proxyManager,
-        useProxies: _useProxies && !_extremeMode,
+        // v6.9.41 — Mode extrême compatible avec les proxys : si la pool est
+        // chargée et que l'utilisateur veut les utiliser, on respecte son choix
+        // (avant on forçait useProxies=false en extrême, ce qui tapait 500
+        // threads depuis l'IP réelle et la grillait en quelques secondes puis
+        // affichait une bannière trompeuse « change de pool de proxys »).
+        useProxies: _useProxies,
         scannerName: widget.scannerName,
         isExtreme: _extremeMode,
       ),
@@ -399,9 +404,9 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(t('ms_use_proxies'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              value: _useProxies && !_extremeMode,
+              value: _useProxies,
               activeColor: Theme.of(context).colorScheme.primary,
-              onChanged: _extremeMode ? null : (v) => setState(() => _useProxies = v),
+              onChanged: (v) => setState(() => _useProxies = v),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
