@@ -1763,32 +1763,126 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? [...rawItems.where((c) => _favorites.contains(c['name']?.toString() ?? '')),
            ...rawItems.where((c) => !_favorites.contains(c['name']?.toString() ?? ''))]
         : rawItems;
-    return Column(children: [
-      // Barre catégories + recherche + tri + favoris en tête
-      Row(children: [
-        Expanded(child: cats.isNotEmpty
-          ? _catBar(cats, _isMag ? _liveCatSel : _liveCatSel, (id, name) {
-              if (_isMag) setState(() => _liveCatSel = name);
-              else { setState(() => _liveCatSel = id); _loadXtreamItems(0, id); }
-            })
-          : const SizedBox.shrink()),
-        _sortButton(_liveSort, (v) => setState(() => _liveSort = v)),
-        if (_favorites.isNotEmpty)
-          Tooltip(
-            message: _favFirst ? t('pl_order_normal') : t('pl_favs_first'),
-            child: IconButton(
-              icon: Icon(Icons.star_half_rounded,
-                  color: _favFirst ? Colors.amber : Colors.white38, size: 20),
-              onPressed: () => setState(() => _favFirst = !_favFirst),
+
+    // v6.9.47 — Layout 2 colonnes « bouquet | chaînes » façon TiviMate
+    // dès que l'écran est assez large (≥ 700 px). Le panneau bouquets à
+    // gauche est une liste verticale, la liste chaînes prend tout le reste.
+    // Sur mobile portrait, on garde l'ancien layout horizontal au-dessus.
+    final toolsRow = Row(children: [
+      _sortButton(_liveSort, (v) => setState(() => _liveSort = v)),
+      if (_favorites.isNotEmpty)
+        Tooltip(
+          message: _favFirst ? t('pl_order_normal') : t('pl_favs_first'),
+          child: IconButton(
+            icon: Icon(Icons.star_half_rounded,
+                color: _favFirst ? Colors.amber : Colors.white38, size: 20),
+            onPressed: () => setState(() => _favFirst = !_favFirst),
+          ),
+        ),
+    ]);
+
+    final channelList = _loadingItems
+        ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
+        : _buildChannelListView(items);
+
+    return LayoutBuilder(builder: (ctx, c) {
+      final wide = c.maxWidth >= 700 && cats.isNotEmpty;
+      if (wide) {
+        return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // Colonne bouquets à gauche (~200 px)
+          SizedBox(
+            width: 200,
+            child: _buildBouquetsPanel(cats),
+          ),
+          Container(width: 0.8, color: Colors.white12),
+          // Panneau chaînes à droite
+          Expanded(child: Column(children: [
+            Row(children: [
+              Expanded(child: _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
+                  (v) => setState(() => _liveSearch = v))),
+              toolsRow,
+            ]),
+            Expanded(child: channelList),
+          ])),
+        ]);
+      }
+      // Narrow : layout historique (barre horizontale + chaînes dessous)
+      return Column(children: [
+        Row(children: [
+          Expanded(child: cats.isNotEmpty
+            ? _catBar(cats, _liveCatSel, (id, name) {
+                if (_isMag) setState(() => _liveCatSel = name);
+                else { setState(() => _liveCatSel = id); _loadXtreamItems(0, id); }
+              })
+            : const SizedBox.shrink()),
+          toolsRow,
+        ]),
+        _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
+            (v) => setState(() => _liveSearch = v)),
+        Expanded(child: channelList),
+      ]);
+    });
+  }
+
+  /// v6.9.47 — Panneau vertical des bouquets (mode wide, façon TiviMate).
+  /// Un item sélectionné est surligné en primary. « Tout » (null) en tête.
+  Widget _buildBouquetsPanel(List<Map> cats) {
+    final selId = _liveCatSel;
+    final bgSel = Theme.of(context).colorScheme.primary.withValues(alpha: 0.12);
+    final border = Theme.of(context).colorScheme.primary;
+    final rows = <Widget>[
+      _bouquetRow('Tout', null, null, selId == null, bgSel, border),
+      ...cats.map((cat) {
+        final id = cat['category_id']?.toString() ?? cat['id']?.toString();
+        final name = cat['category_name']?.toString() ?? cat['name']?.toString() ?? '?';
+        final key = _isMag ? name : (id ?? name);
+        final selected = selId == key;
+        return _bouquetRow(name, id, _isMag ? name : id, selected, bgSel, border);
+      }),
+    ];
+    return ListView(padding: const EdgeInsets.symmetric(vertical: 4), children: rows);
+  }
+
+  Widget _bouquetRow(String name, String? id, String? selKey, bool selected, Color bgSel, Color border) {
+    return InkWell(
+      onTap: () {
+        if (_isMag) setState(() => _liveCatSel = selKey);
+        else {
+          setState(() => _liveCatSel = selKey);
+          if (selKey != null) _loadXtreamItems(0, selKey);
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? bgSel : Colors.transparent,
+          border: Border(
+            left: BorderSide(
+              color: selected ? border : Colors.transparent,
+              width: 3,
             ),
           ),
-      ]),
-      _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
-          (v) => setState(() => _liveSearch = v)),
-      Expanded(
-        child: _loadingItems
-            ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
-            : ListView.builder(
+        ),
+        child: Row(children: [
+          Icon(selected ? Icons.folder_open : Icons.folder_outlined,
+              size: 14, color: selected ? border : Colors.white38),
+          const SizedBox(width: 8),
+          Expanded(child: Text(name,
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected ? Colors.white : Colors.white70,
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              ))),
+        ]),
+      ),
+    );
+  }
+
+  /// Helper — extrait la ListView des chaînes pour la réutiliser entre les
+  /// deux layouts (wide/narrow).
+  Widget _buildChannelListView(List<Map> items) {
+    return ListView.builder(
                 itemCount: items.length,
                 itemBuilder: (_, i) {
                   final item = items[i];
@@ -1871,9 +1965,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   );
                 },
-              ),
-      ),
-    ]);
+              );
   }
 
   // ── VOD TAB ────────────────────────────────────────────────────────────────
