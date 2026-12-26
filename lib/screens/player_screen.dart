@@ -293,6 +293,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     _liveSearchCtrl.dispose();
     _player.dispose();
     if (_fullscreen) _exitFullscreen();
+    // v6.9.50 — Restaure le mode d'affichage système par défaut en sortant du
+    // lecteur. Sans ça, l'app reste en edgeToEdge (hérité de _exitFullscreen)
+    // et les écrans suivants (ex : scan setup) voient leurs boutons bas passer
+    // sous la barre de navigation Android.
+    if (Platform.isAndroid || Platform.isIOS) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+          overlays: SystemUiOverlay.values);
+      SystemChrome.setPreferredOrientations([]);
+    }
     super.dispose();
   }
 
