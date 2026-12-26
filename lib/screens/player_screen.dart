@@ -1811,41 +1811,26 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
         : _buildChannelListView(items);
 
-    return LayoutBuilder(builder: (ctx, c) {
-      final wide = c.maxWidth >= 700 && cats.isNotEmpty;
-      // v6.9.48 — Colonne « serveurs » affichée seulement si écran très large
-      // (≥ 900 px) ET plusieurs comptes sauvegardés. Sinon, seule la colonne
-      // bouquets est présente (comme v6.9.47).
-      final showServerColumn = wide && c.maxWidth >= 900 && _savedAccounts.length >= 2;
-      if (wide) {
-        return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // Colonne « serveurs » (facultative, 160 px)
-          if (showServerColumn) ...[
-            SizedBox(
-              width: 160,
-              child: _buildServersPanel(),
-            ),
-            Container(width: 0.8, color: Colors.white12),
-          ],
-          // Colonne bouquets (~200 px)
-          SizedBox(
-            width: 200,
-            child: _buildBouquetsPanel(cats),
-          ),
-          Container(width: 0.8, color: Colors.white12),
-          // Panneau chaînes à droite
-          Expanded(child: Column(children: [
-            Row(children: [
-              Expanded(child: _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
-                  (v) => setState(() => _liveSearch = v))),
-              toolsRow,
-            ]),
-            Expanded(child: channelList),
-          ])),
-        ]);
-      }
-      // Narrow : layout historique (barre horizontale + chaînes dessous)
-      return Column(children: [
+    // v6.9.49 — Unifié via _wrapWithSideColumns.
+    return _wrapWithSideColumns(
+      cats: cats,
+      selCat: _liveCatSel,
+      onCatTap: (selKey) {
+        if (_isMag) setState(() => _liveCatSel = selKey);
+        else {
+          setState(() => _liveCatSel = selKey);
+          if (selKey != null) _loadXtreamItems(0, selKey);
+        }
+      },
+      wideContent: Column(children: [
+        Row(children: [
+          Expanded(child: _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
+              (v) => setState(() => _liveSearch = v))),
+          toolsRow,
+        ]),
+        Expanded(child: channelList),
+      ]),
+      narrow: Column(children: [
         Row(children: [
           Expanded(child: cats.isNotEmpty
             ? _catBar(cats, _liveCatSel, (id, name) {
@@ -1858,6 +1843,38 @@ class _PlayerScreenState extends State<PlayerScreen>
         _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
             (v) => setState(() => _liveSearch = v)),
         Expanded(child: channelList),
+      ]),
+    );
+  }
+
+  /// v6.9.49 — Helper : wrap un onglet (VOD/Séries) en layout 3 colonnes
+  /// SERVEURS | BOUQUETS | CONTENU quand l'écran est large. Si étroit,
+  /// retourne juste le `narrow`. Les paramètres :
+  ///  - `cats`        : liste des catégories de l'onglet
+  ///  - `selCat`      : clé de la cat sélectionnée (null = Tout)
+  ///  - `onCatTap`    : callback quand une cat est cliquée
+  ///  - `wideContent` : widget affiché à droite en mode wide (sans la barre
+  ///                     de cat, qui est désormais à gauche)
+  ///  - `narrow`      : widget rendu en mode étroit (mobile portrait)
+  Widget _wrapWithSideColumns({
+    required List<Map> cats,
+    required String? selCat,
+    required void Function(String?) onCatTap,
+    required Widget wideContent,
+    required Widget narrow,
+  }) {
+    return LayoutBuilder(builder: (ctx, c) {
+      final wide = c.maxWidth >= 700 && cats.isNotEmpty;
+      final showServerColumn = wide && c.maxWidth >= 900 && _savedAccounts.length >= 2;
+      if (!wide) return narrow;
+      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (showServerColumn) ...[
+          SizedBox(width: 160, child: _buildServersPanel()),
+          Container(width: 0.8, color: Colors.white12),
+        ],
+        SizedBox(width: 200, child: _buildBouquetsPanel(cats, selCat, onCatTap)),
+        Container(width: 0.8, color: Colors.white12),
+        Expanded(child: wideContent),
       ]);
     });
   }
@@ -1920,33 +1937,28 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   /// v6.9.47 — Panneau vertical des bouquets (mode wide, façon TiviMate).
-  /// Un item sélectionné est surligné en primary. « Tout » (null) en tête.
-  Widget _buildBouquetsPanel(List<Map> cats) {
-    final selId = _liveCatSel;
+  /// v6.9.49 — Généralisé avec un callback `onTap(selKey)` pour être réutilisé
+  /// dans Live / VOD / Séries. `selId` est la clé courante, `onTap` reçoit la
+  /// nouvelle clé (null = « Tout »).
+  Widget _buildBouquetsPanel(List<Map> cats, String? selId, void Function(String?) onTap) {
     final bgSel = Theme.of(context).colorScheme.primary.withValues(alpha: 0.12);
     final border = Theme.of(context).colorScheme.primary;
     final rows = <Widget>[
-      _bouquetRow('Tout', null, null, selId == null, bgSel, border),
+      _bouquetRow('Tout', null, selId == null, bgSel, border, onTap),
       ...cats.map((cat) {
         final id = cat['category_id']?.toString() ?? cat['id']?.toString();
         final name = cat['category_name']?.toString() ?? cat['name']?.toString() ?? '?';
         final key = _isMag ? name : (id ?? name);
         final selected = selId == key;
-        return _bouquetRow(name, id, _isMag ? name : id, selected, bgSel, border);
+        return _bouquetRow(name, _isMag ? name : id, selected, bgSel, border, onTap);
       }),
     ];
     return ListView(padding: const EdgeInsets.symmetric(vertical: 4), children: rows);
   }
 
-  Widget _bouquetRow(String name, String? id, String? selKey, bool selected, Color bgSel, Color border) {
+  Widget _bouquetRow(String name, String? selKey, bool selected, Color bgSel, Color border, void Function(String?) onTap) {
     return InkWell(
-      onTap: () {
-        if (_isMag) setState(() => _liveCatSel = selKey);
-        else {
-          setState(() => _liveCatSel = selKey);
-          if (selKey != null) _loadXtreamItems(0, selKey);
-        }
-      },
+      onTap: () => onTap(selKey),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
         decoration: BoxDecoration(
@@ -2067,19 +2079,39 @@ class _PlayerScreenState extends State<PlayerScreen>
   Widget _buildVodTab() {
     // v6.9.45 — Tri appliqué sur le résultat filtré
     final items = _sortedBy(_isMag ? _filteredVodMag : _filteredVodXtream, _vodSort);
-    return Column(children: [
-      Row(children: [
-        Expanded(child: _searchBar('Rechercher dans les films...', _vodSearchCtrl,
-            (v) => setState(() => _vodSearch = v))),
-        _sortButton(_vodSort, (v) => setState(() => _vodSort = v)),
+    // v6.9.49 — Contenu central (barre recherche + liste), partagé wide/narrow
+    final searchRow = Row(children: [
+      Expanded(child: _searchBar('Rechercher dans les films...', _vodSearchCtrl,
+          (v) => setState(() => _vodSearch = v))),
+      _sortButton(_vodSort, (v) => setState(() => _vodSort = v)),
+    ]);
+    final listWidget = _buildVodList(items);
+    return _wrapWithSideColumns(
+      cats: _vodCats,
+      selCat: _vodCatSel,
+      onCatTap: (selKey) {
+        if (_isMag) setState(() => _vodCatSel = selKey);
+        else {
+          setState(() => _vodCatSel = selKey);
+          if (selKey != null) _loadXtreamItems(1, selKey);
+        }
+      },
+      wideContent: Column(children: [searchRow, Expanded(child: listWidget)]),
+      narrow: Column(children: [
+        searchRow,
+        if (_vodCats.isNotEmpty)
+          _catBar(_vodCats, _vodCatSel, (id, name) {
+            if (_isMag) setState(() => _vodCatSel = name);
+            else { setState(() => _vodCatSel = id); _loadXtreamItems(1, id); }
+          }),
+        Expanded(child: listWidget),
       ]),
-      if (_vodCats.isNotEmpty)
-        _catBar(_vodCats, _vodCatSel, (id, name) {
-          if (_isMag) setState(() => _vodCatSel = name);
-          else { setState(() => _vodCatSel = id); _loadXtreamItems(1, id); }
-        }),
-      Expanded(
-        child: _loadingItems
+    );
+  }
+
+  /// v6.9.49 — Sortie de la ListView VOD en helper, partagé wide/narrow.
+  Widget _buildVodList(List<Map> items) {
+    return _loadingItems
             ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
             : items.isEmpty
                 ? Center(child: Text(_loading ? '' : 'Sélectionne une catégorie',
@@ -2131,28 +2163,46 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                       );
                     },
-                  ),
-      ),
-    ]);
+                  );
   }
 
   // ── SERIES TAB ─────────────────────────────────────────────────────────────
   Widget _buildSeriesTab() {
     // v6.9.45 — Tri appliqué sur le résultat filtré
     final items = _sortedBy(_isMag ? _filteredSeriesMag : _filteredSeriesXtream, _seriesSort);
-    return Column(children: [
-      Row(children: [
-        Expanded(child: _searchBar('Rechercher dans les séries...', _seriesSearchCtrl,
-            (v) => setState(() => _seriesSearch = v))),
-        _sortButton(_seriesSort, (v) => setState(() => _seriesSort = v)),
+    // v6.9.49 — Idem VOD : 3 colonnes en wide, barre cat historique en narrow
+    final searchRow = Row(children: [
+      Expanded(child: _searchBar('Rechercher dans les séries...', _seriesSearchCtrl,
+          (v) => setState(() => _seriesSearch = v))),
+      _sortButton(_seriesSort, (v) => setState(() => _seriesSort = v)),
+    ]);
+    final listWidget = _buildSeriesList(items);
+    return _wrapWithSideColumns(
+      cats: _seriesCats,
+      selCat: _seriesCatSel,
+      onCatTap: (selKey) {
+        if (_isMag) setState(() => _seriesCatSel = selKey);
+        else {
+          setState(() => _seriesCatSel = selKey);
+          if (selKey != null) _loadXtreamItems(2, selKey);
+        }
+      },
+      wideContent: Column(children: [searchRow, Expanded(child: listWidget)]),
+      narrow: Column(children: [
+        searchRow,
+        if (_seriesCats.isNotEmpty)
+          _catBar(_seriesCats, _seriesCatSel, (id, name) {
+            if (_isMag) setState(() => _seriesCatSel = name);
+            else { setState(() => _seriesCatSel = id); _loadXtreamItems(2, id); }
+          }),
+        Expanded(child: listWidget),
       ]),
-      if (_seriesCats.isNotEmpty)
-        _catBar(_seriesCats, _seriesCatSel, (id, name) {
-          if (_isMag) setState(() => _seriesCatSel = name);
-          else { setState(() => _seriesCatSel = id); _loadXtreamItems(2, id); }
-        }),
-      Expanded(
-        child: _loadingItems
+    );
+  }
+
+  /// v6.9.49 — ListView Séries en helper.
+  Widget _buildSeriesList(List<Map> items) {
+    return _loadingItems
             ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
             : items.isEmpty
                 ? Center(child: Text(_loading ? '' : (_seriesCatSel != null ? 'Aucune série dans cette catégorie' : 'Sélectionne une catégorie'),
@@ -2196,9 +2246,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                       );
                     },
-                  ),
-      ),
-    ]);
+                  );
   }
 
   // ── FAVORIS TAB ───────────────────────────────────────────────────────────
