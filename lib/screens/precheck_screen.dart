@@ -192,16 +192,16 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
   Future<void> _start() async {
     final url = _urlCtrl.text.trim();
     if (url.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('URL portail requise'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('pc_url_required')),
         backgroundColor: Colors.redAccent,
       ));
       return;
     }
     final count = int.tryParse(_macCountCtrl.text.trim()) ?? 20;
     if (count <= 0 || count > 2000) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Nombre de MACs entre 1 et 2000'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('pc_mac_count_range')),
         backgroundColor: Colors.redAccent,
       ));
       return;
@@ -642,8 +642,8 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               Row(children: [
                 const Icon(Icons.cloud_download, color: Colors.cyanAccent, size: 18),
                 const SizedBox(width: 8),
-                const Text('Charger un pool de proxies',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                Text(t('pc_load_proxy_pool'),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
                 const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close, color: Colors.white54, size: 18),
@@ -651,7 +651,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
                 ),
               ]),
               const SizedBox(height: 4),
-              Text('Pool actuel : $have proxies  ·  rapides : $fastN',
+              Text(t('pc_pool_current').replaceAll('%1\$s', '$have').replaceAll('%2\$s', '$fastN'),
                   style: const TextStyle(color: Colors.white54, fontSize: 11)),
               const SizedBox(height: 10),
 
@@ -670,9 +670,9 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
                   Icon(Icons.gps_fixed,
                       size: 15, color: checkAgainstTarget ? Colors.amberAccent : Colors.white54),
                   const SizedBox(width: 6),
-                  const Expanded(
-                    child: Text('Pré-check sur le portail cible',
-                        style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  Expanded(
+                    child: Text(t('pc_precheck_target'),
+                        style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   ),
                   Switch(
                     value: checkAgainstTarget,
@@ -696,7 +696,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               ),
 
               // ── Sélecteurs Protocoles & Pays ──────────────────────────────
-              const Text('Protocoles', style: TextStyle(color: Colors.white54, fontSize: 11)),
+              Text(t('pc_protocols'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
               const SizedBox(height: 4),
               Wrap(spacing: 6, runSpacing: 4, children: [
                 for (final p in const ['http', 'socks4', 'socks5'])
@@ -718,7 +718,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               ]),
               const SizedBox(height: 10),
               Row(children: [
-                const Text('Pays ciblés', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                Text(t('pc_target_countries'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
                 const Spacer(),
                 Text(selectedCountries.isEmpty
                     ? 'Monde entier (${ProxyScraper.countryMeta.length - 1} pays)'
@@ -763,8 +763,8 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
                     style: TextButton.styleFrom(
                       padding: EdgeInsets.zero, minimumSize: const Size(0, 24),
                     ),
-                    child: const Text('Réinitialiser (monde entier)',
-                        style: TextStyle(color: Colors.white54, fontSize: 10)),
+                    child: Text(t('pc_reset_world'),
+                        style: const TextStyle(color: Colors.white54, fontSize: 10)),
                   ),
                 ),
               const SizedBox(height: 10),
@@ -772,7 +772,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               Row(children: [
                 const Icon(Icons.filter_list, size: 14, color: Colors.white54),
                 const SizedBox(width: 6),
-                const Text('Limite téléchargement', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                Text(t('dl_limit'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
                 const Spacer(),
                 SizedBox(
                   width: 110,
@@ -816,7 +816,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
                 child: ElevatedButton.icon(
                   onPressed: working ? null : downloadCheck,
                   icon: const Icon(Icons.download, size: 16),
-                  label: const Text('Télécharger & checker auto'),
+                  label: Text(t('pc_dl_check_auto')),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.cyan.shade700,
                     foregroundColor: Colors.white,
@@ -850,7 +850,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
                 child: OutlinedButton.icon(
                   onPressed: working ? null : loadFromPaste,
                   icon: const Icon(Icons.playlist_add_check, size: 16),
-                  label: const Text('Checker & charger'),
+                  label: Text(t('pc_check_load')),
                 ),
               ),
 
@@ -877,7 +877,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
                         runningChecker?.cancel();
                         setM(() { working = false; statusMsg = '⏹ Annulé'; });
                       },
-                      child: const Text('Annuler'),
+                      child: Text(t('cancel')),
                     ),
                   ]),
                 ),
@@ -1007,7 +1007,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
         title: Row(children: [
           const Icon(Icons.bolt, color: Colors.amberAccent, size: 18),
           const SizedBox(width: 6),
-          const Text('Precheck'),
+          Text(t('pc_quick')),
           const Spacer(),
           if (_running) const Padding(
             padding: EdgeInsets.only(right: 8),
@@ -1018,7 +1018,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.cloud_download, color: Colors.cyanAccent, size: 20),
-            tooltip: 'Charger un pool de proxies',
+            tooltip: t('pc_load_proxy_pool'),
             onPressed: _running ? null : _openQuickProxyLoader,
           ),
         ],
@@ -1047,7 +1047,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
       padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         // Header COCKPIT (v6.9.40)
-        const CockpitHeader(title: 'Precheck rapide', accent: Color(0xFF7DFFB2)),
+        CockpitHeader(title: t('pc_quick'), accent: const Color(0xFF7DFFB2)),
         // ── Sélecteur de mode Pure / iPlay / Ippon ──────────────────────────
         Row(children: [
           _modeButton('Pure',  Icons.circle_outlined, Colors.blueAccent),
@@ -1076,7 +1076,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               Icon(Icons.swap_horiz,
                   size: 16, color: _useProxyRotation ? Colors.greenAccent : Colors.white54),
               const SizedBox(width: 6),
-              const Text('Rotation proxy', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(t('pc_proxy_rotation'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const SizedBox(width: 6),
               Text(poolEnabled ? '($poolSize dispo)' : '(pool vide)',
                   style: TextStyle(
@@ -1121,7 +1121,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
             Icon(Icons.text_fields,
                 size: 16, color: _testBothCasings ? Colors.amberAccent : Colors.white54),
             const SizedBox(width: 6),
-            const Text('Test MAJ + min', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            Text(t('pc_test_update_min'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
             const SizedBox(width: 6),
             const Text('(Masterlocal, Portal MAC…)',
                 style: TextStyle(color: Colors.white38, fontSize: 10)),
@@ -1151,7 +1151,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
             Icon(Icons.bug_report,
                 size: 16, color: _debugVerbose ? Colors.purpleAccent : Colors.white54),
             const SizedBox(width: 6),
-            const Text('Debug verbeux', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            Text(t('pc_debug_verbose'), style: const TextStyle(color: Colors.white70, fontSize: 12)),
             const SizedBox(width: 6),
             const Text('(log 50 req : headers, token, cookies, body)',
                 style: TextStyle(color: Colors.white38, fontSize: 10)),
@@ -1164,7 +1164,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
           ]),
         ),
         const SizedBox(height: 10),
-        const Text('URL Portail', style: TextStyle(color: Colors.white54, fontSize: 11)),
+        Text(t('pc_portal_url'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
         const SizedBox(height: 4),
         TextField(
           controller: _urlCtrl,
@@ -1176,7 +1176,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
             border: const OutlineInputBorder(),
             suffixIcon: IconButton(
               icon: const Icon(Icons.storage_outlined, color: Colors.cyanAccent, size: 18),
-              tooltip: 'Serveurs connus (${kKnownServers.length})',
+              tooltip: '${t('src_known_servers')} (${kKnownServers.length})',
               onPressed: _running ? null : _pickKnownServer,
             ),
           ),
@@ -1234,7 +1234,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Préfix', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            Text(t('pc_prefix'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
             const SizedBox(height: 4),
             DropdownButtonFormField<String>(
               initialValue: _prefix,
@@ -1246,15 +1246,15 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
           ])),
           const SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Mode', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            Text(t('pc_mode'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
             const SizedBox(height: 4),
             DropdownButtonFormField<String>(
               initialValue: _mode,
               isDense: true,
               decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
-              items: const [
-                DropdownMenuItem(value: 'seq', child: Text('Séquentiel', style: TextStyle(fontSize: 11))),
-                DropdownMenuItem(value: 'rnd', child: Text('Aléatoire', style: TextStyle(fontSize: 11))),
+              items: [
+                DropdownMenuItem(value: 'seq', child: Text(t('pc_sequential'), style: const TextStyle(fontSize: 11))),
+                DropdownMenuItem(value: 'rnd', child: Text(t('pc_random'), style: const TextStyle(fontSize: 11))),
               ],
               onChanged: _running ? null : (v) => setState(() => _mode = v ?? _mode),
             ),
@@ -1267,7 +1267,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Début hex (si séquentiel)', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            Text(t('pc_hex_start'), style: const TextStyle(color: Colors.white54, fontSize: 11)),
             const SizedBox(height: 4),
             TextField(
               controller: _startHexCtrl,
@@ -1285,13 +1285,13 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
           ? ElevatedButton.icon(
               onPressed: _stop,
               icon: const Icon(Icons.stop),
-              label: const Text('ARRÊTER'),
+              label: Text(t('stop_btn')),
               style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
             )
           : ElevatedButton.icon(
               onPressed: _start,
               icon: const Icon(Icons.play_arrow),
-              label: const Text('DÉMARRER'),
+              label: Text(t('start_btn')),
               style: ElevatedButton.styleFrom(backgroundColor: Colors.blueAccent, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
             )),
       ]),
@@ -1328,7 +1328,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
           const SizedBox(width: 8),
           _statChip('Bans', _bans.toString(), Colors.orange),
           const Spacer(),
-          if (_running) Text('Pass $_currentPass/$_passes',
+          if (_running) Text(t('pc_pass').replaceAll('%1\$s', '$_currentPass').replaceAll('%2\$s', '$_passes'),
               style: const TextStyle(color: Colors.white54, fontSize: 11)),
           const SizedBox(width: 8),
           Text('$_tested/$_total',

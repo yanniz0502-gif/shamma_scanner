@@ -222,11 +222,11 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               await _refreshNetStatus();
             },
             icon: const Icon(Icons.refresh, size: 16),
-            label: const Text('Rafraîchir'),
+            label: Text(t('refresh_btn')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Fermer'),
+            child: Text(t('close')),
           ),
         ],
       ),
@@ -301,7 +301,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
         child: Row(children: [
           Icon(icon, color: color, size: 16),
           const SizedBox(width: 8),
-          Text('Analyse : ',
+          Text(t('src_analysis_prefix'),
               style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12)),
           Flexible(
             child: Text(
@@ -334,13 +334,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
               Row(children: [
                 const Icon(Icons.swap_horiz, color: Colors.lightBlueAccent, size: 18),
                 const SizedBox(width: 8),
-                const Text('Proxy pour l\'analyse',
-                    style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
+                Text(t('src_proxy_for_analysis'),
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
                 const Spacer(),
                 IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close, color: Colors.white54)),
               ]),
               const SizedBox(height: 4),
-              Text('Sélection active pour chaque "Analyser"',
+              Text(t('src_proxy_active_sel'),
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 12)),
               const SizedBox(height: 14),
               RadioListTile<String>(
@@ -348,8 +348,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 groupValue: mode,
                 onChanged: (v) => setModal(() => mode = v!),
                 dense: true,
-                title: const Text('Direct (sans proxy)', style: TextStyle(color: Colors.white, fontSize: 14)),
-                subtitle: Text('Plus rapide. Échoue si le serveur bannit ton IP.',
+                title: Text(t('src_direct_noproxy'), style: const TextStyle(color: Colors.white, fontSize: 14)),
+                subtitle: Text(t('src_direct_sub'),
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11)),
                 activeColor: Colors.greenAccent,
               ),
@@ -359,7 +359,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 onChanged: poolReady ? (v) => setModal(() => mode = v!) : null,
                 dense: true,
                 title: Row(children: [
-                  const Text('Pool de proxies', style: TextStyle(color: Colors.white, fontSize: 14)),
+                  Text(t('src_proxy_pool'), style: const TextStyle(color: Colors.white, fontSize: 14)),
                   const SizedBox(width: 6),
                   if (poolReady)
                     Container(
@@ -386,8 +386,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.dns, size: 16, color: Colors.lightBlueAccent),
-                    label: const Text('Ouvrir Gestion proxys',
-                        style: TextStyle(color: Colors.lightBlueAccent)),
+                    label: Text(t('src_open_proxy_mgmt'),
+                        style: const TextStyle(color: Colors.lightBlueAccent)),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Colors.lightBlueAccent),
                       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -412,8 +412,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 groupValue: mode,
                 onChanged: (v) => setModal(() => mode = v!),
                 dense: true,
-                title: const Text('Proxy personnalisé', style: TextStyle(color: Colors.white, fontSize: 14)),
-                subtitle: Text('Formats : host:port, host:port:user:pass, user:pass@host:port',
+                title: Text(t('src_custom_proxy'), style: const TextStyle(color: Colors.white, fontSize: 14)),
+                subtitle: Text(t('src_proxy_formats'),
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11)),
                 activeColor: Colors.amberAccent,
               ),
@@ -450,7 +450,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
-                  child: const Text('Appliquer', style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: Text(t('apply_btn'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
             ]),
@@ -836,7 +836,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
       if (mounted && _analysisGeneration == gen) {
         setState(() => _isAnalyzing = false);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Analyse échouée (${e.runtimeType}). Retente ou vérifie les proxies.'),
+          content: Text(t('src_analysis_failed')),
           backgroundColor: Colors.red.shade800,
           duration: const Duration(seconds: 4),
         ));
@@ -1174,7 +1174,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
             // « Panelhost ») — on ne les duplique plus dans l'AppBar (v6.9.11).
             IconButton(
               icon: const Icon(Icons.settings_outlined),
-              tooltip: 'Paramètres',
+              tooltip: t('settings_tooltip'),
               onPressed: () => Navigator.push(context, MaterialPageRoute(
                 builder: (_) => SettingsScreen(language: widget.language),
               )).then((_) {
@@ -1267,8 +1267,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   accentColor: const Color(0xFF00d4ff),
                   icon: Icons.network_check_rounded,
                   iconBg: const Color(0xFF003a4d),
-                  title: 'PROBE // SERVER',
-                  subtitle: 'Test de connectivité · UA · Latence',
+                  title: t('src_probe_title'),
+                  subtitle: t('src_probe_sub'),
                   badge: 'TESTER',
                   badgeColor: const Color(0xFF00d4ff),
                   onTap: () {
@@ -1283,8 +1283,8 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                   accentColor: Theme.of(context).colorScheme.primary,
                   icon: Icons.radar,
                   iconBg: const Color(0xFF003a3a),
-                  title: 'URL // SCAN',
-                  subtitle: 'Recherche IPTV automatique · MAG/Xtream',
+                  title: t('src_urlscan_title'),
+                  subtitle: t('src_urlscan_sub'),
                   badge: 'RADAR',
                   badgeColor: Theme.of(context).colorScheme.primary,
                   onTap: () {
@@ -1346,13 +1346,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                           child: Icon(Icons.dns_rounded, color: Theme.of(context).colorScheme.primary, size: 17),
                         ),
                         const SizedBox(width: 10),
-                        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('/// URL DU PORTAIL',
+                        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Text('/// URL DU PORTAIL',
                               style: TextStyle(color: Color(0xFF00E5FF), fontWeight: FontWeight.w600,
                                   fontSize: 12, letterSpacing: 1.2, fontFamily: 'monospace')),
-                          SizedBox(height: 1),
-                          Text('URL · Identifiants · Scan direct',
-                              style: TextStyle(color: Colors.white30, fontSize: 10)),
+                          const SizedBox(height: 1),
+                          Text(t('src_manual_sub'),
+                              style: const TextStyle(color: Colors.white30, fontSize: 10)),
                         ]),
                       ]),
                     ),
@@ -2065,10 +2065,10 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                       border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
                     ),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text('Portail piège détecté : renvoie un faux token pour tout MAC.',
-                           style: TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+                      Text(t('src_honeypot_warn'),
+                           style: const TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
-                      Text('Token : ${info.honeypotToken.length > 42 ? info.honeypotToken.substring(0,42)+"…" : info.honeypotToken}',
+                      Text('${t('token_prefix')}${info.honeypotToken.length > 42 ? info.honeypotToken.substring(0,42)+"…" : info.honeypotToken}',
                            style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontFamily: 'monospace')),
                     ]),
                   ),

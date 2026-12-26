@@ -362,7 +362,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
             if (widget.standalone)
               IconButton(
                 icon: const Icon(Icons.save_alt, color: Colors.purpleAccent),
-                tooltip: 'Sauvegarder les proxys',
+                tooltip: t('px_save_proxies'),
                 onPressed: _proxyCount > 0 ? _saveProxiesToFile : null,
               ),
           ],
@@ -378,7 +378,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // Header COCKPIT (v6.9.39)
-                const CockpitHeader(title: 'Gestion des proxys', accent: Color(0xFF00E5FF)),
+                CockpitHeader(title: t('px_title'), accent: const Color(0xFF00E5FF)),
                 // ── Panneau stats proxies ─────────────────────
                 _buildProxyStatsPanel(),
                 const SizedBox(height: 16),
@@ -396,12 +396,12 @@ class _ProxyScreenState extends State<ProxyScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       ChoiceChip(
-                        label: const Text('OUI'),
+                        label: Text(t('yes_btn')),
                         selected: _wantProxies,
                         onSelected: (_) => setState(() => _wantProxies = true),
                       ),
                       ChoiceChip(
-                        label: const Text('NON'),
+                        label: Text(t('no_btn')),
                         selected: !_wantProxies,
                         onSelected: (_) => setState(() => _wantProxies = false),
                       ),
@@ -434,7 +434,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                           color: Colors.purpleAccent.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Text('Tous', style: TextStyle(fontSize: 11, color: Colors.purpleAccent)),
+                        child: Text(t('px_all'), style: const TextStyle(fontSize: 11, color: Colors.purpleAccent)),
                       )
                     else
                       Text('${_selectedCountries.length} pays', style: const TextStyle(fontSize: 11, color: Colors.orangeAccent)),
@@ -526,8 +526,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
                   Row(children: [
                     const Icon(Icons.filter_list, size: 16, color: Colors.white54),
                     const SizedBox(width: 6),
-                    const Text('Limite téléchargement',
-                        style: TextStyle(color: Colors.white54, fontSize: 12)),
+                    Text(t('dl_limit'),
+                        style: const TextStyle(color: Colors.white54, fontSize: 12)),
                     const Spacer(),
                     SizedBox(
                       width: 110,
@@ -739,8 +739,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
                       backgroundColor: Colors.purpleAccent,
                       foregroundColor: Colors.black,
                     ),
-                    label: const Text('Sauvegarder les proxys',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    label: Text(t('px_save_proxies'),
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
                   )
                 else
                   ElevatedButton(
@@ -895,8 +895,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
               alignment: Alignment.centerRight,
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.analytics_outlined, size: 14),
-                label: const Text('Diagnostic du pool',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                label: Text(t('px_pool_diag'),
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
                 onPressed: () => _showPoolDiagnostic(
                     total: total,
                     verified: verified,
@@ -979,7 +979,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
       title: Row(children: [
         Icon(Icons.analytics_outlined, color: verdictColor, size: 20),
         const SizedBox(width: 8),
-        const Text('Diagnostic du pool', style: TextStyle(color: Colors.white, fontSize: 16)),
+        Text(t('px_pool_diag'), style: const TextStyle(color: Colors.white, fontSize: 16)),
       ]),
       content: SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -1021,8 +1021,8 @@ class _ProxyScreenState extends State<ProxyScreen> {
               border: Border.all(color: Colors.white12),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('RECOMMANDATION',
-                  style: TextStyle(color: Colors.cyanAccent, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
+              Text(t('dash_recommendation'),
+                  style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               Text(recommendation,
                   style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.4)),
@@ -1033,7 +1033,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(c),
-          child: const Text('Fermer', style: TextStyle(color: Colors.white54)),
+          child: Text(t('close'), style: const TextStyle(color: Colors.white54)),
         ),
       ],
     ));

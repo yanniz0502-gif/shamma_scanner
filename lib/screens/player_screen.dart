@@ -580,8 +580,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     final ts = (program['startTs'] as int?) ?? 0;
     final dur = (program['durationMin'] as int?) ?? 60;
     if (sid.isEmpty || ts == 0 || dur <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Replay indisponible pour ce programme'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('pl_replay_unavailable')),
         backgroundColor: Colors.orangeAccent));
       return;
     }
@@ -908,8 +908,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     // Démarrer un nouvel enregistrement sur l'URL courante
     final url = _currentUrl;
     if (url == null || url.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Aucune URL de flux active'), backgroundColor: Colors.orangeAccent));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('pl_no_active_stream')), backgroundColor: Colors.orangeAccent));
       return;
     }
     final id = await RecordingService.start(streamUrl: url, channelName: name);
@@ -920,8 +920,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         backgroundColor: Colors.redAccent, duration: const Duration(seconds: 2)));
       setState(() {});
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Échec démarrage enregistrement'), backgroundColor: Colors.redAccent));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('pl_rec_start_fail')), backgroundColor: Colors.redAccent));
     }
   }
 
@@ -938,7 +938,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Erreur sauvegarde : $e'), backgroundColor: Colors.redAccent));
+        content: Text('${t('pl_save_error')}$e'), backgroundColor: Colors.redAccent));
     }
   }
 
@@ -1370,7 +1370,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           ),
           IconButton(
             icon: const Icon(Icons.bookmark_add_outlined, color: Colors.amberAccent, size: 20),
-            tooltip: 'Sauvegarder dans ma bibliothèque',
+            tooltip: t('save_to_library'),
             onPressed: _saveToLibrary,
           ),
           if (_isLive) IconButton(
@@ -1981,7 +1981,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           child: Row(children: [
             Icon(Icons.dns_outlined, size: 12, color: primary),
             const SizedBox(width: 6),
-            Text('SERVEURS', style: TextStyle(
+            Text(t('servers_col'), style: TextStyle(
                 color: primary, fontSize: 10, letterSpacing: 1.2,
                 fontWeight: FontWeight.bold, fontFamily: 'monospace')),
           ]),
@@ -2453,7 +2453,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final active = currentMode != 'default';
     return PopupMenuButton<String>(
       initialValue: currentMode,
-      tooltip: 'Trier',
+      tooltip: t('sort_tooltip'),
       color: const Color(0xFF151515),
       icon: Icon(
         currentMode == 'za' ? Icons.sort_by_alpha : Icons.sort,
@@ -2461,13 +2461,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         size: 20,
       ),
       onSelected: onChanged,
-      itemBuilder: (_) => const [
+      itemBuilder: (_) => [
         PopupMenuItem(value: 'default',
-            child: Text('Ordre serveur', style: TextStyle(color: Colors.white, fontSize: 12))),
+            child: Text(t('pl_sort_server'), style: const TextStyle(color: Colors.white, fontSize: 12))),
         PopupMenuItem(value: 'az',
-            child: Text('A → Z', style: TextStyle(color: Colors.white, fontSize: 12))),
+            child: Text(t('pl_sort_az'), style: const TextStyle(color: Colors.white, fontSize: 12))),
         PopupMenuItem(value: 'za',
-            child: Text('Z → A', style: TextStyle(color: Colors.white, fontSize: 12))),
+            child: Text(t('pl_sort_za'), style: const TextStyle(color: Colors.white, fontSize: 12))),
       ],
     );
   }
@@ -2769,7 +2769,7 @@ class _EnrichedVodSheetState extends State<_EnrichedVodSheet> {
                   Row(children: [
                     const Icon(Icons.people_outline, color: Colors.white38, size: 14),
                     const SizedBox(width: 6),
-                    Expanded(child: Text('Acteurs : ${detail['cast']}',
+                    Expanded(child: Text('${t('pl_cast_prefix')}${detail['cast']}',
                         style: const TextStyle(color: Colors.white54, fontSize: 12), maxLines: 2)),
                   ]),
                 ],

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../services/mac_learning_service.dart';
+import '../services/translations.dart';
 import '../services/proxy_manager.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
@@ -30,6 +31,7 @@ class LearningScreen extends StatefulWidget {
 }
 
 class _LearningScreenState extends State<LearningScreen> {
+  String t(String k) => Translations.t(widget.language, k);
   Map<String, _ServerStats> _servers = {};
   bool _loading = true;
 
@@ -61,13 +63,13 @@ class _LearningScreenState extends State<LearningScreen> {
   Future<void> _clearAll() async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       backgroundColor: const Color(0xFF111),
-      title: const Text('Vider la base ?', style: TextStyle(color: Colors.white)),
-      content: const Text('Tous les préfixes appris seront perdus.',
-          style: TextStyle(color: Colors.white70)),
+      title: Text(t('lr_clear_db_q'), style: const TextStyle(color: Colors.white)),
+      content: Text(t('lr_clear_db_body'),
+          style: const TextStyle(color: Colors.white70)),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('cancel'))),
         TextButton(onPressed: () => Navigator.pop(c, true),
-            child: const Text('Vider', style: TextStyle(color: Colors.redAccent))),
+            child: Text(t('lr_clear_btn'), style: const TextStyle(color: Colors.redAccent))),
       ],
     ));
     if (ok == true) {
@@ -80,8 +82,8 @@ class _LearningScreenState extends State<LearningScreen> {
     final macs = await MacLearningService.generateNeighborMacs(server, perPrefix: 50);
     if (!mounted) return;
     if (macs.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Aucun préfixe disponible pour ce serveur')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('lr_no_prefix_server'))));
       return;
     }
     // Choix nombre de threads
@@ -97,7 +99,7 @@ class _LearningScreenState extends State<LearningScreen> {
           Row(children: [
             const Icon(Icons.speed, color: Colors.white54, size: 16),
             const SizedBox(width: 8),
-            Text('Threads : $threads', style: const TextStyle(color: Colors.white, fontSize: 13)),
+            Text(t('lr_threads').replaceAll('%1\$s', '$threads'), style: const TextStyle(color: Colors.white, fontSize: 13)),
           ]),
           Slider(
             value: threads.toDouble(),
@@ -106,14 +108,14 @@ class _LearningScreenState extends State<LearningScreen> {
             onChanged: (v) => setLocal(() => threads = v.round()),
           ),
           const SizedBox(height: 8),
-          Text('Les combos générés sont des MAC voisins des préfixes déjà appris.',
-              style: TextStyle(color: Colors.white38, fontSize: 10),
+          Text(t('lr_combos_desc'),
+              style: const TextStyle(color: Colors.white38, fontSize: 10),
               textAlign: TextAlign.center),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('cancel'))),
           TextButton(onPressed: () => Navigator.pop(c, true),
-              child: const Text('Lancer', style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold))),
+              child: Text(t('launch'), style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold))),
         ],
       ),
     ));
@@ -148,8 +150,8 @@ class _LearningScreenState extends State<LearningScreen> {
     final macs = await MacLearningService.generateNeighborMacs(server, perPrefix: 50);
     if (!mounted) return;
     if (macs.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Aucun préfixe disponible')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('lr_no_prefix'))));
       return;
     }
     // Export dans presse-papiers / fichier temporaire pour réimport
@@ -162,10 +164,10 @@ class _LearningScreenState extends State<LearningScreen> {
         width: double.maxFinite,
         height: 400,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Serveur : $server', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+          Text(t('lr_server').replaceAll('%1\$s', server), style: const TextStyle(color: Colors.white70, fontSize: 11)),
           const SizedBox(height: 8),
-          const Text('Copie ce lot et relance un scan dessus :',
-              style: TextStyle(color: Colors.white54, fontSize: 11)),
+          Text(t('lr_copy_batch'),
+              style: const TextStyle(color: Colors.white54, fontSize: 11)),
           const SizedBox(height: 6),
           Expanded(child: SingleChildScrollView(
             child: SelectableText(buf.toString(),
@@ -174,7 +176,7 @@ class _LearningScreenState extends State<LearningScreen> {
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK')),
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(t('ok_btn'))),
       ],
     ));
   }
@@ -195,12 +197,12 @@ class _LearningScreenState extends State<LearningScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator(color: Colors.cyanAccent))
           : _servers.isEmpty
-              ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.psychology_outlined, size: 80, color: Colors.white24),
-                  SizedBox(height: 16),
-                  Text('Aucun apprentissage pour l\'instant',
-                      style: TextStyle(color: Colors.white54, fontSize: 14)),
-                  SizedBox(height: 8),
+              ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.psychology_outlined, size: 80, color: Colors.white24),
+                  const SizedBox(height: 16),
+                  Text(t('lr_no_learning'),
+                      style: const TextStyle(color: Colors.white54, fontSize: 14)),
+                  const SizedBox(height: 8),
                   Padding(padding: EdgeInsets.symmetric(horizontal: 32),
                       child: Text(
                     'Chaque hit MAG mémorise automatiquement son préfixe.\nPlus tu scannes, plus Shamma devient précis.',
@@ -273,8 +275,8 @@ class _LearningScreenState extends State<LearningScreen> {
           Text(agoStr, style: const TextStyle(color: Colors.white38, fontSize: 10)),
           const SizedBox(height: 10),
           if (top4.isNotEmpty) ...[
-            const Text('Top préfixes /16 :',
-                style: TextStyle(color: Colors.white54, fontSize: 10)),
+            Text(t('lr_top16'),
+                style: const TextStyle(color: Colors.white54, fontSize: 10)),
             const SizedBox(height: 4),
             Wrap(spacing: 4, runSpacing: 4, children: top4.take(8).map((e) =>
               Container(
@@ -292,8 +294,8 @@ class _LearningScreenState extends State<LearningScreen> {
           ],
           if (top3.isNotEmpty) ...[
             const SizedBox(height: 8),
-            const Text('Top préfixes /24 :',
-                style: TextStyle(color: Colors.white54, fontSize: 10)),
+            Text(t('lr_top24'),
+                style: const TextStyle(color: Colors.white54, fontSize: 10)),
             const SizedBox(height: 4),
             Wrap(spacing: 4, runSpacing: 4, children: top3.take(6).map((e) =>
               Container(
@@ -313,7 +315,7 @@ class _LearningScreenState extends State<LearningScreen> {
           SizedBox(width: double.infinity, child: ElevatedButton.icon(
             onPressed: () => _launchDirectScan(server),
             icon: const Icon(Icons.rocket_launch, size: 16),
-            label: const Text('Scanner les voisins maintenant'),
+            label: Text(t('lr_scan_neighbors')),
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.greenAccent[700],
               foregroundColor: Colors.black,
@@ -324,7 +326,7 @@ class _LearningScreenState extends State<LearningScreen> {
           SizedBox(width: double.infinity, child: OutlinedButton.icon(
             onPressed: () => _generateNeighbors(server),
             icon: const Icon(Icons.copy, size: 14),
-            label: const Text('Copier la liste (250 MACs)', style: TextStyle(fontSize: 12)),
+            label: Text(t('lr_copy_list'), style: const TextStyle(fontSize: 12)),
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.cyanAccent,
               side: const BorderSide(color: Colors.cyanAccent, width: 0.5),
