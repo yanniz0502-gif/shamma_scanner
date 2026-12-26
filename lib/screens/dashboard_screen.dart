@@ -1459,6 +1459,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     // Compter les derniers 100 codes
     final recent = _liveLogs.take(100).toList();
     final total = recent.length;
+    // Hits cumulés de TOUT le scan (pas seulement la fenêtre glissante) : les
+    // hits rares obtenus en début de scan sortent vite du buffer de 300 lignes,
+    // donc la fenêtre « 100 derniers essais » peut être vide alors que le combo
+    // a bien produit des hits sur la cible. On garde le total réel pour ne pas
+    // afficher « 0 hit / mauvais combo » à tort.
+    final totalHits = _hits;
     final byCode = <String,int>{};
     int hits = 0, tos = 0, banIp = 0, waf = 0, rateLimit = 0, cfErr = 0, httpOk = 0, other = 0;
     for (final log in recent) {
@@ -1516,6 +1522,19 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       verdict = 'SITUATION MIXTE';
       verdictColor = Colors.amberAccent;
       explanation = 'Pas de pattern clair — regarde la distribution des codes pour comprendre. Si beaucoup de T/O + ban_ip : problème côté ton origine (proxys ou VPN). Si beaucoup de 401/403 : le combo est juste mauvais pour ce serveur.';
+    }
+
+    // Garde-fou : un combo qui a DÉJÀ produit des hits sur ce scan n'est jamais
+    // « mauvais », même si la fenêtre des 100 derniers essais est vide (préfixe
+    // MAC épuisé, plage sans comptes). Évite le verdict trompeur « MAUVAIS
+    // COMBO / 0 hit » quand des hits ont bien été trouvés plus tôt.
+    if (totalHits > 0 && hits == 0) {
+      verdict = 'COMBO VALIDE, ZONE ÉPUISÉE';
+      verdictColor = Colors.greenAccent;
+      explanation = 'Tu as déjà $totalHits hit(s) au total sur ce scan — le combo '
+          'fonctionne sur cette cible. Les 100 derniers essais n\'ont rien donné : '
+          'c\'est normal sur un gros scan (préfixe MAC épuisé ou plage sans comptes). '
+          'Continue le scan, ou relance en priorisant les préfixes qui ont déjà hit.';
     }
 
     showModalBottomSheet(
@@ -1587,7 +1606,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           }),
           const SizedBox(height: 14),
           Row(children: [
-            Expanded(child: _scanDiagChip('Hits', '$hits', Colors.greenAccent)),
+            Expanded(child: _scanDiagChip('Hits (scan)', '$totalHits', Colors.greenAccent)),
             const SizedBox(width: 6),
             Expanded(child: _scanDiagChip('T/O', '$tos', Colors.orangeAccent)),
             const SizedBox(width: 6),
