@@ -128,6 +128,18 @@ class XtreamService {
     return [];
   }
 
+  /// v6.9.52 — EPG complet d'une chaîne (toute la journée voire 2-3 jours),
+  /// pour alimenter le Guide TV en grille. Le serveur renvoie typiquement
+  /// l'EPG sur ~48 h selon sa config XMLTV.
+  Future<List<Map>> getSimpleDataTable(dynamic streamId) async {
+    final d = await _get('get_simple_data_table', extra: 'stream_id=$streamId');
+    if (d is Map) {
+      final listings = d['epg_listings'];
+      if (listings is List) return List<Map>.from(listings);
+    }
+    return [];
+  }
+
   // ── VOD ───────────────────────────────────────────────────────────────────
   Future<List<Map>> getVodCategories() async {
     final d = await _get('get_vod_categories');

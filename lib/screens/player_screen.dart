@@ -18,6 +18,7 @@ import 'package:path_provider/path_provider.dart';
 import '../widgets/iptv_controls_overlay.dart';
 import '../services/account_library_service.dart';
 import '../services/recording_service.dart';
+import 'epg_grid_screen.dart';
 import '../services/watch_progress_service.dart';
 import 'epg_guide_screen.dart';
 import 'vod_detail_screen.dart';
@@ -1804,6 +1805,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     // gauche est une liste verticale, la liste chaînes prend tout le reste.
     // Sur mobile portrait, on garde l'ancien layout horizontal au-dessus.
     final toolsRow = Row(children: [
+      // v6.9.52 — Bouton Guide TV (grille EPG style TiviMate)
+      Tooltip(
+        message: 'Guide TV',
+        child: IconButton(
+          icon: Icon(Icons.grid_view_rounded,
+              color: Theme.of(context).colorScheme.primary, size: 20),
+          onPressed: () => _openEpgGrid(items),
+        ),
+      ),
       _sortButton(_liveSort, (v) => setState(() => _liveSort = v)),
       if (_favorites.isNotEmpty)
         Tooltip(
@@ -1854,6 +1864,75 @@ class _PlayerScreenState extends State<PlayerScreen>
         Expanded(child: channelList),
       ]),
     );
+  }
+
+  /// v6.9.52 — Ouvre le Guide TV en grille (style TiviMate) pour la liste
+  /// de chaînes courante. Le fetcher est un adaptateur qui normalise MAG et
+  /// Xtream vers le même format {name, startTs, endTs, descr}.
+  void _openEpgGrid(List<Map> channels) {
+    Future<List<Map<String, dynamic>>> fetcher(Map c) async {
+      final chId = (c['id'] ?? c['stream_id'] ?? '').toString();
+      if (chId.isEmpty) return const [];
+      if (_isMag && _magHost != null) {
+        // getMagEpg renvoie {now, next, all} ; all = liste de programmes
+        final res = await _scanner.getMagEpg(
+          host: _magHost!,
+          serv: _magServ ?? '',
+          mac: widget.hit['mac'] ?? '',
+          token: _magToken ?? '',
+          chId: chId,
+          count: 48,
+        );
+        final all = res['all'];
+        if (all is! List) return const [];
+        return all.map<Map<String, dynamic>>((p) {
+          final m = p as Map;
+          final s = (m['startTs'] as int?) ?? 0;
+          final dur = (m['durationMin'] as int?) ?? 0;
+          return {
+            'name': m['name']?.toString() ?? '',
+            'descr': m['descr']?.toString() ?? '',
+            'startTs': s,
+            'endTs': s + dur * 60,
+          };
+        }).toList();
+      }
+      if (_xtream != null) {
+        final list = await _xtream!.getSimpleDataTable(chId);
+        return list.map<Map<String, dynamic>>((e) {
+          final m = Map<String, dynamic>.from(e);
+          int? parseTs(dynamic v) {
+            if (v == null) return null;
+            if (v is int) return v;
+            final n = int.tryParse(v.toString());
+            if (n != null && n > 0) return n;
+            final d = DateTime.tryParse(v.toString())?.toLocal();
+            return d != null ? d.millisecondsSinceEpoch ~/ 1000 : null;
+          }
+          final s = parseTs(m['start_timestamp']) ?? parseTs(m['start']) ?? 0;
+          final e2 = parseTs(m['stop_timestamp']) ?? parseTs(m['end']) ?? parseTs(m['stop']) ?? 0;
+          return {
+            'name': _decodeEpgTitle(m['title']?.toString() ?? ''),
+            'descr': _decodeEpgTitle(m['description']?.toString() ?? ''),
+            'startTs': s,
+            'endTs': e2,
+          };
+        }).toList();
+      }
+      return const [];
+    }
+
+    Navigator.push(context, MaterialPageRoute(builder: (_) => EpgGridScreen(
+      channels: channels,
+      fetcher: fetcher,
+      playingChannelName: _currentTitle,
+      language: widget.language,
+      onPlay: (c) {
+        final i = channels.indexOf(c);
+        if (i >= 0) _currentChannelIndex = i;
+        _isMag ? _playMagChannel(c) : _playXtreamLive(c);
+      },
+    )));
   }
 
   /// v6.9.49 — Helper : wrap un onglet (VOD/Séries) en layout 3 colonnes
