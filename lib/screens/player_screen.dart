@@ -48,9 +48,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   // Categories
   List<Map> _liveCats = [], _vodCats = [], _seriesCats = [];
   String? _liveCatSel, _vodCatSel, _seriesCatSel;
-  String _vodSearch = '', _seriesSearch = '';
+  String _vodSearch = '', _seriesSearch = '', _liveSearch = '';
   final _vodSearchCtrl = TextEditingController();
   final _seriesSearchCtrl = TextEditingController();
+  final _liveSearchCtrl = TextEditingController();
+  // v6.9.45 — Tri des listes Live/VOD/Séries
+  // 'default' = ordre serveur ; 'az' = A-Z ; 'za' = Z-A
+  String _liveSort = 'default', _vodSort = 'default', _seriesSort = 'default';
 
   // Items
   List<Map> _liveItems = [], _vodItems = [], _seriesItems = [];
@@ -260,6 +264,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _saveWatchProgress(); // ultime sauvegarde avant fermeture
     _vodSearchCtrl.dispose();
     _seriesSearchCtrl.dispose();
+    _liveSearchCtrl.dispose();
     _player.dispose();
     if (_fullscreen) _exitFullscreen();
     super.dispose();
@@ -1744,14 +1749,22 @@ class _PlayerScreenState extends State<PlayerScreen>
   // ── LIVE TAB ───────────────────────────────────────────────────────────────
   Widget _buildLiveTab() {
     final cats = _liveCats;
-    final rawItems = _isMag ? _filteredLiveMag : _liveItems;
+    var rawItems = _isMag ? _filteredLiveMag : _liveItems;
+    // v6.9.45 — Recherche Live
+    if (_liveSearch.isNotEmpty) {
+      final q = _liveSearch.toLowerCase();
+      rawItems = rawItems.where((c) =>
+          (c['name']?.toString() ?? '').toLowerCase().contains(q)).toList();
+    }
+    // v6.9.45 — Tri A-Z / Z-A (défaut = ordre serveur, inchangé)
+    rawItems = _sortedBy(rawItems, _liveSort);
     // Favoris en tête si option activée
     final items = _favFirst && _favorites.isNotEmpty
         ? [...rawItems.where((c) => _favorites.contains(c['name']?.toString() ?? '')),
            ...rawItems.where((c) => !_favorites.contains(c['name']?.toString() ?? ''))]
         : rawItems;
     return Column(children: [
-      // Barre catégories + bouton "favoris en tête"
+      // Barre catégories + recherche + tri + favoris en tête
       Row(children: [
         Expanded(child: cats.isNotEmpty
           ? _catBar(cats, _isMag ? _liveCatSel : _liveCatSel, (id, name) {
@@ -1759,6 +1772,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               else { setState(() => _liveCatSel = id); _loadXtreamItems(0, id); }
             })
           : const SizedBox.shrink()),
+        _sortButton(_liveSort, (v) => setState(() => _liveSort = v)),
         if (_favorites.isNotEmpty)
           Tooltip(
             message: _favFirst ? t('pl_order_normal') : t('pl_favs_first'),
@@ -1769,6 +1783,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
       ]),
+      _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
+          (v) => setState(() => _liveSearch = v)),
       Expanded(
         child: _loadingItems
             ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
@@ -1862,10 +1878,14 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   // ── VOD TAB ────────────────────────────────────────────────────────────────
   Widget _buildVodTab() {
-    final items = _isMag ? _filteredVodMag : _filteredVodXtream;
+    // v6.9.45 — Tri appliqué sur le résultat filtré
+    final items = _sortedBy(_isMag ? _filteredVodMag : _filteredVodXtream, _vodSort);
     return Column(children: [
-      _searchBar('Rechercher dans les films...', _vodSearchCtrl,
-          (v) => setState(() => _vodSearch = v)),
+      Row(children: [
+        Expanded(child: _searchBar('Rechercher dans les films...', _vodSearchCtrl,
+            (v) => setState(() => _vodSearch = v))),
+        _sortButton(_vodSort, (v) => setState(() => _vodSort = v)),
+      ]),
       if (_vodCats.isNotEmpty)
         _catBar(_vodCats, _vodCatSel, (id, name) {
           if (_isMag) setState(() => _vodCatSel = name);
@@ -1931,10 +1951,14 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   // ── SERIES TAB ─────────────────────────────────────────────────────────────
   Widget _buildSeriesTab() {
-    final items = _isMag ? _filteredSeriesMag : _filteredSeriesXtream;
+    // v6.9.45 — Tri appliqué sur le résultat filtré
+    final items = _sortedBy(_isMag ? _filteredSeriesMag : _filteredSeriesXtream, _seriesSort);
     return Column(children: [
-      _searchBar('Rechercher dans les séries...', _seriesSearchCtrl,
-          (v) => setState(() => _seriesSearch = v)),
+      Row(children: [
+        Expanded(child: _searchBar('Rechercher dans les séries...', _seriesSearchCtrl,
+            (v) => setState(() => _seriesSearch = v))),
+        _sortButton(_seriesSort, (v) => setState(() => _seriesSort = v)),
+      ]),
       if (_seriesCats.isNotEmpty)
         _catBar(_seriesCats, _seriesCatSel, (id, name) {
           if (_isMag) setState(() => _seriesCatSel = name);
@@ -2086,6 +2110,44 @@ class _PlayerScreenState extends State<PlayerScreen>
     child: Icon(isSeries ? Icons.video_library : Icons.movie,
         color: Colors.white24, size: 18),
   );
+
+  // ── TRI (v6.9.45) ─────────────────────────────────────────────────────────
+  /// Trie une liste de channels/items selon le mode ('default', 'az', 'za').
+  /// 'default' = ordre reçu du serveur (inchangé).
+  List<Map> _sortedBy(List<Map> src, String mode) {
+    if (mode == 'default' || src.isEmpty) return src;
+    final list = List<Map>.from(src);
+    list.sort((a, b) {
+      final na = (a['name']?.toString() ?? '').toLowerCase();
+      final nb = (b['name']?.toString() ?? '').toLowerCase();
+      return mode == 'az' ? na.compareTo(nb) : nb.compareTo(na);
+    });
+    return list;
+  }
+
+  /// Petit bouton tri (icône) avec popup 3 choix ; couleur jaune quand actif.
+  Widget _sortButton(String currentMode, ValueChanged<String> onChanged) {
+    final active = currentMode != 'default';
+    return PopupMenuButton<String>(
+      initialValue: currentMode,
+      tooltip: 'Trier',
+      color: const Color(0xFF151515),
+      icon: Icon(
+        currentMode == 'za' ? Icons.sort_by_alpha : Icons.sort,
+        color: active ? Colors.amber : Colors.white38,
+        size: 20,
+      ),
+      onSelected: onChanged,
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: 'default',
+            child: Text('Ordre serveur', style: TextStyle(color: Colors.white, fontSize: 12))),
+        PopupMenuItem(value: 'az',
+            child: Text('A → Z', style: TextStyle(color: Colors.white, fontSize: 12))),
+        PopupMenuItem(value: 'za',
+            child: Text('Z → A', style: TextStyle(color: Colors.white, fontSize: 12))),
+      ],
+    );
+  }
 
   // ── CATEGORY BAR ──────────────────────────────────────────────────────────
   Widget _searchBar(String hint, TextEditingController ctrl, ValueChanged<String> onChanged) {
