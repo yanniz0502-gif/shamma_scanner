@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/scanner_service.dart';
 import '../services/translations.dart';
 import '../services/theme_provider.dart';
+import '../widgets/cockpit_header.dart';
 import 'learning_screen.dart';
 import 'library_screen.dart';
 import 'recordings_screen.dart';
@@ -234,6 +235,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final inner = ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
+          // Header COCKPIT (v6.9.44)
+          const CockpitHeader(title: 'Réglages', accent: Color(0xFFCCD6E0)),
           _section('APPARENCE', Theme.of(context).colorScheme.primary),
           const SizedBox(height: 8),
           _card(child: Column(

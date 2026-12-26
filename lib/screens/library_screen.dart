@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import '../services/account_library_service.dart';
 import '../services/scanner_service.dart';
 import '../services/translations.dart';
+import '../widgets/cockpit_header.dart';
 import 'player_screen.dart';
 import 'add_account_screen.dart';
 
@@ -20,8 +21,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<SavedAccount> _accounts = [];
   bool _loading = true;
   String _filter = '';
+  // v6.9.44 — Tri et filtre type pour la bibliothèque
+  String _sortMode = 'added_desc'; // added_desc, used_desc, name_asc, channels_desc
+  String _typeFilter = 'all';       // all, mag, xtream, m3u
   final Set<String> _refreshing = {};
   final ScannerService _scanner = ScannerService();
+
+  List<SavedAccount> _applyFiltersAndSort(List<SavedAccount> src) {
+    Iterable<SavedAccount> it = src;
+    if (_typeFilter != 'all') {
+      it = it.where((a) => a.type == _typeFilter);
+    }
+    if (_filter.isNotEmpty) {
+      final f = _filter.toLowerCase();
+      it = it.where((a) => a.displayName.toLowerCase().contains(f)
+          || a.server.toLowerCase().contains(f));
+    }
+    final list = it.toList();
+    switch (_sortMode) {
+      case 'used_desc':
+        list.sort((a, b) => b.lastUsedMs.compareTo(a.lastUsedMs));
+        break;
+      case 'name_asc':
+        list.sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+        break;
+      case 'channels_desc':
+        int tot(SavedAccount x) => (x.liveCount ?? 0) + (x.vodCount ?? 0) + (x.seriesCount ?? 0);
+        list.sort((a, b) => tot(b).compareTo(tot(a)));
+        break;
+      case 'added_desc':
+      default:
+        list.sort((a, b) => b.addedMs.compareTo(a.addedMs));
+    }
+    return list;
+  }
 
   @override
   void initState() {
@@ -183,9 +216,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _filter.isEmpty ? _accounts
-        : _accounts.where((a) => a.displayName.toLowerCase().contains(_filter.toLowerCase())
-            || a.server.toLowerCase().contains(_filter.toLowerCase())).toList();
+    final filtered = _applyFiltersAndSort(_accounts);
+    final countByType = <String,int>{
+      'all': _accounts.length,
+      'mag': _accounts.where((a) => a.type == 'mag').length,
+      'xtream': _accounts.where((a) => a.type == 'xtream').length,
+      'm3u': _accounts.where((a) => a.type == 'm3u').length,
+    };
     return Scaffold(
       backgroundColor: const Color(0xFF0a0a0a),
       appBar: AppBar(
@@ -214,21 +251,76 @@ class _LibraryScreenState extends State<LibraryScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator(color: Colors.amber))
           : Column(children: [
+              // Header COCKPIT (v6.9.44)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: CockpitHeader(title: 'Bibliothèque', accent: Color(0xFFFF9EC6)),
+              ),
               Padding(
-                padding: const EdgeInsets.all(8),
-                child: TextField(
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search, color: Colors.white38, size: 18),
-                    hintText: 'Rechercher...',
-                    hintStyle: const TextStyle(color: Colors.white38),
-                    filled: true, fillColor: const Color(0xFF151515),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide.none),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                child: Row(children: [
+                  Expanded(
+                    child: TextField(
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search, color: Colors.white38, size: 18),
+                        hintText: 'Rechercher...',
+                        hintStyle: const TextStyle(color: Colors.white38),
+                        filled: true, fillColor: const Color(0xFF151515),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide.none),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      onChanged: (v) => setState(() => _filter = v),
+                    ),
                   ),
-                  onChanged: (v) => setState(() => _filter = v),
-                ),
+                  const SizedBox(width: 6),
+                  // Menu tri (v6.9.44)
+                  PopupMenuButton<String>(
+                    initialValue: _sortMode,
+                    tooltip: 'Trier',
+                    color: const Color(0xFF151515),
+                    icon: const Icon(Icons.sort, color: Colors.amber),
+                    onSelected: (v) => setState(() => _sortMode = v),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'added_desc',
+                          child: Text('Date d\'ajout (récent)', style: TextStyle(color: Colors.white))),
+                      PopupMenuItem(value: 'used_desc',
+                          child: Text('Dernière utilisation', style: TextStyle(color: Colors.white))),
+                      PopupMenuItem(value: 'name_asc',
+                          child: Text('Nom (A-Z)', style: TextStyle(color: Colors.white))),
+                      PopupMenuItem(value: 'channels_desc',
+                          child: Text('Nb chaînes (grand)', style: TextStyle(color: Colors.white))),
+                    ],
+                  ),
+                ]),
+              ),
+              // Chips filtre par type (v6.9.44)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                child: Row(children: [
+                  for (final tt in const [
+                    ['all', 'Tous'],
+                    ['mag', 'MAG'],
+                    ['xtream', 'Xtream'],
+                    ['m3u', 'M3U'],
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: FilterChip(
+                        label: Text('${tt[1]} · ${countByType[tt[0]] ?? 0}',
+                            style: TextStyle(color: _typeFilter == tt[0] ? Colors.black : Colors.white70,
+                                fontSize: 11, fontWeight: FontWeight.w600)),
+                        selected: _typeFilter == tt[0],
+                        backgroundColor: const Color(0xFF151515),
+                        selectedColor: Colors.amber,
+                        checkmarkColor: Colors.black,
+                        side: BorderSide(color: _typeFilter == tt[0] ? Colors.amber : Colors.white12),
+                        onSelected: (_) => setState(() => _typeFilter = tt[0]),
+                      ),
+                    ),
+                ]),
               ),
               Expanded(child: filtered.isEmpty
                   ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: const [
