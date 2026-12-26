@@ -171,7 +171,7 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
       builder: (_) => MultiDashboardScreen(
         servers: selected,
         combos: _combos,
-        threads: _extremeMode ? 500 : _threads,
+        threads: _threads,
         language: widget.language,
         aiManager: widget.aiManager,
         telegram: widget.telegram,
@@ -395,11 +395,17 @@ class _MultiScanSetupScreenState extends State<MultiScanSetupScreen> {
               Spacer(),
               Text('$_threads', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold)),
             ]),
+            // v6.9.42 — Slider actif en mode extrême aussi, max 500 au lieu
+            // de 200 pour que l'utilisateur dose lui-même l'agressivité (avant
+            // extrême forçait 500 sans choix possible, trop violent pour la
+            // plupart des serveurs).
             Slider(
-              value: _threads.toDouble(),
-              min: 10, max: 200, divisions: 19,
-              activeColor: Theme.of(context).colorScheme.primary,
-              onChanged: _extremeMode ? null : (v) => setState(() => _threads = v.round()),
+              value: _threads.clamp(10, _extremeMode ? 500 : 200).toDouble(),
+              min: 10,
+              max: _extremeMode ? 500 : 200,
+              divisions: _extremeMode ? 49 : 19,
+              activeColor: _extremeMode ? Colors.redAccent : Theme.of(context).colorScheme.primary,
+              onChanged: (v) => setState(() => _threads = v.round()),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
