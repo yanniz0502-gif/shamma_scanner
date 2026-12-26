@@ -197,6 +197,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   String _detectedPortalVersion = '';
   String _detectedPanelName = '';   // nom/marque panneau (get_panel_info)
   String _lastTestedMac = '';    // dernier combo/MAC testé
+  String _lastHitMac = '';       // dernier MAC qui a hit (v6.9.66)
+  List<MacPrefix> _winningPrefixes = []; // préfixes gagnants appris (v6.9.66)
   String _currentMagToken = ''; // dernier token MAG obtenu sur un hit
   String _detectedEndpointPath = ''; // chemin réel du portail (/portal.php, etc.)
   bool _stealthMode = false;
@@ -215,6 +217,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _startTime = DateTime.now();
     _botSlots = List.generate(widget.threads, (i) => {'combo': '', 'status': 'IDLE', 'started': DateTime.now(), 'code': ''});
     _telegramEnabled = widget.telegram.enabled;
+    _refreshWinningPrefixes();
     _loadSoundPrefs();
     NotificationService.init();
     _scanner.extremeMode = widget.isExtreme;
@@ -1261,7 +1264,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 // simple ce câblage manquait — seul le multi-scan l'avait.
                 final macHit = (res['mac'] ?? '').toString();
                 if (res['type'] == 'mag' && macHit.isNotEmpty) {
-                  MacLearningService.recordHit(widget.server, macHit);
+                  _lastHitMac = macHit;
+                  MacLearningService.recordHit(widget.server, macHit)
+                      .then((_) => _refreshWinningPrefixes());
                 }
                 _last100.add(true);
                 if (_last100.length > 100) _last100.removeAt(0);
@@ -1449,6 +1454,47 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         if (_logScrollCtrl.hasClients) _logScrollCtrl.jumpTo(0);
       });
     }
+  }
+
+  // v6.9.66 — Recharge les préfixes MAC gagnants appris pour ce serveur.
+  Future<void> _refreshWinningPrefixes() async {
+    final p = await MacLearningService.getPriorityPrefixes(widget.server, maxPrefixes: 4);
+    if (mounted) setState(() => _winningPrefixes = p);
+  }
+
+  /// OUI (3 premiers octets) d'un MAC, pour le panneau MACS & COMBOS.
+  String _macOui(String mac) {
+    final m = mac.trim();
+    return m.length >= 8 ? m.substring(0, 8) : m;
+  }
+
+  /// v6.9.66 — Segments de la barre de santé live (100 derniers codes).
+  /// Retourne une liste (couleur, part 0-1, libellé, %) pour un affichage
+  /// empilé toujours visible, sans ouvrir le popup Diagnostic.
+  List<(Color, double, String, int)> _liveHealthSegments() {
+    final recent = _liveLogs.take(100).toList();
+    final total = recent.length;
+    if (total == 0) return [];
+    int hits = 0, amber = 0, red = 0, violet = 0, other = 0;
+    for (final log in recent) {
+      final code = (log['code']?.toString() ?? '').toUpperCase();
+      if (log['type'] == 'hit' || code == 'HIT' || code.startsWith('20')) { hits++; continue; }
+      if (code == 'T/O' || code == 'FAIL' || code.startsWith('BAN')) { red++; continue; }
+      if (code.startsWith('429') || code.startsWith('503') || code.startsWith('502')
+          || code.startsWith('520') || code.startsWith('5')) { violet++; continue; }
+      if (code.startsWith('4') || code == 'WAF' || code == 'EXPIRED') { amber++; continue; }
+      other++;
+    }
+    final segs = <(Color, double, String, int)>[];
+    void add(int n, Color c, String label) {
+      if (n > 0) segs.add((c, n / total, label, (n * 100 / total).round()));
+    }
+    add(amber, const Color(0xFFFFB86B), '4xx');
+    add(red, const Color(0xFFFF5F5F), 'T/O');
+    add(violet, const Color(0xFFB8A6FF), '5xx');
+    add(hits, const Color(0xFF7DFFB2), 'hit');
+    add(other, const Color(0xFF6A6A7A), '—');
+    return segs;
   }
 
   // v6.9.46 — Diagnostic du scan en cours : compile les codes récents et
@@ -2453,6 +2499,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                     padding: EdgeInsets.all(hPad),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       _buildServerInfoCompact(),
+                      if (widget.serverType == 'mag') ...[
+                        const SizedBox(height: 8),
+                        _buildMacsCombosPanel(),
+                      ],
                       const SizedBox(height: 8),
                       Expanded(child: _buildHitsSection(expand: true)),
                     ]),
@@ -2472,6 +2522,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 ...banners,
                 const SizedBox(height: 10),
                 _buildServerInfoCompact(),
+                if (widget.serverType == 'mag') ...[
+                  const SizedBox(height: 10),
+                  _buildMacsCombosPanel(),
+                ],
                 const SizedBox(height: 10),
                 _buildStatsStrip(),
                 const SizedBox(height: 8),
@@ -3406,6 +3460,84 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
           ]),
         ],
 
+        // v6.9.66 — RENSEIGNEMENTS : infos serveur remontées du bottom-sheet
+        // directement sur le dashboard. Chaque chip n'apparaît que si la donnée
+        // existe (évite les « N/A » — connexions/heure surtout en Xtream).
+        Builder(builder: (_) {
+          final isp = (si?.isp.isNotEmpty == true) ? si!.isp : (si?.org ?? '');
+          final hasConns = si?.activeCons != null && si?.maxCons != null && (si?.maxCons ?? 0) > 0;
+          final srvTime = (si?.xtreamTime?.isNotEmpty == true)
+              ? '${si!.xtreamTime}${si.xtreamTimezone?.isNotEmpty == true ? ' · ${si.xtreamTimezone}' : ''}'
+              : '';
+          final ports = (si?.openPorts.isNotEmpty == true) ? si!.openPorts.join(',') : '';
+          final wafTxt = (si?.hasWaf == true) ? (si!.wafType.isNotEmpty ? si.wafType : t('g_yes_short')) : t('g_no_short');
+          final cells = <Widget>[];
+          if (isp.isNotEmpty) cells.add(_intelChip(t('dash_isp'), isp, const Color(0xFFB8A6FF)));
+          if (hasConns) cells.add(_intelChip(t('dash_conns'), '${si!.activeCons} / ${si.maxCons}', const Color(0xFFFFB86B)));
+          if (srvTime.isNotEmpty) cells.add(_intelChip(t('dash_srv_time'), srvTime, kInfo));
+          if (ports.isNotEmpty || si?.hasWaf == true) {
+            cells.add(_intelChip(t('dash_ports_waf'), '${ports.isEmpty ? '—' : ports} · $wafTxt', kResult));
+          }
+          final tags = <Widget>[];
+          Widget tag(String txt, Color c) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(color: c.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(3)),
+            child: Text(txt, style: TextStyle(color: c, fontSize: 9)),
+          );
+          if (si != null) {
+            if (si.isVpn) tags.add(tag('VPN', const Color(0xFFFFB86B)));
+            else if (si.isHosting) tags.add(tag(t('dash_hosting'), const Color(0xFFFFB86B)));
+            else if (isp.isNotEmpty) tags.add(tag(t('dash_resid'), kResult));
+            if (si.serverSoftware.isNotEmpty) tags.add(tag(si.serverSoftware, kMuted));
+          }
+          if (cells.isEmpty && tags.isEmpty) return const SizedBox.shrink();
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const SizedBox(height: 10),
+            Text(t('dash_intel'),
+                style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 5),
+            if (cells.isNotEmpty)
+              GridView.count(
+                crossAxisCount: 2, shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 5, crossAxisSpacing: 5, childAspectRatio: 4.2,
+                children: cells,
+              ),
+            if (tags.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(spacing: 4, runSpacing: 4, children: tags),
+            ],
+          ]);
+        }),
+
+        // v6.9.66 — SANTÉ LIVE : distribution des 100 derniers codes en une
+        // barre empilée, toujours visible (l'info du popup Diagnostic d'un coup).
+        Builder(builder: (_) {
+          final segs = _liveHealthSegments();
+          if (segs.length < 2 && !_isScanning) return const SizedBox.shrink();
+          if (segs.isEmpty) return const SizedBox.shrink();
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const SizedBox(height: 10),
+            Text(t('dash_health_live'),
+                style: TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 5),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: Row(children: [
+                for (final s in segs)
+                  Expanded(flex: (s.$2 * 1000).round().clamp(1, 1000),
+                      child: Container(height: 10, color: s.$1)),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            Wrap(spacing: 10, runSpacing: 2, children: [
+              for (final s in segs)
+                Text('${s.$3} ${s.$4}%',
+                    style: TextStyle(color: s.$1, fontSize: 9, fontFamily: 'monospace')),
+            ]),
+          ]);
+        }),
+
         // Bouton "Détails" (ouvre l'ancien panneau complet)
         const SizedBox(height: 8),
         Align(
@@ -3431,6 +3563,117 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                 style: TextStyle(color: kInfo, fontSize: 10, letterSpacing: 0.8, fontWeight: FontWeight.w500)),
           ),
         ),
+      ]),
+    );
+  }
+
+  /// v6.9.66 — Petit chip « renseignement » : libellé minuscule + valeur mono.
+  Widget _intelChip(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFF11111C),
+        borderRadius: const BorderRadius.only(
+          topRight: Radius.circular(6), bottomRight: Radius.circular(6)),
+        border: Border(left: BorderSide(color: color, width: 2)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+        Text(label, style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 9)),
+        Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Color(0xFFD0D0D8), fontSize: 11, fontFamily: 'monospace')),
+      ]),
+    );
+  }
+
+  /// v6.9.66 — Carte MACS & COMBOS : renseignements sur les identifiants testés.
+  /// Centrée sur les MAC (MAG/Stalker) ; masquée pour les autres types.
+  Widget _buildMacsCombosPanel() {
+    if (widget.serverType != 'mag') return const SizedBox.shrink();
+    const kBg = Color(0xFF0C0C1A);
+    const kBgInner = Color(0xFF11111C);
+    const kMuted = Color(0xFF6A6A7A);
+    final kInfo = ThemeProvider.instance.current.cockInfo;
+    final kResult = ThemeProvider.instance.current.cockResult;
+
+    final oui = _macOui(_lastTestedMac);
+    final hitMac = _lastHitMac;
+
+    Widget macBox(String label, String value, Color valueColor) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(color: kBgInner, borderRadius: BorderRadius.circular(6)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(color: kMuted, fontSize: 9)),
+          Text(value.isEmpty ? '—' : value, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: value.isEmpty ? kMuted : valueColor, fontSize: 11, fontFamily: 'monospace')),
+        ]),
+      ),
+    );
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: kBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // En-tête
+        Row(children: [
+          Text(t('dash_macs_combos'),
+              style: const TextStyle(color: kMuted, fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w500)),
+          const Spacer(),
+          if (widget.comboFileName != null)
+            Flexible(child: Text(widget.comboFileName!,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 10, fontFamily: 'monospace'))),
+        ]),
+        const SizedBox(height: 10),
+
+        // Préfixe OUI en cours
+        if (oui.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(color: kBgInner, borderRadius: BorderRadius.circular(6)),
+            child: Row(children: [
+              Icon(Icons.memory, color: kInfo, size: 13),
+              const SizedBox(width: 6),
+              Text(t('dash_cur_prefix'), style: const TextStyle(color: kMuted, fontSize: 10)),
+              const Spacer(),
+              Text(oui, style: TextStyle(color: kInfo, fontSize: 12, fontFamily: 'monospace')),
+            ]),
+          ),
+          const SizedBox(height: 8),
+        ],
+
+        // Dernier MAC testé / hit
+        Row(children: [
+          macBox(t('dash_last_mac_tested'), _lastTestedMac, const Color(0xFFD0D0D8)),
+          const SizedBox(width: 6),
+          macBox(t('dash_last_mac_hit'), hitMac, kResult),
+        ]),
+
+        // Préfixes gagnants (apprentissage)
+        const SizedBox(height: 10),
+        Text(t('dash_winning_prefixes'),
+            style: const TextStyle(color: kMuted, fontSize: 9)),
+        const SizedBox(height: 5),
+        if (_winningPrefixes.isEmpty)
+          Text(t('dash_no_winning_prefix'),
+              style: const TextStyle(color: Color(0xFF6A6A7A), fontSize: 10, fontStyle: FontStyle.italic))
+        else
+          Wrap(spacing: 5, runSpacing: 5, children: [
+            for (final p in _winningPrefixes)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: kResult.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text('${p.prefix}  ×${p.hitCount}',
+                    style: TextStyle(color: kResult, fontSize: 10, fontFamily: 'monospace')),
+              ),
+          ]),
       ]),
     );
   }
