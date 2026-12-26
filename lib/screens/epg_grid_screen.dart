@@ -349,21 +349,43 @@ class _EpgGridScreenState extends State<EpgGridScreen> {
     if (!_cache.containsKey(k) && !_loading.contains(k)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _ensureLoaded(c));
     }
-    final progs = _cache[k] ?? const [];
+    final progs = _cache[k];
+    final isLoading = _loading.contains(k);
     final dayStartSec = _dayStart.millisecondsSinceEpoch ~/ 1000;
     final dayEndSec = dayStartSec + 86400;
     // Filtre : garde les programmes qui chevauchent ce jour
-    final today = progs.where((p) {
+    final today = (progs ?? const <Map<String, dynamic>>[]).where((p) {
       final s = (p['startTs'] as int?) ?? 0;
       final e = (p['endTs'] as int?) ?? 0;
       return s < dayEndSec && e > dayStartSec;
     }).toList();
 
+    // États vides : charge en cours OU pas d'EPG
+    Widget? emptyLabel;
+    if (isLoading || progs == null) {
+      emptyLabel = const Padding(
+        padding: EdgeInsets.only(left: 10, top: 20),
+        child: Text('Chargement EPG…',
+            style: TextStyle(color: Colors.white38, fontSize: 11, fontStyle: FontStyle.italic)),
+      );
+    } else if (today.isEmpty) {
+      emptyLabel = const Padding(
+        padding: EdgeInsets.only(left: 10, top: 20),
+        child: Text('Aucun programme disponible',
+            style: TextStyle(color: Colors.white24, fontSize: 11, fontStyle: FontStyle.italic)),
+      );
+    }
+
+    // v6.9.53 — Largeur FIXE sur le Stack, sans ça les Positioned se
+    // positionnent dans un conteneur de taille 0 et rien n'est visible.
     return Container(
+      width: _hourWidth * 24,
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Colors.white12, width: 0.5)),
       ),
-      child: Stack(children: today.map((p) {
+      child: Stack(children: [
+        if (emptyLabel != null) emptyLabel,
+        ...today.map((p) {
         final s = (p['startTs'] as int?) ?? 0;
         final e = (p['endTs'] as int?) ?? 0;
         if (e <= s) return const SizedBox.shrink();
@@ -376,7 +398,15 @@ class _EpgGridScreenState extends State<EpgGridScreen> {
         return Positioned(
           left: left, top: 2, bottom: 2, width: width,
           child: InkWell(
-            onTap: () => _showProgramDetail(c, p),
+            // v6.9.53 — Clic sur le programme EN COURS = lance direct la
+            // chaîne (comme toute app IPTV sérieuse). Clic sur un programme
+            // passé ou futur = fiche détail avec synopsis.
+            onTap: isNow
+                ? () {
+                    Navigator.pop(context);
+                    widget.onPlay(c);
+                  }
+                : () => _showProgramDetail(c, p),
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 1),
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -413,7 +443,8 @@ class _EpgGridScreenState extends State<EpgGridScreen> {
             ),
           ),
         );
-      }).toList()),
+      }),
+      ]),
     );
   }
 
