@@ -223,6 +223,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _telegramEnabled = widget.telegram.enabled;
     _refreshWinningPrefixes();
     _loadSoundPrefs();
+    _loadHitSortPref(); // v6.9.69
     NotificationService.init();
     _scanner.extremeMode = widget.isExtreme;
     _logScrollCtrl.addListener(() {
@@ -383,6 +384,154 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       } catch (_) {}
       if (mounted) setState(() => _proxyRefreshing = false);
     });
+  }
+
+  // v6.9.69 — Tri par défaut persisté : 'default' | 'live_desc' | 'vod_desc' | 'exp_desc'.
+  Future<void> _loadHitSortPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getString('hit_sort_order') ?? 'default';
+      if (mounted) setState(() => _hitSortOrder = v);
+    } catch (_) {}
+  }
+
+  Future<void> _saveHitSortPref(String v) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('hit_sort_order', v);
+    } catch (_) {}
+  }
+
+  String _hitSortLabel(String code) {
+    switch (code) {
+      case 'live_desc': return '📺 Live ↓';
+      case 'vod_desc':  return '🎬 VOD ↓';
+      case 'exp_desc':  return '⏳ Expiry';
+      default:          return t('dash_sort_default');
+    }
+  }
+
+  void _showSortPicker() {
+    const options = [
+      ('default',   'dash_sort_default'),
+      ('live_desc', 'dash_sort_live'),
+      ('vod_desc',  'dash_sort_vod'),
+      ('exp_desc',  'dash_sort_expiry'),
+    ];
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D1A26),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(margin: const EdgeInsets.only(top: 8, bottom: 4), width: 36, height: 4,
+              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2))),
+          Padding(padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(t('dash_sort_title'), style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13))),
+          const Divider(color: Colors.white10, height: 1),
+          for (final (code, key) in options)
+            ListTile(
+              leading: Icon(_hitSortOrder == code ? Icons.radio_button_checked : Icons.radio_button_off,
+                color: _hitSortOrder == code ? Colors.amber : Colors.white38, size: 20),
+              title: Text(t(key), style: const TextStyle(color: Colors.white, fontSize: 13)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _hitsSetState(() => _hitSortOrder = code);
+                _saveHitSortPref(code);
+              },
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
+  // v6.9.69 — Export des hits visibles en .m3u / portal.txt / xtream.json.
+  void _showExportSheet() {
+    final hits = _filteredHits;
+    if (hits.isEmpty) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0D1A26),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(margin: const EdgeInsets.only(top: 8, bottom: 4), width: 36, height: 4,
+              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2))),
+          Padding(padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text('${t('dash_export_title')} (${hits.length})',
+              style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 13))),
+          const Divider(color: Colors.white10, height: 1),
+          ListTile(
+            leading: const Icon(Icons.playlist_play, color: Colors.purpleAccent, size: 20),
+            title: Text(t('dash_export_m3u_fmt'), style: const TextStyle(color: Colors.white, fontSize: 13)),
+            subtitle: const Text('.m3u (Xtream uniquement)', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            onTap: () { Navigator.pop(ctx); _exportHitsAs('m3u'); },
+          ),
+          ListTile(
+            leading: const Icon(Icons.dvr, color: Colors.cyanAccent, size: 20),
+            title: Text(t('dash_export_portal'), style: const TextStyle(color: Colors.white, fontSize: 13)),
+            subtitle: const Text('portal.txt (MAG uniquement)', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            onTap: () { Navigator.pop(ctx); _exportHitsAs('portal'); },
+          ),
+          ListTile(
+            leading: const Icon(Icons.code, color: Colors.amberAccent, size: 20),
+            title: Text(t('dash_export_json'), style: const TextStyle(color: Colors.white, fontSize: 13)),
+            subtitle: const Text('hits.json (tout)', style: TextStyle(color: Colors.white38, fontSize: 11)),
+            onTap: () { Navigator.pop(ctx); _exportHitsAs('json'); },
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _exportHitsAs(String fmt) async {
+    final hits = _filteredHits;
+    if (hits.isEmpty) return;
+    final buf = StringBuffer();
+    String ext = fmt == 'portal' ? 'txt' : (fmt == 'json' ? 'json' : 'm3u');
+    if (fmt == 'm3u') {
+      buf.writeln('#EXTM3U');
+      for (final h in hits) {
+        if (h['type'] == 'mag') continue;
+        final m3u = (h['m3u'] ?? '').toString();
+        if (m3u.isEmpty) continue;
+        final user = h['user'] ?? '';
+        final host = (h['host'] ?? '').toString().replaceFirst(RegExp(r'^https?://'), '');
+        buf.writeln('# $user @ $host  (live=${h['live']}  vod=${h['vod']}  exp=${h['exp']})');
+        buf.writeln(m3u);
+      }
+    } else if (fmt == 'portal') {
+      for (final h in hits) {
+        if (h['type'] != 'mag') continue;
+        final mac = h['mac'] ?? '';
+        final host = h['host'] ?? '';
+        final exp = h['exp'] ?? '?';
+        buf.writeln('$host | $mac | exp=$exp');
+      }
+    } else {
+      final list = hits.map((h) => Map<String, dynamic>.from(h)).toList();
+      buf.write(const JsonEncoder.withIndent('  ').convert(list));
+    }
+    if (buf.isEmpty) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t('dash_export_empty')), backgroundColor: Colors.orange));
+      return;
+    }
+    try {
+      final base = await getHitsBaseDir();
+      final ts = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
+      final file = File('$base/exports/shamma_hits_$ts.$ext');
+      await file.parent.create(recursive: true);
+      await file.writeAsString(buf.toString());
+      await Share.shareXFiles([XFile(file.path)], text: 'Shamma Scanner — export hits (${hits.length})');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('✓ ${file.path}'), backgroundColor: Colors.green));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Export KO: $e'), backgroundColor: Colors.red));
+    }
   }
 
   Future<void> _loadSoundPrefs() async {
@@ -3039,6 +3188,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               Text('${_filteredHits.length}/${_foundHits.length}',
                   style: const TextStyle(color: Color(0xFFA0A0B0), fontSize: 12, fontFamily: 'monospace')),
             ]),
+            actions: [
+              IconButton(
+                tooltip: t('dash_export_title'),
+                icon: const Icon(Icons.upload, color: Color(0xFF00E5FF), size: 20),
+                onPressed: _foundHits.isEmpty ? null : _showExportSheet,
+              ),
+            ],
           ),
           body: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
@@ -3201,16 +3357,32 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                       if ((hit['host'] ?? '').toString().isNotEmpty)
                         Flexible(child: Text((hit['host']!.toString()).replaceFirst(RegExp(r'^https?://'), ''), style: const TextStyle(color: Colors.white24, fontSize: 9, fontFamily: 'monospace'), overflow: TextOverflow.ellipsis, textAlign: TextAlign.right)),
                     ]),
+                    // v6.9.69 — Tags langues détectés, visibles et chips cyan.
                     Builder(builder: (_) {
                       final countryMap = _detectCountries(cardLiveCats);
                       if (countryMap.isEmpty) return const SizedBox.shrink();
+                      final entries = countryMap.entries.take(6).toList();
+                      final remaining = countryMap.length - entries.length;
                       return Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Wrap(spacing: 4, runSpacing: 2, children: countryMap.entries.map((e) => Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                          decoration: BoxDecoration(color: Colors.blueGrey.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(4), border: Border.all(color: Colors.blueGrey.withValues(alpha: 0.4), width: 0.6)),
-                          child: Text('${e.key} ${e.value}', style: const TextStyle(color: Colors.blueGrey, fontSize: 9)),
-                        )).toList()),
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(spacing: 4, runSpacing: 3, children: [
+                          ...entries.map((e) => Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.cyan.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.4), width: 0.5),
+                            ),
+                            child: Text('${e.key} · ${e.value}',
+                              style: const TextStyle(color: Colors.cyanAccent, fontSize: 9, fontWeight: FontWeight.w500)),
+                          )),
+                          if (remaining > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(10)),
+                              child: Text('+$remaining', style: const TextStyle(color: Colors.white54, fontSize: 9)),
+                            ),
+                        ]),
                       );
                     }),
                   ]),
@@ -3277,7 +3449,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       const SizedBox(height: 4),
       Row(children: [
         GestureDetector(
-          onTap: () => _hitsSetState(() => _hitSortOrder = _hitSortOrder == 'default' ? 'live_desc' : 'default'),
+          onTap: _showSortPicker,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
@@ -3285,7 +3457,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: _hitSortOrder != 'default' ? Colors.amber : Colors.white24, width: 0.6),
             ),
-            child: Text('↓Live', style: TextStyle(fontSize: 10, color: _hitSortOrder != 'default' ? Colors.amber : Colors.white38)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.sort, size: 10, color: _hitSortOrder != 'default' ? Colors.amber : Colors.white38),
+              const SizedBox(width: 3),
+              Text(_hitSortLabel(_hitSortOrder),
+                style: TextStyle(fontSize: 10, color: _hitSortOrder != 'default' ? Colors.amber : Colors.white38)),
+              Icon(Icons.arrow_drop_down, size: 12, color: _hitSortOrder != 'default' ? Colors.amber : Colors.white38),
+            ]),
           ),
         ),
         const SizedBox(width: 5),
@@ -4458,13 +4636,29 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         return seen.add(host);
       }).toList();
     }
-    // Tri par chaînes live décroissant
+    // Tri (v6.9.69)
     if (_hitSortOrder == 'live_desc') {
       list.sort((a, b) {
         final la = int.tryParse(a['live']?.toString() ?? '0') ?? 0;
         final lb = int.tryParse(b['live']?.toString() ?? '0') ?? 0;
         return lb.compareTo(la);
       });
+    } else if (_hitSortOrder == 'vod_desc') {
+      list.sort((a, b) {
+        final va = (int.tryParse(a['vod']?.toString() ?? '0') ?? 0) + (int.tryParse(a['series']?.toString() ?? '0') ?? 0);
+        final vb = (int.tryParse(b['vod']?.toString() ?? '0') ?? 0) + (int.tryParse(b['series']?.toString() ?? '0') ?? 0);
+        return vb.compareTo(va);
+      });
+    } else if (_hitSortOrder == 'exp_desc') {
+      int expMs(Map h) {
+        final raw = h['exp']?.toString() ?? '';
+        if (raw.isEmpty || raw == '?') return -1;
+        final n = int.tryParse(raw);
+        if (n != null) return n > 10000000000 ? n : n * 1000;
+        try { return DateTime.parse(raw).millisecondsSinceEpoch; } catch (_) {}
+        return 0;
+      }
+      list.sort((a, b) => expMs(b).compareTo(expMs(a)));
     }
     return list;
   }
