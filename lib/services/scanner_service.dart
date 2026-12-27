@@ -3436,14 +3436,32 @@ class ScannerService {
       } else {
         streamTests['ts'] = 'Non testable (pas d\'URL flux)';
       }
-      // Tests Xtream complémentaires si on a extrait user/pass
+      // Tests Xtream complémentaires si on a extrait user/pass.
+      // ⚠ Un portail MAG/Stalker pur n'a pas d'endpoint Xtream : player_api.php
+      // et get.php renvoient 404/410. Ce n'est PAS un échec du compte (les creds
+      // STB restent valides via MAC) → on l'affiche comme « N/A » et non « Failed ».
+      bool xtreamSupported = false;
       if (userVal != null && passVal != null) {
         final playerApiUrl = '$hostEndpoint/player_api.php?username=$userVal&password=$passVal';
         final (_, playerApiCode) = await _getWithCurlExe(playerApiUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
-        streamTests['player_api'] = playerApiCode == 200 ? 'API OK (Active)' : 'Failed ($playerApiCode)';
+        if (playerApiCode == 200) {
+          streamTests['player_api'] = 'API OK (Active)';
+          xtreamSupported = true;
+        } else if (playerApiCode == 404 || playerApiCode == 410) {
+          streamTests['player_api'] = 'N/A — portail MAG (pas d\'API Xtream)';
+        } else {
+          streamTests['player_api'] = 'Failed ($playerApiCode)';
+        }
         final m3uUrl = '$hostEndpoint/get.php?username=$userVal&password=$passVal&type=m3u_plus';
         final (_, m3uCode) = await _getWithCurlExe(m3uUrl, stbHeaders, baseTimeout: 5, proxy: proxy);
-        streamTests['m3u'] = m3uCode == 200 ? 'M3U généré (m3u_plus)' : 'Failed ($m3uCode)';
+        if (m3uCode == 200) {
+          streamTests['m3u'] = 'M3U généré (m3u_plus)';
+          xtreamSupported = true;
+        } else if (m3uCode == 404 || m3uCode == 410) {
+          streamTests['m3u'] = 'N/A — portail MAG (pas de lien M3U)';
+        } else {
+          streamTests['m3u'] = 'Failed ($m3uCode)';
+        }
       }
       // Test Enigma2.php (indépendant des creds)
       try {
@@ -3470,6 +3488,7 @@ class ScannerService {
         'live_total': liveTotalItems, 'vod_total': vodTotalItems, 'series_total': seriesTotalItems,
         'proxy_used': proxy?['http'] ?? '',
         'stream_tests': streamTests,
+        'xtream_supported': xtreamSupported,
       };
     } catch (e) {
       return {'valid': false, 'reason': 'Erreur', 'responseCode': 'ERROR'};

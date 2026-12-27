@@ -2019,7 +2019,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       // M3U link
       String m3uLink = 'No M3U';
       if (isMag) {
-        if (magUser != null && magPass != null) {
+        // Portail MAG pur (pas d'API Xtream) : le lien get.php n'existe pas,
+        // la lecture se fait via MAC/Stalker → on ne montre pas de lien mort.
+        final xtOk = hit['xtream_supported'] == true;
+        if (!xtOk) {
+          m3uLink = 'N/A — portail MAG (lecture via MAC/Stalker)';
+        } else if (magUser != null && magPass != null) {
           m3uLink = magM3u?.isNotEmpty == true ? magM3u! : () {
             try {
               final pu = Uri.parse(portalDisplayUrl);
@@ -2128,6 +2133,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         String _mark(String? v) {
           if (v == null) return '';
           final lower = v.toLowerCase();
+          // N/A = endpoint absent (portail MAG), pas un échec de compte → ℹ️
+          if (lower.contains('n/a') || lower.contains('portail mag')) return 'ℹ️';
           if (lower.contains('failed') || lower.contains('inactif') || lower.contains('non testable')) return '❌';
           return '✅';
         }
@@ -4295,6 +4302,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     final m3u = isMag
         ? (hit['m3u'] ?? (hit['user'] != null ? '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus' : null))
         : '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus';
+    // Lien M3U/Xtream réellement utilisable ? Portail MAG pur = non (lecture via MAC).
+    final bool xtUsable = !isMag || hit['xtream_supported'] == true;
 
     // v6.9.70 — Comptage précis à la demande (bouton dans la fiche).
     bool countLoading = false;
@@ -4461,42 +4470,60 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               const SizedBox(height: 10),
               const Divider(color: Colors.white12),
               const SizedBox(height: 6),
-              Text(t('dash_m3u_link'), style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
-              const SizedBox(height: 4),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: Colors.white12),
-                ),
-                child: Text(m3u, style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.white70)),
-              ),
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.copy, size: 16),
-                    label: Text(t('dash_copy_m3u_btn')),
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: m3u));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(t('dash_m3u_copied')), duration: const Duration(seconds: 2)),
-                      );
-                    },
+              if (xtUsable) ...[
+                Text(t('dash_m3u_link'), style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.white12),
                   ),
+                  child: Text(m3u, style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.white70)),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.share, size: 16),
-                    label: Text(t('share')),
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
-                    onPressed: () => Share.share('$credential\n$m3u'),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.copy, size: 16),
+                      label: Text(t('dash_copy_m3u_btn')),
+                      style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700]),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: m3u));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(t('dash_m3u_copied')), duration: const Duration(seconds: 2)),
+                        );
+                      },
+                    ),
                   ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.share, size: 16),
+                      label: Text(t('share')),
+                      style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo[700]),
+                      onPressed: () => Share.share('$credential\n$m3u'),
+                    ),
+                  ),
+                ]),
+              ] else
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.amber.withValues(alpha: 0.4), width: 0.7),
+                  ),
+                  child: Row(children: [
+                    const Icon(Icons.info_outline, size: 16, color: Colors.amberAccent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(t('dash_mag_no_m3u'),
+                          style: const TextStyle(color: Colors.amberAccent, fontSize: 11)),
+                    ),
+                  ]),
                 ),
-              ]),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
