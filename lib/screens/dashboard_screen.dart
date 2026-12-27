@@ -130,6 +130,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   bool _expireSoonOnly = false; // v6.9.72 — filtre « expire bientôt » (<30j)
   bool _groupByPortal = false; // v6.9.73 — vue groupée par portail
   final Set<String> _collapsedPortals = {};
+  String _hitSearch = ''; // v6.9.74 — recherche dans la page Hits
+  final TextEditingController _hitSearchCtrl = TextEditingController();
   int _tested = 0;
   int _hits = 0;
   int _expired = 0;
@@ -343,6 +345,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     _tgChatCtrl.dispose();
     _hitPlayer.dispose();
     _logScrollCtrl.dispose();
+    _hitSearchCtrl.dispose();
     _proxyRefreshTimer?.cancel();
     _netStatusTimer?.cancel();
     super.dispose();
@@ -3492,6 +3495,44 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   Widget _buildHitsHeader(bool expand, bool inPage, Widget listView) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!inPage) const SizedBox(height: 8),
+      // Barre de recherche (portail, pays, MAC, user/pass, bouquets) — v6.9.74
+      Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: SizedBox(
+          height: 36,
+          child: TextField(
+            controller: _hitSearchCtrl,
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+            cursorColor: Colors.cyanAccent,
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search, size: 16, color: Colors.white38),
+              prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 36),
+              hintText: t('dash_search_hint'),
+              hintStyle: const TextStyle(color: Colors.white30, fontSize: 11),
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.05),
+              contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: const BorderSide(color: Colors.white12)),
+              focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: const BorderSide(color: Colors.cyanAccent, width: 0.8)),
+              suffixIcon: _hitSearch.isEmpty
+                  ? null
+                  : GestureDetector(
+                      onTap: () {
+                        _hitSearchCtrl.clear();
+                        _hitsSetState(() => _hitSearch = '');
+                      },
+                      child: const Icon(Icons.close, size: 16, color: Colors.white38),
+                    ),
+            ),
+            onChanged: (v) => _hitsSetState(() => _hitSearch = v),
+          ),
+        ),
+      ),
       Row(children: [
         const Icon(Icons.verified, color: Colors.green, size: 16),
         const SizedBox(width: 6),
@@ -4812,6 +4853,20 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   // ── Filtre hits ───────────────────────────────────────────────────────────
   List<Map<String, dynamic>> get _filteredHits {
     var list = List<Map<String, dynamic>>.from(_foundHits);
+    // Recherche texte (portail, pays, MAC, user/pass, bouquets) — v6.9.74
+    final q = _hitSearch.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      list = list.where((h) {
+        final host = (h['host'] ?? widget.server).toString().toLowerCase();
+        final country = (h['country'] ?? '').toString().toLowerCase();
+        final mac = (h['mac'] ?? '').toString().toLowerCase();
+        final user = (h['user'] ?? '').toString().toLowerCase();
+        final pass = (h['pass'] ?? '').toString().toLowerCase();
+        final cats = (h['live_cats'] as List? ?? []).join(' ').toLowerCase();
+        return host.contains(q) || country.contains(q) || mac.contains(q) ||
+            user.contains(q) || pass.contains(q) || cats.contains(q);
+      }).toList();
+    }
     // Smart bouquet : ne garder que les hits qui ont au moins 1 chaîne live
     if (_smartBouquetOnly) {
       list = list.where((h) {
