@@ -128,6 +128,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   String _hitSortOrder = 'default';
   bool _dedupByHost = false;
   bool _expireSoonOnly = false; // v6.9.72 — filtre « expire bientôt » (<30j)
+  bool _groupByPortal = false; // v6.9.73 — vue groupée par portail
+  final Set<String> _collapsedPortals = {};
   int _tested = 0;
   int _hits = 0;
   int _expired = 0;
@@ -3216,10 +3218,18 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
   Widget _buildHitsSection({bool expand = false, bool inPage = false}) {
     if (_foundHits.isEmpty) return const SizedBox.shrink();
-    final listView = ListView.builder(
-      itemCount: _filteredHits.length,
-      itemBuilder: (context, index) {
-        final hit = _filteredHits[_filteredHits.length - 1 - index];
+    final flat = _filteredHits;
+    final listView = _groupByPortal
+        ? _buildGroupedHits(flat)
+        : ListView.builder(
+            itemCount: flat.length,
+            itemBuilder: (context, index) => _buildHitCard(flat[flat.length - 1 - index]),
+          );
+
+    return _buildHitsHeader(expand, inPage, listView);
+  }
+
+  Widget _buildHitCard(Map<String, dynamic> hit) {
         final isMag = hit['type'] == 'mag';
         final displayName = isMag ? '${hit['mac']}' : '${hit['user']} : ${hit['pass']}';
         final hitType = isMag ? 'MAG' : (hit['hit_type']?.toString() ?? 'XTREAM');
@@ -3422,9 +3432,64 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             ),
           ),
         );
+  }
+
+  /// Vue groupée par portail : un en-tête repliable par serveur avec compteur.
+  Widget _buildGroupedHits(List<Map<String, dynamic>> hits) {
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final h in hits) {
+      final host = (h['host'] ?? widget.server).toString().replaceFirst(RegExp(r'^https?://'), '');
+      (groups[host] ??= []).add(h);
+    }
+    final entries = groups.entries.toList()
+      ..sort((a, b) => b.value.length.compareTo(a.value.length));
+    return ListView.builder(
+      itemCount: entries.length,
+      itemBuilder: (context, i) {
+        final e = entries[i];
+        final collapsed = _collapsedPortals.contains(e.key);
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          GestureDetector(
+            onTap: () => _hitsSetState(() {
+              if (collapsed) {
+                _collapsedPortals.remove(e.key);
+              } else {
+                _collapsedPortals.add(e.key);
+              }
+            }),
+            child: Container(
+              margin: const EdgeInsets.only(top: 6, bottom: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.white12, width: 0.6),
+              ),
+              child: Row(children: [
+                Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 18, color: Colors.white54),
+                const SizedBox(width: 6),
+                const Icon(Icons.dns, size: 13, color: Colors.cyanAccent),
+                const SizedBox(width: 6),
+                Expanded(child: Text(e.key,
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                    overflow: TextOverflow.ellipsis)),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(color: Colors.cyan.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+                  child: Text('${e.value.length} ${t('dash_hits_count')}',
+                      style: const TextStyle(color: Colors.cyanAccent, fontSize: 10, fontWeight: FontWeight.bold)),
+                ),
+              ]),
+            ),
+          ),
+          if (!collapsed) ...e.value.reversed.map((h) => _buildHitCard(h)),
+        ]);
       },
     );
+  }
 
+  Widget _buildHitsHeader(bool expand, bool inPage, Widget listView) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!inPage) const SizedBox(height: 8),
       Row(children: [
@@ -3522,6 +3587,20 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             ),
             child: Text('⏰ ${t('dash_filter_expsoon')}',
                 style: TextStyle(fontSize: 10, color: _expireSoonOnly ? Colors.orangeAccent : Colors.white38)),
+          ),
+        ),
+        const SizedBox(width: 5),
+        GestureDetector(
+          onTap: () => _hitsSetState(() => _groupByPortal = !_groupByPortal),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: _groupByPortal ? Colors.cyan.withValues(alpha: 0.18) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: _groupByPortal ? Colors.cyanAccent : Colors.white24, width: 0.6),
+            ),
+            child: Text('🗂 ${t('dash_group_portal')}',
+                style: TextStyle(fontSize: 10, color: _groupByPortal ? Colors.cyanAccent : Colors.white38)),
           ),
         ),
         const Spacer(),
