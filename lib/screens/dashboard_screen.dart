@@ -127,6 +127,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   int _minLiveFilter = 0;
   String _hitSortOrder = 'default';
   bool _dedupByHost = false;
+  bool _expireSoonOnly = false; // v6.9.72 — filtre « expire bientôt » (<30j)
   int _tested = 0;
   int _hits = 0;
   int _expired = 0;
@@ -3269,6 +3270,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                         child: Text(hitType, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
                       ),
                       ..._tierBadgeWidgets(hit),
+                      ..._healthBadgeWidgets(hit),
                       const SizedBox(width: 8),
                       Expanded(
                         child: GestureDetector(
@@ -3341,6 +3343,27 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                       ),
                     Row(children: [
                       Text('⏳ ${t('lbl_expire')}: ${hit['exp'] ?? '?'}', style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                      ...() {
+                        final d = _expiryDaysLeft(hit['exp']?.toString());
+                        if (d == null) return const <Widget>[];
+                        final expired = d <= 0;
+                        if (!expired && d > 30) return const <Widget>[];
+                        final c = expired ? Colors.redAccent : Colors.orangeAccent;
+                        final label = expired ? t('dash_expired') : 'J-$d';
+                        return [
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: c.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(color: c.withValues(alpha: 0.5), width: 0.7),
+                            ),
+                            child: Text('⚠ $label',
+                                style: TextStyle(color: c, fontSize: 9, fontWeight: FontWeight.bold)),
+                          ),
+                        ];
+                      }(),
                       if ((hit['country'] ?? '').toString().isNotEmpty) ...[
                         const SizedBox(width: 8),
                         Text('${hit['country']}', style: const TextStyle(fontSize: 11)),
@@ -3485,6 +3508,20 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               border: Border.all(color: _dedupByHost ? Colors.greenAccent : Colors.white24, width: 0.6),
             ),
             child: Text('1/host', style: TextStyle(fontSize: 10, color: _dedupByHost ? Colors.greenAccent : Colors.white38)),
+          ),
+        ),
+        const SizedBox(width: 5),
+        GestureDetector(
+          onTap: () => _hitsSetState(() => _expireSoonOnly = !_expireSoonOnly),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: _expireSoonOnly ? Colors.orange.withValues(alpha: 0.18) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: _expireSoonOnly ? Colors.orangeAccent : Colors.white24, width: 0.6),
+            ),
+            child: Text('⏰ ${t('dash_filter_expsoon')}',
+                style: TextStyle(fontSize: 10, color: _expireSoonOnly ? Colors.orangeAccent : Colors.white38)),
           ),
         ),
         const Spacer(),
@@ -4340,6 +4377,22 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               const SizedBox(width: 10),
               Expanded(child: Text(t('dash_hit_detail'),
                   style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold))),
+              ...() {
+                final h = _hitHealth(hit);
+                if (h.emoji.isEmpty) return const <Widget>[];
+                return [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: h.color.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: h.color.withValues(alpha: 0.5), width: 0.8),
+                    ),
+                    child: Text('${h.emoji} ${h.label}',
+                        style: TextStyle(color: h.color, fontSize: 11, fontWeight: FontWeight.bold)),
+                  ),
+                ];
+              }(),
             ]),
             const SizedBox(height: 16),
             _hitDetailRow('Credential', credential, Colors.greenAccent),
@@ -4702,6 +4755,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         return _hitLangFilters.any((kw) => cats.contains(kw) || host.contains(kw));
       }).toList();
     }
+    // Filtre « expire bientôt » : garde les hits qui expirent dans <30j (non expirés)
+    if (_expireSoonOnly) {
+      list = list.where((h) {
+        final d = _expiryDaysLeft(h['exp']?.toString());
+        return d != null && d > 0 && d <= 30;
+      }).toList();
+    }
     // Déduplication par hôte
     if (_dedupByHost) {
       final seen = <String>{};
@@ -4859,6 +4919,74 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     if (live >= 100) return (label: 'SILVER', color: const Color(0xFF9DB4C0));
     if (live >= 20)  return (label: 'BRONZE', color: const Color(0xFFCD7F32));
     return (label: '', color: Colors.transparent);
+  }
+
+  // ── Santé & expiration (v6.9.72) ────────────────────────────────────────
+  static const Map<String, int> _monthNames = {
+    'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6,
+    'july': 7, 'august': 8, 'september': 9, 'october': 10, 'november': 11, 'december': 12,
+  };
+
+  /// Parse une date d'expiration dans les formats rencontrés : timestamp Unix,
+  /// ISO, jj/mm/aaaa (le plus courant après normalisation), ou texte serveur
+  /// anglais « October 20, 2027 ». Renvoie null si inconnue/illimitée.
+  DateTime? _parseExpiry(String? raw) {
+    if (raw == null) return null;
+    final s = raw.trim();
+    if (s.isEmpty) return null;
+    final low = s.toLowerCase();
+    if (low.contains('unlimited') || low.contains('illimit')) return null;
+    if (low == 'inconnu' || low == 'inconnue' || low == 'n/a' || low == '?') return null;
+    final ts = int.tryParse(s.split('(').first.trim());
+    if (ts != null && ts > 946684800) return DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+    final iso = DateTime.tryParse(s);
+    if (iso != null) return iso;
+    final dm = RegExp(r'(\d{1,4})[/\-](\d{1,2})[/\-](\d{1,4})').firstMatch(s);
+    if (dm != null) {
+      final a = int.parse(dm.group(1)!), b = int.parse(dm.group(2)!), c = int.parse(dm.group(3)!);
+      try { return a > 31 ? DateTime(a, b, c) : DateTime(c, b, a); } catch (_) {}
+    }
+    final em = RegExp(r'([a-zéû]+)\s+(\d{1,2}),?\s+(\d{4})').firstMatch(low);
+    if (em != null) {
+      final mo = _monthNames[em.group(1)];
+      if (mo != null) { try { return DateTime(int.parse(em.group(3)!), mo, int.parse(em.group(2)!)); } catch (_) {} }
+    }
+    return null;
+  }
+
+  int? _expiryDaysLeft(String? raw) {
+    final dt = _parseExpiry(raw);
+    if (dt == null) return null;
+    return dt.difference(DateTime.now()).inDays;
+  }
+
+  /// Santé de connexion : le flux marche-t-il vraiment, et le compte est-il
+  /// encore valide ? Distinct du tier (qui mesure la richesse de contenu).
+  ({String emoji, String label, Color color}) _hitHealth(Map<String, dynamic> hit) {
+    final tests = hit['stream_tests'] as Map?;
+    final ts = (tests?['ts'] ?? '').toString().toLowerCase();
+    final flux = (hit['flux_status'] ?? '').toString().toLowerCase();
+    final days = _expiryDaysLeft(hit['exp']?.toString());
+    final dead = ts.contains('inactif') || ts.contains('timeout');
+    final active = ts.contains('actif') || flux.contains('actif') || flux.contains('✅') ||
+        flux.contains('302') || flux.contains('200');
+    if ((days != null && days <= 0) || dead) {
+      return (emoji: '🔴', label: t('dash_health_low'), color: Colors.redAccent);
+    }
+    if (days != null && days <= 7) {
+      return (emoji: '🟡', label: t('dash_health_mid'), color: Colors.amberAccent);
+    }
+    if (active) return (emoji: '🟢', label: t('dash_health_good'), color: Colors.greenAccent);
+    return (emoji: '', label: '', color: Colors.transparent);
+  }
+
+  List<Widget> _healthBadgeWidgets(Map<String, dynamic> hit) {
+    final h = _hitHealth(hit);
+    if (h.emoji.isEmpty) return [];
+    return [
+      const SizedBox(width: 5),
+      Text(h.emoji, style: const TextStyle(fontSize: 11)),
+    ];
   }
 
   double _expiryProgress(String? expiry) {
