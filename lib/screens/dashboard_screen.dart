@@ -16,6 +16,7 @@ import 'package:executor/executor.dart';
 import '../services/scanner_service.dart';
 import '../services/theme_provider.dart';
 import '../services/mac_learning_service.dart';
+import '../services/media_counter_service.dart';
 import '../services/scan_foreground_service.dart';
 import '../services/ai_manager.dart';
 import '../services/telegram_notifier.dart';
@@ -4295,6 +4296,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
         ? (hit['m3u'] ?? (hit['user'] != null ? '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus' : null))
         : '${hit['host']}/get.php?username=${hit['user']}&password=${hit['pass']}&type=m3u_plus';
 
+    // v6.9.70 — Comptage précis à la demande (bouton dans la fiche).
+    bool countLoading = false;
+    MediaCounts? exact;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -4302,7 +4307,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (_) => DraggableScrollableSheet(
+      builder: (_) => StatefulBuilder(builder: (ctx, setSheet) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.6,
         maxChildSize: 0.9,
@@ -4332,9 +4337,51 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             _hitDetailRow('Portail', hit['host']?.toString() ?? '?', Colors.yellow),
             if (proxyUsed.isNotEmpty) _hitDetailRow('Proxy', proxyUsed, Colors.purpleAccent),
             _hitDetailRow('Expire', hit['exp']?.toString() ?? '?', Colors.orangeAccent),
-            _hitDetailRow('Live', hit['live']?.toString() ?? '0', Colors.cyanAccent),
-            _hitDetailRow('VOD', hit['vod']?.toString() ?? '0', Colors.cyanAccent),
-            _hitDetailRow('Séries', hit['series']?.toString() ?? '0', Colors.cyanAccent),
+            // ── Live / VOD / Séries : exact si compté, sinon bouquets ──
+            _hitDetailRow(
+              'Live',
+              exact != null ? '${exact!.live}' : '${liveCount} ${t('dash_count_bouquets')}',
+              exact != null ? Colors.greenAccent : Colors.cyanAccent,
+            ),
+            _hitDetailRow(
+              'VOD',
+              exact != null ? '${exact!.vod}' : '${vodCount} ${t('dash_count_bouquets')}',
+              exact != null ? Colors.greenAccent : Colors.cyanAccent,
+            ),
+            _hitDetailRow(
+              'Séries',
+              exact != null ? '${exact!.series}' : '${seriesCount} ${t('dash_count_bouquets')}',
+              exact != null ? Colors.greenAccent : Colors.cyanAccent,
+            ),
+            const SizedBox(height: 6),
+            // Bouton « Compter précisément » / spinner / résultat
+            if (exact == null)
+              Center(
+                child: countLoading
+                    ? Row(mainAxisSize: MainAxisSize.min, children: [
+                        const SizedBox(width: 16, height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent)),
+                        const SizedBox(width: 8),
+                        Text(t('dash_count_loading'),
+                            style: const TextStyle(color: Colors.cyanAccent, fontSize: 12)),
+                      ])
+                    : TextButton.icon(
+                        icon: const Icon(Icons.query_stats, size: 16, color: Colors.cyanAccent),
+                        label: Text(t('dash_count_exact_btn'),
+                            style: const TextStyle(color: Colors.cyanAccent, fontSize: 12)),
+                        onPressed: () async {
+                          setSheet(() => countLoading = true);
+                          final r = await MediaCounterService.countExact(hit);
+                          setSheet(() { countLoading = false; exact = r; });
+                        },
+                      ),
+              )
+            else if (exact!.error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('⚠ ${exact!.error}',
+                    style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+              ),
             // ── Catégories ──────────────────────────────────────────────────
             () {
               final liveCats  = hit['live_cats']   as List? ?? [];
@@ -4473,7 +4520,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             ],
           ],
         ),
-      ),
+      )),
     );
   }
 
