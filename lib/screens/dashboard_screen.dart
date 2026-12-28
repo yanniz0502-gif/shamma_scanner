@@ -3001,6 +3001,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             const SizedBox(width: 4),
             Expanded(child: _resultChip('${pm.blacklistedCount}', t('dash_banned_lbl'), kWarn, kBgInner)),
           ],
+          if (pm.cooledDownCount > 0) ...[
+            const SizedBox(width: 4),
+            Expanded(child: _resultChip('${pm.cooledDownCount}', t('dash_cooldown_lbl'), const Color(0xFF00B8D4), kBgInner)),
+          ],
           const SizedBox(width: 4),
           Expanded(child: _resultChip('${pm.usedCount}', t('dash_used_lbl'), kInfo, kBgInner)),
         ]),
