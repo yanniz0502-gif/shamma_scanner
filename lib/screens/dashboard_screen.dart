@@ -3709,6 +3709,14 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             },
           ),
           ListTile(
+            leading: const Icon(Icons.dvr, color: Colors.tealAccent, size: 20),
+            title: Text(t('dash_copy_config'), style: const TextStyle(color: Colors.white, fontSize: 13)),
+            onTap: () {
+              Navigator.pop(ctx);
+              _copyPortalConfig(hit);
+            },
+          ),
+          ListTile(
             leading: const Icon(Icons.play_circle_outline, color: Colors.greenAccent, size: 20),
             title: Text(t('dash_test_playback'), style: const TextStyle(color: Colors.white, fontSize: 13)),
             onTap: () {
@@ -4519,6 +4527,22 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
             _hitDetailRow('Portail', hit['host']?.toString() ?? '?', Colors.yellow),
             if (proxyUsed.isNotEmpty) _hitDetailRow('Proxy', proxyUsed, Colors.purpleAccent),
             _hitDetailRow('Expire', hit['exp']?.toString() ?? '?', Colors.orangeAccent),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.dvr, size: 15, color: Colors.tealAccent),
+                label: Text(t('dash_copy_config'),
+                    style: const TextStyle(color: Colors.tealAccent, fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: Colors.tealAccent, width: 0.7),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                onPressed: () => _copyPortalConfig(hit),
+              ),
+            ),
+            const SizedBox(height: 4),
             // ── Live / VOD / Séries : exact si compté, sinon bouquets ──
             _hitDetailRow(
               'Live',
@@ -5121,6 +5145,45 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       const SizedBox(width: 5),
       Text(h.emoji, style: const TextStyle(fontSize: 11)),
     ];
+  }
+
+  /// Bloc config prêt à coller dans un lecteur externe (TiviMate, boîtier…).
+  /// MAG : Portail + MAC (+ token). Xtream : Host + user/pass (+ M3U).
+  String _buildPortalConfigBlock(Map<String, dynamic> hit) {
+    final isMag = hit['type'] == 'mag';
+    final host = (hit['host'] ?? '').toString();
+    final b = StringBuffer();
+    if (isMag) {
+      final portal = (hit['portal_url']?.toString().isNotEmpty == true)
+          ? hit['portal_url'].toString()
+          : host;
+      b.writeln('Portal: $portal');
+      b.writeln('MAC: ${hit['mac'] ?? ''}');
+      final tok = hit['token']?.toString() ?? '';
+      if (tok.isNotEmpty) b.writeln('Token: $tok');
+      final u = hit['user']?.toString() ?? '';
+      final p = hit['pass']?.toString() ?? '';
+      if (u.isNotEmpty && p.isNotEmpty) {
+        b.writeln('Username: $u');
+        b.writeln('Password: $p');
+      }
+    } else {
+      b.writeln('Host: $host');
+      b.writeln('Username: ${hit['user'] ?? ''}');
+      b.writeln('Password: ${hit['pass'] ?? ''}');
+      final m3u = hit['m3u']?.toString() ?? '';
+      if (m3u.isNotEmpty) b.writeln('M3U: $m3u');
+    }
+    final exp = hit['exp']?.toString() ?? '';
+    if (exp.isNotEmpty && exp != '?') b.writeln('Expire: $exp');
+    return b.toString().trim();
+  }
+
+  void _copyPortalConfig(Map<String, dynamic> hit) {
+    Clipboard.setData(ClipboardData(text: _buildPortalConfigBlock(hit)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(t('dash_config_copied')), duration: const Duration(seconds: 1), backgroundColor: Colors.teal),
+    );
   }
 
   double _expiryProgress(String? expiry) {
