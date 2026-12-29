@@ -88,6 +88,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   Map<String, dynamic>? _zapVignette;
   Timer? _zapVignetteTimer;
 
+  // v6.9.87 — badge stats permanent (résolution/codec/FPS) dans le coin du lecteur
+  bool _showStatsOverlay = false;
+  Timer? _statsRefreshTimer;
+
   // ── Plein écran ────────────────────────────────────────────────────────────
   bool _fullscreen = false;
   bool _controlsVisible = true;
@@ -273,6 +277,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     });
     _initContent();
+    // v6.9.87 — restaure la préférence du badge stats
+    SharedPreferences.getInstance().then((p) {
+      final v = p.getBool('show_stats_overlay') ?? false;
+      if (!mounted) return;
+      if (v) {
+        setState(() => _showStatsOverlay = true);
+        _startStatsRefresh();
+      }
+    });
   }
 
   @override
@@ -288,6 +301,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _bufferSub?.cancel();
     _gestureTimer?.cancel();
     _zapVignetteTimer?.cancel();
+    _statsRefreshTimer?.cancel();
     _controlsTimer?.cancel();
     _playbackWatchdogTimer?.cancel();
     _bufferWatchdogTimer?.cancel();
@@ -984,6 +998,152 @@ class _PlayerScreenState extends State<PlayerScreen>
       SnackBar(content: Text(t('pl_creds_copied')), duration: const Duration(seconds: 2)));
   }
 
+  // ── v6.9.87 — Badge stats permanent (toggle) ───────────────────────────────
+  void _toggleStatsOverlay() {
+    setState(() => _showStatsOverlay = !_showStatsOverlay);
+    SharedPreferences.getInstance().then((p) => p.setBool('show_stats_overlay', _showStatsOverlay));
+    if (_showStatsOverlay) _startStatsRefresh(); else _stopStatsRefresh();
+  }
+
+  void _startStatsRefresh() {
+    _statsRefreshTimer?.cancel();
+    _statsRefreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _stopStatsRefresh() {
+    _statsRefreshTimer?.cancel();
+    _statsRefreshTimer = null;
+  }
+
+  /// Récupère un petit résumé une-ligne : résolution · codec vidéo · FPS · codec audio.
+  String _streamStatsOneLine() {
+    try {
+      final tracks = _player.state.tracks;
+      final vp = _player.state.videoParams;
+      final video = tracks.video.where((t) => t.id != 'no').toList();
+      final audio = tracks.audio.where((t) => t.id != 'no').toList();
+      final curAud = _player.state.track.audio;
+      final parts = <String>[];
+      final w = vp.dw ?? vp.w ?? (video.isNotEmpty ? video.first.w : null);
+      final h = vp.dh ?? vp.h ?? (video.isNotEmpty ? video.first.h : null);
+      if (w != null && h != null) parts.add('${w}×$h');
+      if (video.isNotEmpty) {
+        final c = video.first.codec ?? '';
+        if (c.isNotEmpty) parts.add(c.toUpperCase());
+        final f = video.first.fps;
+        if (f != null && f > 0) parts.add('${f.toStringAsFixed(0)} fps');
+      }
+      if (audio.isNotEmpty) {
+        final act = audio.firstWhere((t) => t.id == curAud.id, orElse: () => audio.first);
+        final c = act.codec ?? '';
+        if (c.isNotEmpty) parts.add(c.toUpperCase());
+      }
+      return parts.isEmpty ? '…' : parts.join(' · ');
+    } catch (_) { return '…'; }
+  }
+
+  Widget _buildStatsBadge() {
+    if (!_showStatsOverlay) return const SizedBox.shrink();
+    return Positioned(
+      top: 8, left: 8,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: Colors.white12, width: 0.5),
+          ),
+          child: Text(_streamStatsOneLine(),
+              style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace', letterSpacing: 0.5)),
+        ),
+      ),
+    );
+  }
+
+  // ── v6.9.87 — Menu « Hits récents » (zapping inter-comptes) ────────────────
+  Future<void> _showRecentHitsMenu() async {
+    final prefs = await SharedPreferences.getInstance();
+    final items = <Map<String, dynamic>>[];
+    for (final key in prefs.getKeys()) {
+      if (!key.startsWith('hits_')) continue;
+      final lines = prefs.getStringList(key) ?? const [];
+      for (final s in lines.reversed) {
+        final parts = s.split('\x1F');
+        if (parts.length < 9) continue;
+        items.add({
+          'type': parts[0], 'user': parts[1], 'pass': parts[2],
+          'mac': parts[3], 'live': parts[4], 'vod': parts[5],
+          'series': parts[6], 'exp': parts.length > 7 ? parts[7] : '',
+          'host': parts.length > 8 ? parts[8] : '',
+          'server': parts.length > 8 ? parts[8] : '',
+        });
+      }
+    }
+    if (items.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Aucun hit enregistré'), duration: Duration(seconds: 2)));
+      return;
+    }
+    final last = items.take(20).toList();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context, backgroundColor: const Color(0xFF0C0C1A),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
+      builder: (_) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(children: [
+            Icon(Icons.history, color: Colors.cyanAccent, size: 18),
+            SizedBox(width: 8),
+            Text('Hits récents', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+          ])),
+        const Divider(height: 1, color: Colors.white12),
+        Flexible(child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: last.length,
+          itemBuilder: (_, i) {
+            final h = last[i];
+            final isMag = h['type'] == 'mag';
+            final host = (h['host'] ?? '').toString();
+            final shortHost = host.replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+            final sub = isMag
+                ? 'MAG · ${(h['mac'] ?? '').toString().toUpperCase()}'
+                : 'XTR · ${h['user']}';
+            final counts = 'L:${h['live']} · V:${h['vod']} · S:${h['series']}';
+            final current = host == (widget.hit['host'] ?? widget.hit['server']) &&
+                            h['mac'] == widget.hit['mac'] &&
+                            h['user'] == widget.hit['user'];
+            return ListTile(
+              dense: true,
+              leading: Icon(isMag ? Icons.settings_input_antenna : Icons.cloud,
+                color: current ? Colors.amberAccent : Colors.cyanAccent, size: 20),
+              title: Text(shortHost,
+                style: TextStyle(color: Colors.white, fontSize: 12,
+                  fontWeight: current ? FontWeight.bold : FontWeight.normal),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('$sub · $counts',
+                style: const TextStyle(color: Colors.white54, fontSize: 10, fontFamily: 'monospace'),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: current
+                ? const Icon(Icons.radio_button_checked, color: Colors.amberAccent, size: 16)
+                : const Icon(Icons.chevron_right, color: Colors.white38, size: 18),
+              onTap: () {
+                Navigator.pop(context);
+                if (current) return;
+                Navigator.pushReplacement(context, MaterialPageRoute(
+                  builder: (_) => PlayerScreen(hit: h, language: widget.language),
+                ));
+              },
+            );
+          },
+        )),
+      ])),
+    );
+  }
+
   // ── STREAM INFO ────────────────────────────────────────────────────────────
   void _showStreamInfoSheet() {
     final tracks = _player.state.tracks;
@@ -1356,6 +1516,11 @@ class _PlayerScreenState extends State<PlayerScreen>
           setState(() {});
           return KeyEventResult.handled;
         }
+        // I : toggle stats overlay (v6.9.87)
+        if (k == LogicalKeyboardKey.keyI) {
+          _toggleStatsOverlay();
+          return KeyEventResult.handled;
+        }
         // ← / → : seek -10s / +10s (VOD seulement)
         if (!_isLive && k == LogicalKeyboardKey.arrowLeft) {
           _seekRelative(-10); return KeyEventResult.handled;
@@ -1401,6 +1566,17 @@ class _PlayerScreenState extends State<PlayerScreen>
             icon: const Icon(Icons.bookmark_add_outlined, color: Colors.amberAccent, size: 20),
             tooltip: t('save_to_library'),
             onPressed: _saveToLibrary,
+          ),
+          IconButton(
+            icon: Icon(Icons.history, color: Colors.cyanAccent.withValues(alpha: 0.9), size: 20),
+            tooltip: 'Hits récents',
+            onPressed: _showRecentHitsMenu,
+          ),
+          IconButton(
+            icon: Icon(_showStatsOverlay ? Icons.insights : Icons.insights_outlined,
+                color: _showStatsOverlay ? Colors.greenAccent : Colors.white54, size: 20),
+            tooltip: _showStatsOverlay ? 'Masquer les stats de flux' : 'Afficher les stats de flux',
+            onPressed: _toggleStatsOverlay,
           ),
           if (_isLive) IconButton(
             icon: Icon(_isCurrentRecording() ? Icons.stop_circle : Icons.fiber_manual_record,
@@ -1514,6 +1690,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                     top: 10, right: 10,
                     child: _ZapVignette(data: _zapVignette!),
                   ),
+                // v6.9.87 — Badge stats permanent (toggle)
+                _buildStatsBadge(),
                 // Overlay reconnexion watchdog
                 if (_reconnecting)
                   Container(
@@ -1811,6 +1989,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           ]),
           child: Video(controller: _ctrl, controls: null, fit: _videoFit),
         ),
+        // v6.9.87 — badge stats aussi en plein écran
+        _buildStatsBadge(),
         IptvControlsOverlay(
           player: _player,
           isLive: _isLive,
