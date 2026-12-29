@@ -2275,6 +2275,14 @@ class _PlayerScreenState extends State<PlayerScreen>
           (v) => setState(() => _vodSearch = v))),
       _sortButton(_vodSort, (v) => setState(() => _vodSort = v)),
     ]);
+    // v6.9.84 — rail d'affiches en haut : grandes pochettes, tap = lance
+    final posterRail = _buildPosterRail(
+      items: items,
+      icon: '📽️',
+      label: 'Affiches du compte',
+      isSeries: false,
+      onTap: (item) => _isMag ? _showMagVodDetail(item) : _playXtreamVod(item),
+    );
     final listWidget = _buildVodList(items);
     return _wrapWithSideColumns(
       cats: _vodCats,
@@ -2286,8 +2294,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (selKey != null) _loadXtreamItems(1, selKey);
         }
       },
-      wideContent: Column(children: [searchRow, Expanded(child: listWidget)]),
+      wideContent: Column(children: [posterRail, searchRow, Expanded(child: listWidget)]),
       narrow: Column(children: [
+        posterRail,
         searchRow,
         if (_vodCats.isNotEmpty)
           _catBar(_vodCats, _vodCatSel, (id, name) {
@@ -2295,6 +2304,81 @@ class _PlayerScreenState extends State<PlayerScreen>
             else { setState(() => _vodCatSel = id); _loadXtreamItems(1, id); }
           }),
         Expanded(child: listWidget),
+      ]),
+    );
+  }
+
+  // ── v6.9.84 — Rail d'affiches horizontal ──────────────────────────────────
+  Widget _buildPosterRail({
+    required List<Map> items,
+    required String icon,
+    required String label,
+    required bool isSeries,
+    required void Function(Map) onTap,
+  }) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final rail = items.take(24).toList();
+    return Container(
+      height: 210,
+      margin: const EdgeInsets.only(top: 6, bottom: 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 12, bottom: 4),
+          child: Text('$icon  $label',
+              style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+        ),
+        Expanded(child: ListView.builder(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          itemCount: rail.length,
+          itemBuilder: (_, i) {
+            final item = rail[i];
+            final name = item['name']?.toString() ?? '';
+            final rating = item['rating']?.toString() ?? '';
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => onTap(item),
+                child: SizedBox(
+                  width: 110,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    FutureBuilder<String?>(
+                      future: _poster(name, isSeries: isSeries),
+                      builder: (_, snap) {
+                        final url = snap.data?.isNotEmpty == true
+                            ? snap.data
+                            : (item['cover']?.toString().isNotEmpty == true
+                                ? item['cover'].toString()
+                                : (item['stream_icon']?.toString().isNotEmpty == true
+                                    ? item['stream_icon'].toString() : null));
+                        final Widget placeholder = Container(
+                          width: 110, height: 150,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1a1a3a),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Center(child: _posterIcon(isSeries)),
+                        );
+                        if (url == null) return placeholder;
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Image.network(url, width: 110, height: 150, fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => placeholder),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 4),
+                    Text(name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: Colors.white)),
+                    if (rating.isNotEmpty && rating != '0')
+                      Text('⭐ $rating', style: const TextStyle(fontSize: 10, color: Colors.amber)),
+                  ]),
+                ),
+              ),
+            );
+          },
+        )),
       ]),
     );
   }
@@ -2366,6 +2450,14 @@ class _PlayerScreenState extends State<PlayerScreen>
           (v) => setState(() => _seriesSearch = v))),
       _sortButton(_seriesSort, (v) => setState(() => _seriesSort = v)),
     ]);
+    // v6.9.84 — rail d'affiches en haut
+    final posterRail = _buildPosterRail(
+      items: items,
+      icon: '📺',
+      label: 'Séries du compte',
+      isSeries: true,
+      onTap: (item) => _isMag ? _showMagSeriesDetail(item) : _showXtreamSeries(item),
+    );
     final listWidget = _buildSeriesList(items);
     return _wrapWithSideColumns(
       cats: _seriesCats,
@@ -2377,8 +2469,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (selKey != null) _loadXtreamItems(2, selKey);
         }
       },
-      wideContent: Column(children: [searchRow, Expanded(child: listWidget)]),
+      wideContent: Column(children: [posterRail, searchRow, Expanded(child: listWidget)]),
       narrow: Column(children: [
+        posterRail,
         searchRow,
         if (_seriesCats.isNotEmpty)
           _catBar(_seriesCats, _seriesCatSel, (id, name) {
