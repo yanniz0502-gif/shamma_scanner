@@ -1688,7 +1688,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     // afficher « 0 hit / mauvais combo » à tort.
     final totalHits = _hits;
     final byCode = <String,int>{};
-    int hits = 0, tos = 0, banIp = 0, waf = 0, rateLimit = 0, cfErr = 0, httpOk = 0, other = 0;
+    int hits = 0, tos = 0, banIp = 0, waf = 0, rateLimit = 0, cfErr = 0, httpOk = 0;
     for (final log in recent) {
       final code = (log['code']?.toString() ?? '?').toUpperCase();
       byCode[code] = (byCode[code] ?? 0) + 1;
@@ -1701,7 +1701,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       if (code.startsWith('CF-')) { cfErr++; continue; }
       if (code.startsWith('200') || code.startsWith('401') || code.startsWith('403')
           || code.startsWith('404') || code.startsWith('512')) { httpOk++; continue; }
-      other++;
     }
 
     // Classer par fréquence
@@ -1980,16 +1979,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final isMag      = hit['type'] == 'mag';
 
       // ── helpers ────────────────────────────────────────────────────────────
-      String _fluxIcon(String? st) {
-        if (st == null || st.isEmpty || st == 'N/A') return '⏭️';
-        final c = int.tryParse(st);
-        if (c == null) return st == 'ERR' ? '❌' : '⏭️';
-        if (c >= 200 && c < 400) return '✅';
-        if (c == 401 || c == 403) return '⛔';
-        if (c == 404) return '❌';
-        return '⚠️';
-      }
-
       String _expIcon(String? exp) {
         if (exp == null || exp.isEmpty || exp == 'Inconnu' || exp == 'Unlimited') return '';
         try {
@@ -5139,40 +5128,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       ]),
     );
   }
-
-  // Stat strip cell (used in horizontal bandeau)
-  Widget _buildStatCell(String value, String label, Color color) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(
-          value,
-          style: TextStyle(
-            color: color,
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-            fontFamily: 'monospace',
-          ),
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: TextStyle(color: Colors.white38, fontSize: 9, letterSpacing: 1.1),
-          textAlign: TextAlign.center,
-        ),
-      ]),
-    );
-  }
-
-  Widget _liveStatMini(String value, String label, Color color) => Column(
-    crossAxisAlignment: CrossAxisAlignment.center,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(value, style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.bold)),
-      Text(label, style: const TextStyle(color: Colors.white38, fontSize: 8, letterSpacing: 0.8)),
-    ],
-  );
 
   // ── Helpers visuels — Tier + Expiry ─────────────────────────────────────
 

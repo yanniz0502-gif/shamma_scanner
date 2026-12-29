@@ -2734,7 +2734,7 @@ class ScannerService {
     // La paire externe est `(…)` et non `{…}` : ce n'est pas du JSON — c'est le
     // format attendu par les portails qui vérifient le header metrics.
     final metricsEnc = Uri.encodeComponent(
-      '("mac":"$macDecode","sn":"$sn","model":"${successModel ?? 'MAG250'}","type":"STB","uid":"$devId","random":"")');
+      '("mac":"$macDecode","sn":"$sn","model":"$successModel","type":"STB","uid":"$devId","random":"")');
     String successProfileVariant = 'aucune';
     try {
       // Timeouts adaptatifs : proxy résidentiel = 500ms-2s de latence → doubler

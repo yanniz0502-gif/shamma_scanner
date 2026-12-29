@@ -937,7 +937,6 @@ class _MenuTile extends StatelessWidget {
   final bool featured;
 
   const _MenuTile({
-    super.key,
     required this.icon,
     required this.color,
     required this.title,

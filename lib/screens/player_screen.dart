@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:flutter/services.dart' show MethodChannel;
 import '../services/scanner_service.dart';
 import '../services/translations.dart';
 import '../services/xtream_service.dart';
