@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -295,6 +296,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _vodSearchCtrl.dispose();
     _seriesSearchCtrl.dispose();
     _liveSearchCtrl.dispose();
+    for (final c in _railCtrls.values) { c.dispose(); }
     _player.dispose();
     if (_fullscreen) _exitFullscreen();
     // v6.9.50 — Restaure le mode d'affichage système par défaut en sortant du
@@ -2309,6 +2311,18 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   // ── v6.9.84 — Rail d'affiches horizontal ──────────────────────────────────
+  // v6.9.85 — molette souris → scroll horizontal + drag souris + flèches ◀ ▶
+  final Map<String, ScrollController> _railCtrls = {};
+
+  ScrollController _railController(String key) =>
+      _railCtrls.putIfAbsent(key, () => ScrollController());
+
+  void _railNudge(ScrollController c, double delta) {
+    if (!c.hasClients) return;
+    final target = (c.offset + delta).clamp(c.position.minScrollExtent, c.position.maxScrollExtent);
+    c.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+  }
+
   Widget _buildPosterRail({
     required List<Map> items,
     required String icon,
@@ -2318,6 +2332,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }) {
     if (items.isEmpty) return const SizedBox.shrink();
     final rail = items.take(24).toList();
+    final ctrl = _railController('${label}_${isSeries ? "s" : "v"}');
     return Container(
       height: 210,
       margin: const EdgeInsets.only(top: 6, bottom: 2),
@@ -2327,11 +2342,24 @@ class _PlayerScreenState extends State<PlayerScreen>
           child: Text('$icon  $label',
               style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
         ),
-        Expanded(child: ListView.builder(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          itemCount: rail.length,
-          itemBuilder: (_, i) {
+        Expanded(child: Stack(children: [
+          Listener(
+            onPointerSignal: (e) {
+              if (e is PointerScrollEvent) {
+                final dy = e.scrollDelta.dy;
+                final dx = e.scrollDelta.dx;
+                final delta = dx.abs() > dy.abs() ? dx : dy;
+                _railNudge(ctrl, delta * 2);
+              }
+            },
+            child: ScrollConfiguration(
+              behavior: const _DragScrollBehavior(),
+              child: ListView.builder(
+                controller: ctrl,
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                itemCount: rail.length,
+                itemBuilder: (_, i) {
             final item = rail[i];
             final name = item['name']?.toString() ?? '';
             final rating = item['rating']?.toString() ?? '';
@@ -2377,8 +2405,31 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ),
               ),
             );
-          },
-        )),
+                },
+              ),
+            ),
+          ),
+          Positioned(left: 0, top: 0, bottom: 0, child: Center(
+            child: Material(color: Colors.black.withValues(alpha: 0.55), shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => _railNudge(ctrl, -300),
+                child: const Padding(padding: EdgeInsets.all(6),
+                  child: Icon(Icons.chevron_left, color: Colors.white, size: 22)),
+              ),
+            ),
+          )),
+          Positioned(right: 0, top: 0, bottom: 0, child: Center(
+            child: Material(color: Colors.black.withValues(alpha: 0.55), shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => _railNudge(ctrl, 300),
+                child: const Padding(padding: EdgeInsets.all(6),
+                  child: Icon(Icons.chevron_right, color: Colors.white, size: 22)),
+              ),
+            ),
+          )),
+        ])),
       ]),
     );
   }
@@ -3315,4 +3366,16 @@ class _ActorCard extends StatelessWidget {
     color: const Color(0xFF1A2A3A),
     child: const Icon(Icons.person, color: Colors.white38, size: 24),
   );
+}
+
+// v6.9.85 — permet le drag souris sur les ListView horizontales (rails d'affiches)
+class _DragScrollBehavior extends MaterialScrollBehavior {
+  const _DragScrollBehavior();
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.trackpad,
+      };
 }
