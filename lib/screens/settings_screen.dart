@@ -297,6 +297,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           )),
+          // v6.9.82 — Palette perso (visible quand « Mon thème » est actif)
+          AnimatedBuilder(
+            animation: ThemeProvider.instance,
+            builder: (context, _) {
+              if (!ThemeProvider.instance.isCustomActive) return const SizedBox.shrink();
+              return Column(children: [
+                const SizedBox(height: 8),
+                _buildCustomPaletteCard(context),
+              ]);
+            },
+          ),
           const SizedBox(height: 8),
           _card(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -742,6 +753,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: inner));
     }),
     );
+  }
+
+  // v6.9.82 — Palette pour chaque rôle de « Mon thème ».
+  // Chaque pastille applique la couleur au slot visé et met à jour l'UI
+  // instantanément via ThemeProvider.notifyListeners.
+  static const List<Color> _paletteNeutral = [
+    Color(0xFF00E5FF), Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFA78BFA),
+    Color(0xFFEC4899), Color(0xFFF472B6), Color(0xFFFB923C), Color(0xFFFACC15),
+    Color(0xFF4ADE80), Color(0xFF2DD4BF), Color(0xFFF87171), Color(0xFFFFFFFF),
+  ];
+  static const List<Color> _paletteResult = [
+    Color(0xFF7DFFB2), Color(0xFF4ADE80), Color(0xFF34D399), Color(0xFF86EFAC),
+    Color(0xFFB4FF9F), Color(0xFFD4FF4A), Color(0xFF2ECC71), Color(0xFF00B860),
+    Color(0xFF00E5FF), Color(0xFF38BDF8), Color(0xFFBEF264), Color(0xFFCCFBF1),
+  ];
+  static const List<Color> _paletteWarn = [
+    Color(0xFFFFB86B), Color(0xFFFB923C), Color(0xFFF59E0B), Color(0xFFFACC15),
+    Color(0xFFFFCC00), Color(0xFFFF9F1C), Color(0xFFFCA5A5), Color(0xFF7DD3FC),
+    Color(0xFFF472B6), Color(0xFFFFD166), Color(0xFFFFEE58), Color(0xFFFF8A65),
+  ];
+  static const List<Color> _paletteBad = [
+    Color(0xFFFF5F5F), Color(0xFFEF4444), Color(0xFFDC2626), Color(0xFFD32F2F),
+    Color(0xFFE63946), Color(0xFFFF4D6D), Color(0xFFFB7185), Color(0xFFE11D48),
+    Color(0xFFD52B1E), Color(0xFFFF6B6B), Color(0xFFCF6679), Color(0xFFB91C1C),
+  ];
+
+  Widget _buildCustomPaletteCard(BuildContext context) {
+    return _card(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          Container(
+            width: 32, height: 32,
+            decoration: BoxDecoration(
+              color: ThemeProvider.instance.customPrimary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(Icons.brush_outlined,
+                color: ThemeProvider.instance.customPrimary, size: 17),
+          ),
+          const SizedBox(width: 12),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t('set_custom_palette'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+            Text(t('set_custom_palette_sub'), style: const TextStyle(color: Colors.white38, fontSize: 10)),
+          ]),
+        ]),
+        const SizedBox(height: 12),
+        _slotRow(t('set_slot_primary'), 'primary',
+            ThemeProvider.instance.customPrimary, _paletteNeutral),
+        const SizedBox(height: 8),
+        _slotRow(t('set_slot_result'), 'result',
+            ThemeProvider.instance.customResult, _paletteResult),
+        const SizedBox(height: 8),
+        _slotRow(t('set_slot_warn'), 'warn',
+            ThemeProvider.instance.customWarn, _paletteWarn),
+        const SizedBox(height: 8),
+        _slotRow(t('set_slot_bad'), 'bad',
+            ThemeProvider.instance.customBad, _paletteBad),
+      ],
+    ));
+  }
+
+  Widget _slotRow(String label, String slot, Color current, List<Color> palette) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.1, fontWeight: FontWeight.w500)),
+      const SizedBox(height: 4),
+      Wrap(spacing: 6, runSpacing: 6, children: palette.map((c) {
+        final selected = c.toARGB32() == current.toARGB32();
+        return GestureDetector(
+          onTap: () => ThemeProvider.instance.setCustomColor(slot: slot, c: c),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            width: 26, height: 26,
+            decoration: BoxDecoration(
+              color: c,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: selected ? Colors.white : Colors.white.withValues(alpha: 0.15),
+                width: selected ? 2 : 1,
+              ),
+              boxShadow: selected ? [BoxShadow(color: c.withValues(alpha: 0.5), blurRadius: 8)] : null,
+            ),
+            child: selected ? const Icon(Icons.check, color: Colors.black, size: 14) : null,
+          ),
+        );
+      }).toList()),
+    ]);
   }
 
   // ── Helpers visuels ───────────────────────────────────────────────────────

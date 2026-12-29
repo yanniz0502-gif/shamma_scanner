@@ -2660,6 +2660,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                   child: SingleChildScrollView(
                     padding: EdgeInsets.all(hPad),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      _buildHero(),  // v6.9.82
+                      const SizedBox(height: 10),
                       ...banners,
                       const SizedBox(height: 8),
                       _buildStatsStrip(),
@@ -2710,6 +2712,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                _buildHero(),  // v6.9.82 — bandeau héros en haut
+                const SizedBox(height: 10),
                 ...banners,
                 const SizedBox(height: 10),
                 _buildServerInfoCompact(),
@@ -2736,6 +2740,88 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       ),
       ),
     );
+  }
+
+  // v6.9.82 — En-tête héros : bandeau à dégradé en haut du dashboard, avec
+  // nom du serveur en grand, horloge, et code de statut en vert/jaune/rouge
+  // selon l'état du scan. Fait respirer l'écran et met l'accent couleur du
+  // thème en évidence.
+  Widget _buildHero() {
+    final primary = ThemeProvider.instance.current.cockInfo;
+    final result  = ThemeProvider.instance.current.cockResult;
+    final warn    = ThemeProvider.instance.current.cockWarn;
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final badge = _isScanning
+        ? (_isPaused ? ('⏸ ${t('dash_paused')}', warn) : ('▶ ${t('dash_scanning')}', result))
+        : ('⏹ ${t('dash_stopped')}', const Color(0xFF9CA3AF));
+    return Container(
+      height: 72,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [
+            primary.withValues(alpha: 0.22),
+            primary.withValues(alpha: 0.05),
+            const Color(0xFF0C0C1A),
+          ],
+          stops: const [0.0, 0.6, 1.0],
+        ),
+        border: Border.all(color: primary.withValues(alpha: 0.35)),
+        boxShadow: [BoxShadow(color: primary.withValues(alpha: 0.18), blurRadius: 14, spreadRadius: -4)],
+      ),
+      child: Row(children: [
+        Container(
+          width: 36, height: 36,
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(Icons.radar, color: primary, size: 20),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(_shortHostDashboard(widget.server),
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+            const SizedBox(height: 2),
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: badge.$2.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: Text(badge.$1, style: TextStyle(color: badge.$2, fontSize: 9, letterSpacing: 0.8, fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(width: 8),
+              Text(widget.serverType.toUpperCase(),
+                  style: const TextStyle(color: Colors.white38, fontSize: 9, letterSpacing: 1.2)),
+            ]),
+          ],
+        )),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text('$hh:$mm',
+              style: const TextStyle(color: Colors.white, fontSize: 18, fontFamily: 'monospace', fontWeight: FontWeight.w500, height: 1.0)),
+          const SizedBox(height: 2),
+          Text('CPM $_cpm',
+              style: TextStyle(color: primary, fontSize: 10, fontFamily: 'monospace', letterSpacing: 0.4)),
+        ]),
+      ]),
+    );
+  }
+
+  String _shortHostDashboard(String url) {
+    var s = url.trim();
+    s = s.replaceFirst(RegExp(r'^https?://'), '');
+    s = s.replaceFirst(RegExp(r'/.*$'), '');
+    return s.isEmpty ? url : s;
   }
 
   // ── Stats strip ────────────────────────────────────────────────────────────

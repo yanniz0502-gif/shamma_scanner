@@ -49,12 +49,26 @@ class ThemeProvider extends ChangeNotifier {
 
   static const _kThemeId   = 'shamma_theme_id';
   static const _kFontScale = 'shamma_font_scale';
+  // v6.9.82 — Couleurs de « Mon thème » (ARGB int, persistées)
+  static const _kCustomPrimary = 'shamma_custom_primary';
+  static const _kCustomResult  = 'shamma_custom_result';
+  static const _kCustomWarn    = 'shamma_custom_warn';
+  static const _kCustomBad     = 'shamma_custom_bad';
 
   int    _themeId   = 0;
   double _fontScale = 1.0;
+  Color _customPrimary = const Color(0xFF00E5FF);
+  Color _customResult  = const Color(0xFF7DFFB2);
+  Color _customWarn    = const Color(0xFFFFB86B);
+  Color _customBad     = const Color(0xFFFF5F5F);
 
   int    get themeId   => _themeId;
   double get fontScale => _fontScale;
+  Color get customPrimary => _customPrimary;
+  Color get customResult  => _customResult;
+  Color get customWarn    => _customWarn;
+  Color get customBad     => _customBad;
+  bool get isCustomActive => _themeId == customIndex;
 
   // ── Palettes ───────────────────────────────────────────────────────────────
   static const List<ShammaThemeDef> themes = [
@@ -138,7 +152,20 @@ class ThemeProvider extends ChangeNotifier {
       cockResult: Color(0xFFD4FF4A), cockInfo: Color(0xFFFFCC00),
       cockWarn: Color(0xFFFF9F1C), cockBad: Color(0xFFE63946),
     ),
+    // v6.9.82 — « Mon thème » : palette par défaut, surchargée par les 4
+    // couleurs persistées (customPrimary/Result/Warn/Bad). Les champs ci-
+    // dessous sont les valeurs par défaut si l'utilisateur n'a rien choisi.
+    ShammaThemeDef(
+      name: 'Mon thème', emoji: '🎨', brightness: Brightness.dark,
+      scaffold: Color(0xFF0F0F1A), surface: Color(0xFF14142A),
+      card:     Color(0xFF1a1a36), border:   Color(0xFF2a2a50),
+      primary: Color(0xFF00E5FF),
+      onSurface: Colors.white, onSurfaceVariant: Color(0xB3FFFFFF),
+    ),
   ];
+
+  /// v6.9.82 — Index du thème « Mon thème » (le dernier de la liste).
+  static int get customIndex => themes.length - 1;
 
   // ── Tailles de police ──────────────────────────────────────────────────────
   static const List<double> fontScales      = [0.85, 1.0, 1.15, 1.30];
@@ -151,7 +178,23 @@ class ThemeProvider extends ChangeNotifier {
     return 1;
   }
 
-  ShammaThemeDef get current => themes[_themeId];
+  /// v6.9.82 — Si « Mon thème » est actif, on compose un ShammaThemeDef
+  /// dynamique à partir du gabarit + des 4 couleurs choisies par l'utilisateur.
+  ShammaThemeDef get current {
+    final base = themes[_themeId];
+    if (!isCustomActive) return base;
+    return ShammaThemeDef(
+      name: base.name, emoji: base.emoji, brightness: base.brightness,
+      scaffold: base.scaffold, surface: base.surface,
+      card: base.card, border: base.border,
+      primary: _customPrimary,
+      onSurface: base.onSurface, onSurfaceVariant: base.onSurfaceVariant,
+      cockResult: _customResult,
+      cockInfo: _customPrimary,
+      cockWarn: _customWarn,
+      cockBad: _customBad,
+    );
+  }
 
   // ── ThemeData courant ──────────────────────────────────────────────────────
   ThemeData get themeData {
@@ -188,6 +231,22 @@ class ThemeProvider extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     _themeId   = p.getInt(_kThemeId)      ?? 0;
     _fontScale = p.getDouble(_kFontScale) ?? 1.0;
+    _customPrimary = Color(p.getInt(_kCustomPrimary) ?? 0xFF00E5FF);
+    _customResult  = Color(p.getInt(_kCustomResult)  ?? 0xFF7DFFB2);
+    _customWarn    = Color(p.getInt(_kCustomWarn)    ?? 0xFFFFB86B);
+    _customBad     = Color(p.getInt(_kCustomBad)     ?? 0xFFFF5F5F);
+    notifyListeners();
+  }
+
+  /// v6.9.82 — Modifie une des 4 couleurs de « Mon thème » et la persiste.
+  Future<void> setCustomColor({required String slot, required Color c}) async {
+    final p = await SharedPreferences.getInstance();
+    switch (slot) {
+      case 'primary': _customPrimary = c; await p.setInt(_kCustomPrimary, c.toARGB32()); break;
+      case 'result':  _customResult  = c; await p.setInt(_kCustomResult,  c.toARGB32()); break;
+      case 'warn':    _customWarn    = c; await p.setInt(_kCustomWarn,    c.toARGB32()); break;
+      case 'bad':     _customBad     = c; await p.setInt(_kCustomBad,     c.toARGB32()); break;
+    }
     notifyListeners();
   }
 
