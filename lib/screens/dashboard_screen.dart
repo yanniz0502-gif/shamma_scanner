@@ -86,6 +86,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
   late AnimationController _pulseCtrl;
   late Animation<double> _pulseAnim;
   bool _soundEnabled = true;
+  bool _expiryNotifEnabled = true;  // v6.9.79 — rappels J-7 / J-1
   double _soundVolume = 1.0;
   String? _customSoundPath;
   String? _presetSoundName; // ex: 'AK-47', 'Gun', etc.
@@ -546,6 +547,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final prefs = await SharedPreferences.getInstance();
       final enabled = prefs.getBool('hit_sound_enabled') ?? true;
       NotificationService.windowsToastEnabled = prefs.getBool('windows_toast_enabled') ?? true;
+      _expiryNotifEnabled = prefs.getBool('expiry_notif_enabled') ?? true;
       var path = prefs.getString('hit_sound_path');
       final preset = prefs.getString('hit_sound_preset');
       final airplane = prefs.getBool('airplane_mode_enabled') ?? false;
@@ -598,6 +600,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('hit_sound_enabled', _soundEnabled);
       await prefs.setBool('windows_toast_enabled', NotificationService.windowsToastEnabled);
+      await prefs.setBool('expiry_notif_enabled', _expiryNotifEnabled);
       await prefs.setDouble('hit_sound_volume', _soundVolume);
       await prefs.setInt('airplane_cooldown_sec', _airplaneCooldownSec);
       await prefs.setInt('ban_threshold_toggle', _banThresholdBeforeToggle);
@@ -826,6 +829,19 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
                           _saveSoundPrefs();
                         },
                       ),
+                    // v6.9.79 — Rappels d'expiration des hits (J-7 / J-1)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(t('dash_expiry_notif'), style: const TextStyle(color: Colors.white)),
+                      subtitle: Text(t('dash_expiry_notif_sub'), style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                      value: _expiryNotifEnabled,
+                      activeThumbColor: Colors.amberAccent,
+                      onChanged: (v) {
+                        setDialogState(() => _expiryNotifEnabled = v);
+                        setState(() => _expiryNotifEnabled = v);
+                        _saveSoundPrefs();
+                      },
+                    ),
                     // Volume slider
                     if (_soundEnabled) ...[
                       Row(children: [

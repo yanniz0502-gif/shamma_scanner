@@ -8,6 +8,8 @@ import 'services/telegram_notifier.dart';
 import 'services/proxy_manager.dart';
 import 'services/theme_provider.dart';
 import 'services/scanner_service.dart';
+import 'services/notification_service.dart';
+import 'services/expiry_notifier.dart';
 
 /// Clé SharedPreferences pour la langue persistée. Lue au démarrage et
 /// réécrite depuis le sélecteur de langue du menu d'accueil.
@@ -46,6 +48,14 @@ class _ShammaAppState extends State<ShammaApp> {
     // détecté/validé était bien sauvé dans les préférences mais jamais relu
     // au redémarrage → l'utilisateur devait le re-sélectionner à la main.
     ScannerService.loadBestUaPrefs();
+    // v6.9.79 — rappels d'expiration des hits (J-7 / J-1). Non bloquant,
+    // 1 notif groupée par seuil et par jour (déduplication interne).
+    () async {
+      try {
+        await NotificationService.init();
+        await ExpiryNotifier.checkAndNotify(language: widget.initialLanguage);
+      } catch (_) {}
+    }();
   }
 
   @override

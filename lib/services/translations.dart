@@ -548,6 +548,8 @@
       // ── Dashboard ──────────────────────────────────────────────────────────
       'dash_toast_windows': 'Toast Windows',
       'dash_toast_subtitle': 'Notification système à chaque hit',
+      'dash_expiry_notif': 'Rappels d\'expiration',
+      'dash_expiry_notif_sub': 'Prévient quand des hits expirent à J-7 et J-1',
       'dash_airplane_cooldown': 'Cooldown avion (s) :',
       'dash_ban_threshold': 'Seuil bans avant bascule :',
       'dash_sound_active': 'Son actif :',
@@ -1304,6 +1306,8 @@
       // ── Dashboard ──────────────────────────────────────────────────────────
       'dash_toast_windows': 'Toast Windows',
       'dash_toast_subtitle': 'System notification on each hit',
+      'dash_expiry_notif': 'Expiry reminders',
+      'dash_expiry_notif_sub': 'Warns when hits expire in 7 days and 1 day',
       'dash_airplane_cooldown': 'Airplane cooldown (s):',
       'dash_ban_threshold': 'Ban threshold before switch:',
       'dash_sound_active': 'Sound active:',
@@ -2060,6 +2064,8 @@
       // ── Dashboard ──────────────────────────────────────────────────────────
       'dash_toast_windows': 'Toast Windows',
       'dash_toast_subtitle': 'Notificación del sistema por cada hit',
+      'dash_expiry_notif': 'Avisos de caducidad',
+      'dash_expiry_notif_sub': 'Avisa cuando los hits caducan en 7 días y 1 día',
       'dash_airplane_cooldown': 'Cooldown avión (s):',
       'dash_ban_threshold': 'Umbral de bans antes del cambio:',
       'dash_sound_active': 'Sonido activo:',
@@ -2816,6 +2822,8 @@
       // ── Dashboard ──────────────────────────────────────────────────────────
       'dash_toast_windows': 'Toast Windows',
       'dash_toast_subtitle': 'Systembenachrichtigung für jeden Hit',
+      'dash_expiry_notif': 'Ablauf-Erinnerungen',
+      'dash_expiry_notif_sub': 'Warnt, wenn Hits in 7 Tagen oder 1 Tag ablaufen',
       'dash_airplane_cooldown': 'Flugzeug-Cooldown (s):',
       'dash_ban_threshold': 'Bann-Schwelle vor dem Wechsel:',
       'dash_sound_active': 'Ton aktiv:',

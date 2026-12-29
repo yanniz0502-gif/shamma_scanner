@@ -134,6 +134,52 @@ class NotificationService {
     );
   }
 
+  // ── Notification d'expiration groupée (v6.9.79) ───────────────
+  // Un seul message par seuil (J-7 / J-1) et par jour. Le compteur
+  // couvre tous les comptes stockés, tous portails confondus.
+  static Future<void> notifyExpiring({
+    required int count,
+    required int daysLeft,
+    String language = 'fr',
+  }) async {
+    final title = switch (language) {
+      'en' => daysLeft == 1
+          ? '⏰ $count hit${count > 1 ? "s" : ""} expire${count > 1 ? "" : "s"} tomorrow'
+          : '⏰ $count hit${count > 1 ? "s" : ""} expire${count > 1 ? "" : "s"} within $daysLeft days',
+      'es' => daysLeft == 1
+          ? '⏰ $count hit${count > 1 ? "s" : ""} caduca${count > 1 ? "n" : ""} mañana'
+          : '⏰ $count hit${count > 1 ? "s" : ""} caduca${count > 1 ? "n" : ""} en $daysLeft días',
+      'de' => daysLeft == 1
+          ? '⏰ $count Hit${count > 1 ? "s" : ""} läuft${count > 1 ? "en" : ""} morgen ab'
+          : '⏰ $count Hit${count > 1 ? "s" : ""} läuft${count > 1 ? "en" : ""} in $daysLeft Tagen ab',
+      _ => daysLeft == 1
+          ? '⏰ $count hit${count > 1 ? "s" : ""} expire${count > 1 ? "nt" : ""} demain'
+          : '⏰ $count hit${count > 1 ? "s" : ""} expire${count > 1 ? "nt" : ""} dans $daysLeft jours',
+    };
+    final body = switch (language) {
+      'en' => 'Tap to open Shamma and check them.',
+      'es' => 'Toca para abrir Shamma y revisarlos.',
+      'de' => 'Tippe, um Shamma zu öffnen.',
+      _ => 'Appuie pour ouvrir Shamma et les voir.',
+    };
+    _winToast(title, body);
+    if (!_supported) return;
+    final id = daysLeft == 1 ? 10 : 11;
+    await _plugin.show(
+      id, title, body,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          'hit_expiring',
+          'Expirations de hits',
+          channelDescription: 'Alertes avant expiration des comptes IPTV',
+          importance: daysLeft == 1 ? Importance.high : Importance.defaultImportance,
+          priority: daysLeft == 1 ? Priority.high : Priority.defaultPriority,
+          icon: '@mipmap/ic_launcher',
+        ),
+      ),
+    );
+  }
+
   static Future<void> cancelAll() async {
     if (!_supported) return;
     _plugin.cancelAll();
