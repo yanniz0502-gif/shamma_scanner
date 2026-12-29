@@ -84,6 +84,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _gestureTimer;
   bool _dragIsVolume = false;
   int _currentChannelIndex = -1;
+  // v6.9.78 — vignette flash de zapping (haut-droite, 2 s) : logo + nom + n°
+  Map<String, dynamic>? _zapVignette;
+  Timer? _zapVignetteTimer;
 
   // ── Plein écran ────────────────────────────────────────────────────────────
   bool _fullscreen = false;
@@ -284,6 +287,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _tracksSub?.cancel();
     _bufferSub?.cancel();
     _gestureTimer?.cancel();
+    _zapVignetteTimer?.cancel();
     _controlsTimer?.cancel();
     _playbackWatchdogTimer?.cancel();
     _bufferWatchdogTimer?.cancel();
@@ -846,8 +850,30 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (next == _currentChannelIndex) return;
     _currentChannelIndex = next;
     final item = list[next];
-    _showGestureOverlay(direction > 0 ? '▶▶ ${item['name']}' : '◀◀ ${item['name']}');
+    _showZapVignette(item, next, list.length, direction);
     if (_isMag) _playMagChannel(item); else _playXtreamLive(item);
+  }
+
+  /// v6.9.78 — vignette flash « STB-style » affichée 2 s en haut-droite :
+  /// logo + nom + « N° X/Y » + flèche de direction. Remplace l'ancien
+  /// _showGestureOverlay texte-seul pour le zapping.
+  void _showZapVignette(Map item, int index, int total, int direction) {
+    _zapVignetteTimer?.cancel();
+    setState(() {
+      _zapVignette = {
+        'name': item['name']?.toString() ?? '',
+        'logo': (item['stream_icon']?.toString().isNotEmpty == true
+                ? item['stream_icon'].toString()
+                : item['logo']?.toString()) ?? '',
+        'index': index + 1,
+        'total': total,
+        'dir': direction,
+      };
+    });
+    _zapVignetteTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      setState(() => _zapVignette = null);
+    });
   }
 
   void _zapToIndexFullscreen(int i) {
@@ -1301,7 +1327,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Widget _withKeyboardShortcuts(Widget child) {
-    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) return child;
+    // v6.9.78 — on active aussi les raccourcis sur Android (clavier BT / télécommande)
     return Focus(
       autofocus: true,
       onKeyEvent: (_, event) {
@@ -1481,6 +1507,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                 // Overlay geste
                 if (_gestureLabel != null)
                   Center(child: _GestureOverlay(_gestureLabel!)),
+                // v6.9.78 — Vignette flash zapping (haut-droite, 2 s)
+                if (_zapVignette != null)
+                  Positioned(
+                    top: 10, right: 10,
+                    child: _ZapVignette(data: _zapVignette!),
+                  ),
                 // Overlay reconnexion watchdog
                 if (_reconnecting)
                   Container(
@@ -1810,6 +1842,12 @@ class _PlayerScreenState extends State<PlayerScreen>
               const SizedBox(height: 12),
               Text(t('pl_reconnecting'), style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
             ])),
+          ),
+        // v6.9.78 — Vignette flash zapping aussi en plein écran
+        if (_zapVignette != null)
+          Positioned(
+            top: 16, right: 16,
+            child: _ZapVignette(data: _zapVignette!),
           ),
       ]),
     );
@@ -2589,6 +2627,69 @@ class _GestureOverlay extends StatelessWidget {
       )),
     ),
   );
+}
+
+/// v6.9.78 — Vignette flash de zapping style STB : logo + nom + N°/total + ◀◀/▶▶
+class _ZapVignette extends StatelessWidget {
+  final Map<String, dynamic> data;
+  const _ZapVignette({required this.data});
+  @override
+  Widget build(BuildContext context) {
+    final name = data['name']?.toString() ?? '';
+    final logo = data['logo']?.toString() ?? '';
+    final idx = data['index'] as int? ?? 0;
+    final total = data['total'] as int? ?? 0;
+    final dir = data['dir'] as int? ?? 0;
+    final arrow = dir > 0 ? '▶▶' : '◀◀';
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 180),
+      builder: (_, v, child) => Opacity(opacity: v, child: Transform.translate(
+        offset: Offset((1 - v) * 20, 0), child: child,
+      )),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        constraints: const BoxConstraints(maxWidth: 240),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 36, height: 36,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            alignment: Alignment.center,
+            child: logo.isNotEmpty
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Image.network(logo, width: 34, height: 34, fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Icon(Icons.tv, color: Colors.white54, size: 20)),
+                  )
+                : const Icon(Icons.tv, color: Colors.white54, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Text(arrow, style: const TextStyle(color: Colors.white54, fontSize: 10, fontFamily: 'monospace')),
+              const SizedBox(width: 6),
+              Text('$idx / $total', style: const TextStyle(color: Colors.white54, fontSize: 10, fontFamily: 'monospace')),
+            ]),
+            const SizedBox(height: 2),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 180),
+              child: Text(name,
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
 }
 
 class _ZapButton extends StatelessWidget {
