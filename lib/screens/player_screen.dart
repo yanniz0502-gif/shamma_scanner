@@ -2334,7 +2334,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final rail = items.take(24).toList();
     final ctrl = _railController('${label}_${isSeries ? "s" : "v"}');
     return Container(
-      height: 210,
+      height: 240,
       margin: const EdgeInsets.only(top: 6, bottom: 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
