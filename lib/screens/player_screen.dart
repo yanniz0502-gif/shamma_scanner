@@ -2038,6 +2038,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
+  /// v6.9.80 — Nom court d'un serveur pour l'affichage (panneau SERVEURS).
+  /// Enlève http(s)://, le chemin, et garde le port s'il est non standard.
+  String _shortHost(String url) {
+    if (url.isEmpty) return '—';
+    var s = url.trim();
+    s = s.replaceFirst(RegExp(r'^https?://'), '');
+    s = s.replaceFirst(RegExp(r'/.*$'), '');
+    s = s.replaceFirst(RegExp(r':(80|443)$'), '');
+    return s.isEmpty ? url : s;
+  }
+
   /// v6.9.48 — Panneau vertical des COMPTES de la bibliothèque (mode wide
   /// ≥ 900 px). Clic = switch de compte via pushReplacement (nouveau
   /// PlayerScreen qui recharge tout de zéro, pas de fuite).
@@ -2076,16 +2087,37 @@ class _PlayerScreenState extends State<PlayerScreen>
                   border: Border(left: BorderSide(
                     color: selected ? primary : Colors.transparent, width: 3)),
                 ),
-                child: Row(children: [
+                // v6.9.80 — libellé à deux lignes : nom du serveur en gros,
+                // identifiant (MAC / user / M3U) en petit dessous. Avant on
+                // ne voyait que la MAC, impossible de distinguer les serveurs.
+                child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                   Icon(typeIcon, size: 12, color: selected ? primary : Colors.white38),
                   const SizedBox(width: 6),
-                  Expanded(child: Text(a.displayName,
-                      maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: selected ? Colors.white : Colors.white70,
-                        fontSize: 11,
-                        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                      ))),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        a.label?.isNotEmpty == true ? a.label! : _shortHost(a.server),
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selected ? Colors.white : Colors.white70,
+                          fontSize: 11,
+                          fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '${a.type.toUpperCase()} · ${a.mac ?? a.user ?? "—"}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selected ? Colors.white54 : Colors.white38,
+                          fontSize: 9,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ],
+                  )),
                 ]),
               ),
             );
