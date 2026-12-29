@@ -2687,14 +2687,21 @@ class ScannerService {
       return {'valid': false, 'reason': 'Handshake échoué — aucun token obtenu', 'responseCode': failCode};
     }
 
-    // ── Détection honeypot DÉSACTIVÉE (v6.7.71) ──────────────────────────────
-    // Comportement aligné sur OvAin : on accepte TOUS les tokens et on laisse
-    // le get_profile suivant décider. Un vrai honeypot renverra de toute façon
-    // une réponse sans `id`/`tariff`/`expire` à get_profile, donc le compte
-    // sera classé INVALID in fine — mais pas prématurément via "HONEYPOT".
-    // Les helpers _isSentinelToken / _isRepeatedFakeToken sont conservés au
-    // cas où on voudrait réactiver cette détection plus tard.
+    // ── Détection honeypot (v6.9.83) ─────────────────────────────────────────
+    // RÉACTIVÉE avec seuil 20 (vs 5 à l'origine) : un vrai Stalker ne renvoie
+    // JAMAIS le même token à 20 MAC différentes — il génère un token unique
+    // par session. Si on observe 20+ répétitions pour le même token sur un
+    // portail, c'est quasi-certainement un honeypot. Seuil prudent = pas de
+    // faux positif sur un vrai portail. Cas « sentinel token » (UDONTHAVEACCESS
+    // etc.) couvert en plus. Résultat : on arrête de perdre du temps sur les
+    // portails piégés plutôt que de les classer INVALID un par un via get_profile.
     _notePortalToken(portalBase, token);
+    if (_isSentinelToken(token)) {
+      return {'valid': false, 'reason': 'honeypot: token sentinelle ($token)', 'responseCode': 'HONEYPOT'};
+    }
+    if (_isRepeatedFakeToken(portalBase, token)) {
+      return {'valid': false, 'reason': 'honeypot: même token servi à toutes les MAC', 'responseCode': 'HONEYPOT'};
+    }
 
     // Si le token a été obtenu via CF/Safari, TOUTE la session doit rester en
     // mode navigateur (sinon Cloudflare rebloque get_profile/account_info).
