@@ -1617,15 +1617,25 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Widget _buildEpgOverlayLine() {
+    // v6.9.77 — mini-EPG permanent façon TiviMate :
+    // ligne 1 : En cours (titre + plage horaire)
+    // ligne 2 : barre de progression
+    // ligne 3 : Suivant (heure + titre)
     String nowName = '';
     String timeRange = '';
     double progress = 0.0;
+    String nextName = '';
+    String nextTime = '';
     if (_isMag && _magEpgNow != null) {
       nowName = _magEpgNow!['name']?.toString() ?? '';
       final tf = _magEpgNow!['timeFrom']?.toString() ?? '';
       final tt = _magEpgNow!['timeTo']?.toString() ?? '';
       timeRange = tf.isNotEmpty ? '$tf – $tt' : '';
       progress = (_magEpgNow!['progress'] as double?) ?? 0.0;
+      if (_magEpgNext != null) {
+        nextName = _magEpgNext!['name']?.toString() ?? '';
+        nextTime = _magEpgNext!['timeFrom']?.toString() ?? '';
+      }
     } else if (_epg.isNotEmpty) {
       final e = _epg.first;
       nowName = _decodeEpgTitle((e['title'] ?? '').toString());
@@ -1636,6 +1646,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         final total = end.difference(start).inSeconds;
         final elapsed = DateTime.now().difference(start).inSeconds;
         progress = (elapsed / total).clamp(0.0, 1.0);
+      }
+      if (_epg.length > 1) {
+        final n = _epg[1];
+        nextName = _decodeEpgTitle((n['title'] ?? '').toString());
+        nextTime = _fmtTime(n['start']?.toString());
       }
     }
     if (nowName.isEmpty) return const SizedBox.shrink();
@@ -1660,6 +1675,22 @@ class _PlayerScreenState extends State<PlayerScreen>
           color: Theme.of(context).colorScheme.primary,
         ),
       ),
+      if (nextName.isNotEmpty) ...[
+        const SizedBox(height: 3),
+        Row(children: [
+          Icon(Icons.skip_next, color: Colors.white54, size: 11),
+          const SizedBox(width: 3),
+          Expanded(
+            child: Text(
+              nextTime.isNotEmpty
+                  ? '${t('pl_next')} $nextTime  $nextName'
+                  : '${t('pl_next')} $nextName',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w400),
+            ),
+          ),
+        ]),
+      ],
     ]);
   }
 
