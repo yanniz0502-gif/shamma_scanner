@@ -27,8 +27,11 @@ class MediaCounterService {
   static Future<MediaCounts> countExact(Map<String, dynamic> hit) async {
     try {
       final isMag = hit['type'] == 'mag';
-      if (isMag) return _countMag(hit);
-      return _countXtream(hit);
+      // v6.9.81 — await nécessaire : sans lui, le return sort du try avant que
+      // le Future soit résolu, donc les exceptions de _countMag/_countXtream
+      // ne tombent pas dans le catch et remontent brutes à l'appelant.
+      if (isMag) return await _countMag(hit);
+      return await _countXtream(hit);
     } catch (e) {
       return MediaCounts(error: e.toString());
     }
