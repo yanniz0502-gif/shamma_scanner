@@ -28,6 +28,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // (sauvegardés depuis un scan). Les anciens comptes sans champ source sont
   // traités comme 'hit' par défaut (migration douce côté modèle).
   String _sourceTab = 'manual';     // manual | hit
+  // v6.9.96 — Sélection multiple pour suppression en lot.
+  bool _selectionMode = false;
+  final Set<String> _selected = {};
   final Set<String> _refreshing = {};
   final ScannerService _scanner = ScannerService();
 
@@ -220,6 +223,95 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  // v6.9.96 — Entrer/sortir du mode sélection multiple.
+  void _toggleSelection(String id) {
+    setState(() {
+      if (_selected.contains(id)) {
+        _selected.remove(id);
+        if (_selected.isEmpty) _selectionMode = false;
+      } else {
+        _selected.add(id);
+      }
+    });
+  }
+
+  void _enterSelectionMode(String firstId) {
+    setState(() {
+      _selectionMode = true;
+      _selected.add(firstId);
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _selectionMode = false;
+      _selected.clear();
+    });
+  }
+
+  Future<void> _selectAllVisible(List<SavedAccount> visible) async {
+    setState(() {
+      if (_selected.length == visible.length) {
+        _selected.clear();
+        _selectionMode = false;
+      } else {
+        _selected.addAll(visible.map((a) => a.id));
+        _selectionMode = true;
+      }
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_selected.isEmpty) return;
+    final n = _selected.length;
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      backgroundColor: const Color(0xFF111),
+      title: Text(t('lib_delete_selected_q').replaceAll('%n', '$n'),
+          style: const TextStyle(color: Colors.white)),
+      content: Text(t('lib_delete_selected_hint'),
+          style: const TextStyle(color: Colors.white70)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('cancel'))),
+        TextButton(onPressed: () => Navigator.pop(c, true),
+            child: Text(t('delete_btn'), style: const TextStyle(color: Colors.redAccent))),
+      ],
+    ));
+    if (ok != true) return;
+    final removed = await AccountLibraryService.removeMany(_selected);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(t('lib_deleted_n').replaceAll('%n', '$removed')),
+      backgroundColor: Colors.redAccent));
+    _exitSelectionMode();
+    _load();
+  }
+
+  Future<void> _clearCurrentTab() async {
+    final n = _accounts.where((a) => a.source == _sourceTab).length;
+    if (n == 0) return;
+    final tabLabel = _sourceTab == 'manual' ? t('lib_tab_accounts') : t('lib_tab_hits');
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      backgroundColor: const Color(0xFF111),
+      title: Text(t('lib_clear_tab_q').replaceAll('%tab', tabLabel).replaceAll('%n', '$n'),
+          style: const TextStyle(color: Colors.white)),
+      content: Text(t('lib_clear_tab_hint'),
+          style: const TextStyle(color: Colors.orangeAccent)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('cancel'))),
+        TextButton(onPressed: () => Navigator.pop(c, true),
+            child: Text(t('delete_btn'), style: const TextStyle(color: Colors.redAccent))),
+      ],
+    ));
+    if (ok != true) return;
+    final removed = await AccountLibraryService.removeBySource(_sourceTab);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(t('lib_deleted_n').replaceAll('%n', '$removed')),
+      backgroundColor: Colors.redAccent));
+    _exitSelectionMode();
+    _load();
+  }
+
   Future<void> _moveSource(SavedAccount a, String newSource) async {
     await AccountLibraryService.update(a.id, source: newSource);
     if (!mounted) return;
@@ -244,18 +336,59 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final hitCount = _accounts.where((a) => a.source == 'hit').length;
     return Scaffold(
       backgroundColor: const Color(0xFF0a0a0a),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF111),
-        title: Text('📚 ${t('set_my_accounts')}', style: const TextStyle(color: Colors.amber)),
-        iconTheme: const IconThemeData(color: Colors.amber),
-        actions: [
-          IconButton(icon: const Icon(Icons.sync), onPressed: _refreshAll,
-              tooltip: t('lb_refresh_all')),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load, tooltip: t('g_reload')),
-          IconButton(icon: const Icon(Icons.file_upload), onPressed: _importJson, tooltip: t('import_btn')),
-          IconButton(icon: const Icon(Icons.file_download), onPressed: _exportAll, tooltip: t('g_export')),
-        ],
-      ),
+      appBar: _selectionMode
+          ? AppBar(
+              backgroundColor: Colors.redAccent.withValues(alpha: 0.25),
+              iconTheme: const IconThemeData(color: Colors.white),
+              leading: IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: _exitSelectionMode,
+                tooltip: t('cancel'),
+              ),
+              title: Text('${_selected.length} ${t('lib_selected')}',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.select_all),
+                  onPressed: () => _selectAllVisible(filtered),
+                  tooltip: t('lib_select_all'),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete, color: Colors.redAccent),
+                  onPressed: _selected.isEmpty ? null : _deleteSelected,
+                  tooltip: t('delete_btn'),
+                ),
+              ],
+            )
+          : AppBar(
+              backgroundColor: const Color(0xFF111),
+              title: Text('📚 ${t('set_my_accounts')}', style: const TextStyle(color: Colors.amber)),
+              iconTheme: const IconThemeData(color: Colors.amber),
+              actions: [
+                IconButton(icon: const Icon(Icons.sync), onPressed: _refreshAll,
+                    tooltip: t('lb_refresh_all')),
+                IconButton(icon: const Icon(Icons.refresh), onPressed: _load, tooltip: t('g_reload')),
+                IconButton(icon: const Icon(Icons.file_upload), onPressed: _importJson, tooltip: t('import_btn')),
+                IconButton(icon: const Icon(Icons.file_download), onPressed: _exportAll, tooltip: t('g_export')),
+                // v6.9.96 — menu avec actions sur l'onglet courant
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert),
+                  color: const Color(0xFF151515),
+                  onSelected: (v) {
+                    if (v == 'select') setState(() => _selectionMode = true);
+                    if (v == 'clear_tab') _clearCurrentTab();
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'select',
+                        child: Text('☑ ${t('lib_select_multiple')}',
+                            style: const TextStyle(color: Colors.white))),
+                    PopupMenuItem(value: 'clear_tab',
+                        child: Text('🗑 ${t('lib_clear_tab')}',
+                            style: const TextStyle(color: Colors.redAccent))),
+                  ],
+                ),
+              ],
+            ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: Colors.amber,
         foregroundColor: Colors.black,
@@ -420,15 +553,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : a.type == 'm3u' ? Colors.purpleAccent
                 : Colors.greenAccent;
     final totalCh = (a.liveCount ?? 0) + (a.vodCount ?? 0) + (a.seriesCount ?? 0);
+    final isSelected = _selected.contains(a.id);
     return Card(
-      color: const Color(0xFF151515),
+      color: isSelected
+          ? Colors.redAccent.withValues(alpha: 0.15)
+          : const Color(0xFF151515),
       margin: const EdgeInsets.symmetric(vertical: 4),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(
+          color: isSelected ? Colors.redAccent : Colors.transparent,
+          width: isSelected ? 1.5 : 0,
+        ),
+      ),
       child: InkWell(
-        onTap: () => _open(a),
+        onTap: _selectionMode ? () => _toggleSelection(a.id) : () => _open(a),
+        onLongPress: () {
+          if (_selectionMode) {
+            _toggleSelection(a.id);
+          } else {
+            _enterSelectionMode(a.id);
+          }
+        },
         borderRadius: BorderRadius.circular(8),
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Row(children: [
+            if (_selectionMode) ...[
+              Checkbox(
+                value: isSelected,
+                onChanged: (_) => _toggleSelection(a.id),
+                activeColor: Colors.redAccent,
+                checkColor: Colors.white,
+                side: const BorderSide(color: Colors.white54),
+              ),
+              const SizedBox(width: 4),
+            ],
             Container(
               width: 40, height: 40,
               decoration: BoxDecoration(

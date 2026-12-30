@@ -128,6 +128,29 @@ class AccountLibraryService {
     await _save();
   }
 
+  /// v6.9.96 — Supprime en lot une liste d'IDs (sélection multiple).
+  /// Retourne le nombre réellement supprimé.
+  static Future<int> removeMany(Iterable<String> ids) async {
+    await _load();
+    final set = ids.toSet();
+    final before = _cache.length;
+    _cache.removeWhere((a) => set.contains(a.id));
+    final removed = before - _cache.length;
+    if (removed > 0) await _save();
+    return removed;
+  }
+
+  /// v6.9.96 — Supprime tous les comptes d'une source donnée ('hit' | 'manual').
+  /// Retourne le nombre réellement supprimé.
+  static Future<int> removeBySource(String source) async {
+    await _load();
+    final before = _cache.length;
+    _cache.removeWhere((a) => a.source == source);
+    final removed = before - _cache.length;
+    if (removed > 0) await _save();
+    return removed;
+  }
+
   static Future<void> clearAll() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_storageKey);
