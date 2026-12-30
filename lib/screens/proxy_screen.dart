@@ -949,29 +949,29 @@ class _ProxyScreenState extends State<ProxyScreen> {
     Color verdictColor;
     String recommendation;
     if (!wasChecked) {
-      verdict = 'POOL NON VÉRIFIÉ';
+      verdict = t('pool_v1_title');
       verdictColor = Colors.orangeAccent;
-      recommendation = 'Lance d\'abord le bouton « Vérifier » en bas de l\'écran pour savoir combien de proxys répondent vraiment. Un proxy chargé n\'est pas un proxy actif.';
+      recommendation = t('pool_v1_text');
     } else if (verified == 0) {
-      verdict = 'POOL MORT';
+      verdict = t('pool_v2_title');
       verdictColor = Colors.redAccent;
       recommendation = t('px_no_proxy_responds');
     } else if (activeRate < 5) {
-      verdict = 'POOL MÉDIOCRE';
+      verdict = t('pool_v3_title');
       verdictColor = Colors.orangeAccent;
-      recommendation = 'Moins de 5 % des proxys répondent — pool peu exploitable. Cumule plusieurs sources ou charge un fichier de proxys récents. Avec ${verified} actifs, les scans à ${(verified*3).clamp(10,500)}+ threads vont saturer rapidement.';
+      recommendation = t('pool_v3_text').replaceAll('%1', '$verified').replaceAll('%2', '${(verified*3).clamp(10,500)}');
     } else if (avgLatency > 2000) {
-      verdict = 'POOL LENT';
+      verdict = t('pool_v4_title');
       verdictColor = Colors.orangeAccent;
-      recommendation = 'Les proxys répondent mais mettent plus de 2 s en moyenne. Baisse le nombre de threads (ou augmente le timeout réseau dans les Réglages). Un proxy qui met 3 s à se connecter sature vite si tu lui envoies 10 requêtes en parallèle.';
+      recommendation = t('pool_v4_text');
     } else if (activeRate > 40 && avgLatency < 1000) {
-      verdict = 'POOL EXCELLENT';
+      verdict = t('pool_v5_title');
       verdictColor = Colors.greenAccent;
-      recommendation = 'Pool rapide et dense. Tu peux pousser le nombre de threads sans problème. Si tu as quand même des fails pendant le scan, le problème est côté serveur cible (WAF, rate-limit du portail) — pas du pool.';
+      recommendation = t('pool_v5_text');
     } else {
-      verdict = 'POOL CORRECT';
+      verdict = t('pool_v6_title');
       verdictColor = Colors.lightGreenAccent;
-      recommendation = 'Pool utilisable. Pour un scan serein, vise ~3 threads par proxy actif. Au-delà, tu les satures.';
+      recommendation = t('pool_v6_text');
     }
 
     showDialog(context: context, builder: (c) => AlertDialog(

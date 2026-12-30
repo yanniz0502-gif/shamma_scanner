@@ -1712,37 +1712,37 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     Color verdictColor;
     String explanation;
     if (total < 10) {
-      verdict = 'TROP PEU DE DONNÉES';
+      verdict = t('dash_diag_v1_title');
       verdictColor = Colors.grey;
-      explanation = 'Le scan vient de démarrer (moins de 10 essais). Relance ce diagnostic dans quelques secondes pour avoir un vrai verdict.';
+      explanation = t('dash_diag_v1_text');
     } else if (hits > 0) {
-      verdict = 'SCAN PRODUCTIF';
+      verdict = t('dash_diag_v2_title');
       verdictColor = Colors.greenAccent;
-      explanation = '$hits hit(s) sur les $total derniers essais. Tout va bien, même si tu vois des fails à côté : c\'est normal.';
+      explanation = t('dash_diag_v2_text').replaceAll('%1', '$hits').replaceAll('%2', '$total');
     } else if (banIp + waf >= total * 0.5) {
-      verdict = 'IP / PROXYS GRILLÉS';
+      verdict = t('dash_diag_v3_title');
       verdictColor = Colors.redAccent;
-      explanation = 'Plus de 50 % des réponses sont des BAN_IP / WAF — le serveur refuse ton origine. Si tu scannes sans proxy : change de VPN ou de connexion 4G. Avec proxys : relance le diagnostic du pool (bouton dans Gestion proxys) pour voir combien sont encore utilisables.';
+      explanation = t('dash_diag_v3_text');
     } else if (tos >= total * 0.7) {
-      verdict = 'PROXYS LENTS OU MORTS';
+      verdict = t('dash_diag_v4_title');
       verdictColor = Colors.orangeAccent;
-      explanation = 'Plus de 70 % de timeouts. Soit tes proxys ne répondent plus (pool mort), soit ils sont trop lents pour le timeout configuré. Teste ton pool (Gestion proxys → Diagnostic du pool) ou monte le timeout réseau dans les Réglages.';
+      explanation = t('dash_diag_v4_text');
     } else if (rateLimit >= total * 0.5) {
-      verdict = 'SERVEUR EN RATE-LIMIT';
+      verdict = t('dash_diag_v5_title');
       verdictColor = Colors.orangeAccent;
-      explanation = 'Le serveur cible te renvoie beaucoup de 429/503/430 — il te freine. Baisse le nombre de threads, ou attends 5-10 min avant de relancer : certains portails ne se calment qu\'après une pause.';
+      explanation = t('dash_diag_v5_text');
     } else if (cfErr >= total * 0.3) {
-      verdict = 'CLOUDFLARE / ORIGINE';
+      verdict = t('dash_diag_v6_title');
       verdictColor = Colors.orangeAccent;
-      explanation = 'Le serveur passe par Cloudflare qui refuse ton origine, ou l\'origine réelle est down. Sans proxy résidentiel, tu ne passeras pas. Essaie un autre scan ou un autre VPN.';
+      explanation = t('dash_diag_v6_text');
     } else if (httpOk >= total * 0.3 && hits == 0) {
-      verdict = 'SERVEUR RÉPOND, MAUVAIS COMBO';
+      verdict = t('dash_diag_v7_title');
       verdictColor = Colors.lightGreenAccent;
-      explanation = 'Beaucoup de 401/403/404/512 — le serveur te répond normalement mais les identifiants testés sont rejetés. Le serveur fonctionne, le scan aussi : c\'est juste que ton fichier de combos ne contient probablement pas les bons credentials pour cette cible.';
+      explanation = t('dash_diag_v7_text');
     } else {
-      verdict = 'SITUATION MIXTE';
+      verdict = t('dash_diag_v8_title');
       verdictColor = Colors.amberAccent;
-      explanation = 'Pas de pattern clair — regarde la distribution des codes pour comprendre. Si beaucoup de T/O + ban_ip : problème côté ton origine (proxys ou VPN). Si beaucoup de 401/403 : le combo est juste mauvais pour ce serveur.';
+      explanation = t('dash_diag_v8_text');
     }
 
     // Garde-fou : un combo qui a DÉJÀ produit des hits sur ce scan n'est jamais
@@ -1750,12 +1750,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
     // MAC épuisé, plage sans comptes). Évite le verdict trompeur « MAUVAIS
     // COMBO / 0 hit » quand des hits ont bien été trouvés plus tôt.
     if (totalHits > 0 && hits == 0) {
-      verdict = 'COMBO VALIDE, ZONE ÉPUISÉE';
+      verdict = t('dash_diag_v9_title');
       verdictColor = Colors.greenAccent;
-      explanation = 'Tu as déjà $totalHits hit(s) au total sur ce scan — le combo '
-          'fonctionne sur cette cible. Les 100 derniers essais n\'ont rien donné : '
-          'c\'est normal sur un gros scan (préfixe MAC épuisé ou plage sans comptes). '
-          'Continue le scan, ou relance en priorisant les préfixes qui ont déjà hit.';
+      explanation = t('dash_diag_v9_text').replaceAll('%1', '$totalHits');
     }
 
     showModalBottomSheet(
