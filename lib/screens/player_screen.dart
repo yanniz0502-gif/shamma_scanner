@@ -1084,8 +1084,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     if (items.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Aucun hit enregistré'), duration: Duration(seconds: 2)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(t('pl_no_hit_saved')), duration: const Duration(seconds: 2)));
       return;
     }
     final last = items.take(20).toList();
@@ -1094,11 +1094,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       context: context, backgroundColor: const Color(0xFF0C0C1A),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (_) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Row(children: [
-            Icon(Icons.history, color: Colors.cyanAccent, size: 18),
-            SizedBox(width: 8),
-            Text('Hits récents', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+            const Icon(Icons.history, color: Colors.cyanAccent, size: 18),
+            const SizedBox(width: 8),
+            Text(t('pl_recents_title'), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
           ])),
         const Divider(height: 1, color: Colors.white12),
         Flexible(child: ListView.builder(
@@ -1569,19 +1569,19 @@ class _PlayerScreenState extends State<PlayerScreen>
           ),
           IconButton(
             icon: Icon(Icons.history, color: Colors.cyanAccent.withValues(alpha: 0.9), size: 20),
-            tooltip: 'Hits récents',
+            tooltip: t('pl_recents_title'),
             onPressed: _showRecentHitsMenu,
           ),
           IconButton(
             icon: Icon(_showStatsOverlay ? Icons.insights : Icons.insights_outlined,
                 color: _showStatsOverlay ? Colors.greenAccent : Colors.white54, size: 20),
-            tooltip: _showStatsOverlay ? 'Masquer les stats de flux' : 'Afficher les stats de flux',
+            tooltip: _showStatsOverlay ? t('pl_stats_hide') : t('pl_stats_show'),
             onPressed: _toggleStatsOverlay,
           ),
           if (_isLive) IconButton(
             icon: Icon(_isCurrentRecording() ? Icons.stop_circle : Icons.fiber_manual_record,
                        color: _isCurrentRecording() ? Colors.redAccent : Colors.white54, size: 20),
-            tooltip: _isCurrentRecording() ? 'Arrêter l\'enregistrement' : 'Enregistrer (DVR)',
+            tooltip: _isCurrentRecording() ? t('pl_rec_stop') : t('pl_rec_start'),
             onPressed: _toggleRecording,
           ),
           IconButton(
@@ -2095,7 +2095,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       },
       wideContent: Column(children: [
         Row(children: [
-          Expanded(child: _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
+          Expanded(child: _searchBar(t('pl_search_live'), _liveSearchCtrl,
               (v) => setState(() => _liveSearch = v))),
           toolsRow,
         ]),
@@ -2111,7 +2111,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             : const SizedBox.shrink()),
           toolsRow,
         ]),
-        _searchBar('Rechercher dans les chaînes...', _liveSearchCtrl,
+        _searchBar(t('pl_search_live'), _liveSearchCtrl,
             (v) => setState(() => _liveSearch = v)),
         Expanded(child: channelList),
       ]),
@@ -2453,7 +2453,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final items = _sortedBy(_isMag ? _filteredVodMag : _filteredVodXtream, _vodSort);
     // v6.9.49 — Contenu central (barre recherche + liste), partagé wide/narrow
     final searchRow = Row(children: [
-      Expanded(child: _searchBar('Rechercher dans les films...', _vodSearchCtrl,
+      Expanded(child: _searchBar(t('pl_search_vod'), _vodSearchCtrl,
           (v) => setState(() => _vodSearch = v))),
       _sortButton(_vodSort, (v) => setState(() => _vodSort = v)),
     ]);
@@ -2677,7 +2677,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final items = _sortedBy(_isMag ? _filteredSeriesMag : _filteredSeriesXtream, _seriesSort);
     // v6.9.49 — Idem VOD : 3 colonnes en wide, barre cat historique en narrow
     final searchRow = Row(children: [
-      Expanded(child: _searchBar('Rechercher dans les séries...', _seriesSearchCtrl,
+      Expanded(child: _searchBar(t('pl_search_series'), _seriesSearchCtrl,
           (v) => setState(() => _seriesSearch = v))),
       _sortButton(_seriesSort, (v) => setState(() => _seriesSort = v)),
     ]);

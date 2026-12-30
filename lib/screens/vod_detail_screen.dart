@@ -181,7 +181,7 @@ class _VodDetailScreenState extends State<VodDetailScreen> {
                   onPressed: _recording ? null : _record,
                   icon: Icon(isActiveRec ? Icons.stop_circle : Icons.fiber_manual_record,
                       color: isActiveRec ? Colors.redAccent : Colors.white),
-                  label: Text(isActiveRec ? 'Arrêter' : 'Enregistrer',
+                  label: Text(isActiveRec ? t('vd_rec_toggle_stop') : t('vd_rec_toggle_start'),
                       style: TextStyle(color: isActiveRec ? Colors.redAccent : Colors.white)),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: isActiveRec ? Colors.redAccent : Colors.white54),

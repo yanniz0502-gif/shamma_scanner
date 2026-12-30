@@ -144,13 +144,13 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
               if (_credentials.isNotEmpty)
                 IconButton(
                   icon: const Icon(Icons.folder_copy_outlined, color: Colors.amberAccent),
-                  tooltip: 'Sauvegarder user:pass dans combos/',
+                  tooltip: t('ex_save_userpass'),
                   onPressed: () => _saveToCombo(_credentials, 'userpass'),
                 ),
               if (_macs.isNotEmpty)
                 IconButton(
                   icon: const Icon(Icons.memory, color: Colors.amberAccent),
-                  tooltip: 'Sauvegarder MACs dans combos/',
+                  tooltip: t('ex_save_macs'),
                   onPressed: () => _saveToCombo(_macs, 'mac'),
                 ),
               IconButton(
