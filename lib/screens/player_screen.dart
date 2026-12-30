@@ -37,6 +37,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   String t(String key) => Translations.t(widget.language, key);
   late final Player _player;
   late final VideoController _ctrl;
+  // v6.9.93 — Mini-player de preview au hover/focus sur une vignette (façon Wavio)
+  Player? _hoverPlayer;
+  VideoController? _hoverCtrl;
+  String? _hoverChannelName;
+  Timer? _hoverDebounce;
   late final TabController _tab;
   final _scanner = ScannerService();
 
@@ -246,6 +251,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     _player = Player();
     _ctrl = VideoController(_player);
+    _hoverPlayer = Player();
+    _hoverCtrl = VideoController(_hoverPlayer!);
+    _hoverPlayer!.setVolume(0); // mini-preview muette
     _tab = TabController(length: 4, vsync: this);
     _tab.addListener(_onTabChange);
     _loadFavorites();
@@ -312,6 +320,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _liveSearchCtrl.dispose();
     for (final c in _railCtrls.values) { c.dispose(); }
     _player.dispose();
+    _hoverDebounce?.cancel();
+    _hoverPlayer?.dispose();
     if (_fullscreen) _exitFullscreen();
     // v6.9.50 — Restaure le mode d'affichage système par défaut en sortant du
     // lecteur. Sans ça, l'app reste en edgeToEdge (hérité de _exitFullscreen)
@@ -2123,6 +2133,42 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  // v6.9.93 — Démarre le mini-player de preview sur une chaîne (hover/focus).
+  // Debouncé 300 ms : évite d'ouvrir le flux si l'utilisateur ne fait que
+  // passer la souris en travers. Muette, appelée depuis les vignettes du rail.
+  void _startHoverPreview(Map item) {
+    final name = item['name']?.toString() ?? '';
+    if (name.isEmpty || name == _hoverChannelName) return;
+    _hoverDebounce?.cancel();
+    _hoverDebounce = Timer(const Duration(milliseconds: 300), () async {
+      if (!mounted) return;
+      try {
+        String? url;
+        if (_isMag) {
+          if (_magToken == null || _magHost == null || _magServ == null) return;
+          url = await _scanner.createMagStreamUrl(
+            host: _magHost!, serv: _magServ!,
+            mac: widget.hit['mac'] ?? '', token: _magToken!,
+            cmd: item['cmd']?.toString() ?? '',
+            type: item['type']?.toString() ?? 'itv',
+          );
+        } else if (_xtream != null) {
+          url = _xtream!.liveUrl(item['stream_id']);
+        }
+        if (url == null || !mounted) return;
+        setState(() => _hoverChannelName = name);
+        await _hoverPlayer?.open(Media(url));
+      } catch (_) {}
+    });
+  }
+
+  void _stopHoverPreview() {
+    _hoverDebounce?.cancel();
+    if (_hoverChannelName == null) return;
+    setState(() => _hoverChannelName = null);
+    _hoverPlayer?.stop();
+  }
+
   // v6.9.92 — Rail horizontal des 20 premières chaînes (vignettes carrées).
   // Clic = joue la chaîne dans le player preview (haut tablet / gauche Windows).
   Widget _buildChannelRail(List<Map> items) {
@@ -2162,48 +2208,68 @@ class _PlayerScreenState extends State<PlayerScreen>
                   final logo = item['stream_icon']?.toString().isNotEmpty == true
                       ? item['stream_icon'].toString()
                       : item['logo']?.toString() ?? '';
+                  final isHovering = _hoverChannelName == name;
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () {
-                        _currentChannelIndex = items.indexOf(item);
-                        _isMag ? _playMagChannel(item) : _playXtreamLive(item);
-                      },
-                      child: SizedBox(
-                        width: 100,
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                          Container(
-                            width: 100, height: 100,
-                            decoration: BoxDecoration(
-                              color: isPlaying
-                                  ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)
-                                  : const Color(0xFF14142A),
-                              border: Border.all(
-                                color: isPlaying
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Colors.white12,
-                                width: isPlaying ? 2 : 1,
+                    child: MouseRegion(
+                      onEnter: (_) => _startHoverPreview(item),
+                      onExit: (_) => _stopHoverPreview(),
+                      child: GestureDetector(
+                        onTap: () {
+                          // Mobile/tablette : premier tap = preview, deuxième = lecture
+                          if (_hoverChannelName == name) {
+                            _stopHoverPreview();
+                            _currentChannelIndex = items.indexOf(item);
+                            _isMag ? _playMagChannel(item) : _playXtreamLive(item);
+                          } else {
+                            _startHoverPreview(item);
+                          }
+                        },
+                        onDoubleTap: () {
+                          _stopHoverPreview();
+                          _currentChannelIndex = items.indexOf(item);
+                          _isMag ? _playMagChannel(item) : _playXtreamLive(item);
+                        },
+                        child: SizedBox(
+                            width: 100,
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                              Container(
+                                width: 100, height: 100,
+                                clipBehavior: Clip.antiAlias,
+                                decoration: BoxDecoration(
+                                  color: isPlaying
+                                      ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)
+                                      : const Color(0xFF14142A),
+                                  border: Border.all(
+                                    color: isPlaying
+                                        ? Theme.of(context).colorScheme.primary
+                                        : (isHovering ? Colors.cyanAccent : Colors.white12),
+                                    width: (isPlaying || isHovering) ? 2 : 1,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: isHovering && _hoverCtrl != null
+                                    ? Video(controller: _hoverCtrl!, controls: null, fit: BoxFit.cover)
+                                    : Padding(
+                                        padding: const EdgeInsets.all(10),
+                                        child: logo.isNotEmpty
+                                            ? Image.network(logo, fit: BoxFit.contain,
+                                                errorBuilder: (_, __, ___) => Icon(Icons.live_tv,
+                                                    color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white38, size: 36))
+                                            : Icon(Icons.live_tv,
+                                                color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white38, size: 36),
+                                      ),
                               ),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            padding: const EdgeInsets.all(10),
-                            child: logo.isNotEmpty
-                                ? Image.network(logo, fit: BoxFit.contain,
-                                    errorBuilder: (_, __, ___) => Icon(Icons.live_tv,
-                                        color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white38, size: 36))
-                                : Icon(Icons.live_tv,
-                                    color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white38, size: 36),
+                              const SizedBox(height: 4),
+                              Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: 10,
+                                      color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white,
+                                      fontWeight: isPlaying ? FontWeight.bold : FontWeight.normal)),
+                            ]),
                           ),
-                          const SizedBox(height: 4),
-                          Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 10,
-                                  color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white,
-                                  fontWeight: isPlaying ? FontWeight.bold : FontWeight.normal)),
-                        ]),
+                        ),
                       ),
-                    ),
                   );
                 },
               ),
