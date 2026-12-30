@@ -2082,6 +2082,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
         : _buildChannelListView(items);
 
+    // v6.9.92 — rail des 20 premières chaînes en haut.
+    final channelRail = _buildChannelRail(items);
+
     // v6.9.49 — Unifié via _wrapWithSideColumns.
     return _wrapWithSideColumns(
       cats: cats,
@@ -2094,6 +2097,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
       },
       wideContent: Column(children: [
+        channelRail,
         Row(children: [
           Expanded(child: _searchBar(t('pl_search_live'), _liveSearchCtrl,
               (v) => setState(() => _liveSearch = v))),
@@ -2102,6 +2106,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         Expanded(child: channelList),
       ]),
       narrow: Column(children: [
+        channelRail,
         Row(children: [
           Expanded(child: cats.isNotEmpty
             ? _catBar(cats, _liveCatSel, (id, name) {
@@ -2114,6 +2119,117 @@ class _PlayerScreenState extends State<PlayerScreen>
         _searchBar(t('pl_search_live'), _liveSearchCtrl,
             (v) => setState(() => _liveSearch = v)),
         Expanded(child: channelList),
+      ]),
+    );
+  }
+
+  // v6.9.92 — Rail horizontal des 20 premières chaînes (vignettes carrées).
+  // Clic = joue la chaîne dans le player preview (haut tablet / gauche Windows).
+  Widget _buildChannelRail(List<Map> items) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final rail = items.take(20).toList();
+    final ctrl = _railController('live_channels');
+    return Container(
+      height: 150,
+      margin: const EdgeInsets.only(top: 6, bottom: 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 12, bottom: 4),
+          child: Text('📺  ${t('pl_rail_channels')}',
+              style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+        ),
+        Expanded(child: Stack(children: [
+          Listener(
+            onPointerSignal: (e) {
+              if (e is PointerScrollEvent) {
+                final dy = e.scrollDelta.dy;
+                final dx = e.scrollDelta.dx;
+                final delta = dx.abs() > dy.abs() ? dx : dy;
+                _railNudge(ctrl, delta * 2);
+              }
+            },
+            child: ScrollConfiguration(
+              behavior: const _DragScrollBehavior(),
+              child: ListView.builder(
+                controller: ctrl,
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                itemCount: rail.length,
+                itemBuilder: (_, i) {
+                  final item = rail[i];
+                  final name = item['name']?.toString() ?? '';
+                  final isPlaying = _currentTitle == name;
+                  final logo = item['stream_icon']?.toString().isNotEmpty == true
+                      ? item['stream_icon'].toString()
+                      : item['logo']?.toString() ?? '';
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () {
+                        _currentChannelIndex = items.indexOf(item);
+                        _isMag ? _playMagChannel(item) : _playXtreamLive(item);
+                      },
+                      child: SizedBox(
+                        width: 100,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                          Container(
+                            width: 100, height: 100,
+                            decoration: BoxDecoration(
+                              color: isPlaying
+                                  ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)
+                                  : const Color(0xFF14142A),
+                              border: Border.all(
+                                color: isPlaying
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Colors.white12,
+                                width: isPlaying ? 2 : 1,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            padding: const EdgeInsets.all(10),
+                            child: logo.isNotEmpty
+                                ? Image.network(logo, fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) => Icon(Icons.live_tv,
+                                        color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white38, size: 36))
+                                : Icon(Icons.live_tv,
+                                    color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white38, size: 36),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 10,
+                                  color: isPlaying ? Theme.of(context).colorScheme.primary : Colors.white,
+                                  fontWeight: isPlaying ? FontWeight.bold : FontWeight.normal)),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          Positioned(left: 0, top: 0, bottom: 0, child: Center(
+            child: Material(color: Colors.black.withValues(alpha: 0.55), shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => _railNudge(ctrl, -300),
+                child: const Padding(padding: EdgeInsets.all(6),
+                  child: Icon(Icons.chevron_left, color: Colors.white, size: 22)),
+              ),
+            ),
+          )),
+          Positioned(right: 0, top: 0, bottom: 0, child: Center(
+            child: Material(color: Colors.black.withValues(alpha: 0.55), shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => _railNudge(ctrl, 300),
+                child: const Padding(padding: EdgeInsets.all(6),
+                  child: Icon(Icons.chevron_right, color: Colors.white, size: 22)),
+              ),
+            ),
+          )),
+        ])),
       ]),
     );
   }

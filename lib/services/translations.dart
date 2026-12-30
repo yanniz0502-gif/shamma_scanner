@@ -830,6 +830,7 @@
       'pool_v5_text': 'Pool rapide et dense. Tu peux pousser le nombre de threads sans problème. Si tu as quand même des fails pendant le scan, le problème est côté serveur cible (WAF, rate-limit du portail) — pas du pool.',
       'pool_v6_title': 'POOL CORRECT',
       'pool_v6_text': 'Pool utilisable. Pour un scan serein, vise ~3 threads par proxy actif. Au-delà, tu les satures.',
+      'pl_rail_channels': 'Chaînes populaires',
     },
     'en': {
       'select_language': 'Select language',
@@ -1657,6 +1658,7 @@
       'pool_v5_text': 'Fast and dense pool. You can push the thread count without issue. If you still see fails during the scan, the issue is on the target server side (WAF, portal rate-limit) — not the pool.',
       'pool_v6_title': 'CORRECT POOL',
       'pool_v6_text': 'Usable pool. For a smooth scan, aim for ~3 threads per active proxy. Beyond that, you saturate them.',
+      'pl_rail_channels': 'Popular channels',
     },
     'es': {
       'select_language': 'Seleccione el idioma',
@@ -2484,6 +2486,7 @@
       'pool_v5_text': 'Pool rápido y denso. Puedes subir el número de hilos sin problema. Si aun así ves fallos durante el escaneo, el problema está del lado del servidor objetivo (WAF, rate-limit del portal) — no del pool.',
       'pool_v6_title': 'POOL CORRECTO',
       'pool_v6_text': 'Pool utilizable. Para un escaneo tranquilo, apunta a ~3 hilos por proxy activo. Más allá, los saturas.',
+      'pl_rail_channels': 'Canales populares',
     },
     'de': {
       'select_language': 'Sprache auswählen',
@@ -3311,6 +3314,7 @@
       'pool_v5_text': 'Schneller und dichter Pool. Du kannst die Thread-Anzahl problemlos erhöhen. Wenn du dennoch Fehler während des Scans hast, liegt das Problem auf der Zielserverseite (WAF, Portal-Rate-Limit) — nicht am Pool.',
       'pool_v6_title': 'ANSTÄNDIGER POOL',
       'pool_v6_text': 'Nutzbarer Pool. Für einen ruhigen Scan ziele auf ~3 Threads pro aktivem Proxy. Darüber sättigst du sie.',
+      'pl_rail_channels': 'Beliebte Sender',
     },
     // ─────────────────────────────────────────────────────────────────────────
     // v6.9.88 — PORTUGAIS (pt) — ~280 clés les plus visibles ; le reste tombe
@@ -4110,6 +4114,7 @@
       'pool_v5_text': 'Pool rápido e denso. Podes subir o número de threads sem problema. Se mesmo assim vires falhas durante o scan, o problema está do lado do servidor alvo (WAF, rate-limit do portal) — não do pool.',
       'pool_v6_title': 'POOL CORRETO',
       'pool_v6_text': 'Pool utilizável. Para um scan sereno, aponta a ~3 threads por proxy ativo. Além disso, satura-os.',
+      'pl_rail_channels': 'Canais populares',
     },
     // ─────────────────────────────────────────────────────────────────────────
     // v6.9.88 — ITALIEN (it) — mêmes ~280 clés ; fallback FR pour le reste
@@ -4908,6 +4913,7 @@
       'pool_v5_text': 'Pool veloce e denso. Puoi aumentare il numero di thread senza problemi. Se vedi comunque dei fallimenti durante la scansione, il problema è dal lato del server bersaglio (WAF, rate-limit del portale) — non del pool.',
       'pool_v6_title': 'POOL CORRETTO',
       'pool_v6_text': 'Pool utilizzabile. Per una scansione serena, punta a ~3 thread per proxy attivo. Oltre, li saturi.',
+      'pl_rail_channels': 'Canali popolari',
     },
   };
 
