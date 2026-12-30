@@ -37,6 +37,16 @@ class LanguageScreen extends StatelessWidget {
       flag: '🇩🇪', accent: Color(0xFF66BB6A), iconBg: Color(0xFF001A00),
       badge: 'DE',
     ),
+    _LangEntry(
+      code: 'pt', label: 'Português', native: 'Portugal · Brasil',
+      flag: '🇵🇹', accent: Color(0xFFEF5350), iconBg: Color(0xFF1A0000),
+      badge: 'PT',
+    ),
+    _LangEntry(
+      code: 'it', label: 'Italiano', native: 'Italia · Svizzera',
+      flag: '🇮🇹', accent: Color(0xFF9CCC65), iconBg: Color(0xFF0D1A00),
+      badge: 'IT',
+    ),
   ];
 
   @override

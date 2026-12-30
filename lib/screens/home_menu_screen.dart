@@ -450,7 +450,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.87',
+                  Text('v6.9.88',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
@@ -840,6 +840,8 @@ class _LangFlagPicker extends StatelessWidget {
     (code: 'en', flag: '🇬🇧', label: 'English'),
     (code: 'es', flag: '🇪🇸', label: 'Español'),
     (code: 'de', flag: '🇩🇪', label: 'Deutsch'),
+    (code: 'pt', flag: '🇵🇹', label: 'Português'),
+    (code: 'it', flag: '🇮🇹', label: 'Italiano'),
   ];
 
   String _flagOf(String code) =>
