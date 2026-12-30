@@ -168,7 +168,7 @@ class _ComboScreenState extends State<ComboScreen> {
       });
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur chargement : $e'), backgroundColor: Colors.red[800]));
+        SnackBar(content: Text('${t('cb_load_error')}$e'), backgroundColor: Colors.red[800]));
     } finally {
       if (mounted) setState(() => _fileLoading = false);
     }
@@ -197,7 +197,7 @@ class _ComboScreenState extends State<ComboScreen> {
       await _showPreviewDialog(unique, 'URL brute');
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur chargement URL : $e'), backgroundColor: Colors.red[800]));
+        SnackBar(content: Text('${t('cb_load_url_error')}$e'), backgroundColor: Colors.red[800]));
     } finally {
       if (mounted) setState(() => _urlLoading = false);
     }

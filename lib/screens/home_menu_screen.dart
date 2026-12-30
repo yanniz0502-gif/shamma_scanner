@@ -450,7 +450,7 @@ class HomeMenuScreen extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('v6.9.89',
+                  Text('v6.9.90',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 10, fontFamily: 'monospace')),
                   Text(' · ',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.15), fontSize: 10)),
@@ -689,7 +689,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
 
   Future<void> _clearHits() async {
     if (!await _confirm('Vider la bibliothèque',
-        'Supprimer les $_hits comptes IPTV sauvegardés ? Les proxys et favoris ne sont pas touchés.',
+        t('hm_delete_hits_q').replaceAll('%n', '$_hits'),
         'Tout vider')) return;
     await AccountLibraryService.clearAll();
     if (mounted) {
@@ -701,7 +701,7 @@ class _PrlStatsBarState extends State<_PrlStatsBar> {
 
   Future<void> _clearFavs() async {
     if (!await _confirm('Vider les favoris',
-        'Supprimer les $_favs serveurs favoris ? Les comptes de la bibliothèque ne sont pas touchés.',
+        t('hm_delete_favs_q').replaceAll('%n', '$_favs'),
         'Tout vider')) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('shamma_favorites_v2');

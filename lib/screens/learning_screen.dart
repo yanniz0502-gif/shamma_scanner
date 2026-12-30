@@ -214,7 +214,7 @@ class _LearningScreenState extends State<LearningScreen> {
                     padding: const EdgeInsets.all(12),
                     color: const Color(0xFF151515),
                     child: Row(children: [
-                      _stat('Serveurs', '${_servers.length}', Colors.cyanAccent),
+                      _stat(t('server'), '${_servers.length}', Colors.cyanAccent),
                       _stat('Hits totaux',
                           '${_servers.values.fold<int>(0, (a, s) => a + s.total)}',
                           Colors.greenAccent),

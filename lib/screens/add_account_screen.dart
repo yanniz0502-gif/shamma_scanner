@@ -92,7 +92,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
         });
       }
     } catch (e) {
-      setState(() { _testing = false; _testResult = 'Erreur : $e'; });
+      setState(() { _testing = false; _testResult = '${t('error_prefix')}$e'; });
     }
   }
 

@@ -477,7 +477,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ]),
           const SizedBox(height: 16),
           _detailRow('Credential', credential, Colors.greenAccent),
-          _detailRow('Serveur', a.server, Colors.yellow),
+          _detailRow(t('server'), a.server, Colors.yellow),
           if (a.expires != null && a.expires!.isNotEmpty && a.expires != 'Inconnu')
             _detailRow('Expire', a.expires!, Colors.orangeAccent),
           if (a.liveCount != null)   _detailRow('Live',   '${a.liveCount}',   Colors.cyanAccent),

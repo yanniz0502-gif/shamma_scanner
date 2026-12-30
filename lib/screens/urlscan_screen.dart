@@ -362,7 +362,7 @@ class _UrlScanScreenState extends State<UrlScanScreen> {
           child: Column(children: [
             _infoRowPreflight(Icons.router, 'IP', info.ip, Theme.of(context).colorScheme.primary),
             _infoRowPreflight(Icons.speed, 'Latence', info.latencyMs >= 0 ? '${info.latencyMs} ms' : 'N/A', latColor),
-            _infoRowPreflight(Icons.dns, 'Serveur', info.serverSoftware, Colors.white70),
+            _infoRowPreflight(Icons.dns, t('server'), info.serverSoftware, Colors.white70),
             _infoRowPreflight(Icons.http, 'HTTP',
                 '${info.httpStatus}${info.reachedViaProxy ? "  ·  VIA PROXY" : ""}',
                 info.reachedViaProxy ? Colors.purpleAccent : httpColor),

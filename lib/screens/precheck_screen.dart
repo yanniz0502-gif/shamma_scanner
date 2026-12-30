@@ -593,7 +593,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
             final maxN = int.tryParse(limitCtrl.text.trim()) ?? 0;
             final list = await ProxyScraper.scrapeByTypes(selectedProtos.toList(), maxProxies: maxN);
             if (list.isEmpty) {
-              setM(() { working = false; statusMsg = 'Aucun proxy trouvé'; });
+              setM(() { working = false; statusMsg = t('pc_no_proxy_found'); });
               return;
             }
             final suffix = checkAgainstTarget ? ' (contre le portail)' : '';
@@ -607,7 +607,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               statusMsg = '✅ ${checked.length} proxies vivants sur ${list.length}';
             });
           } catch (e) {
-            setM(() { working = false; statusMsg = 'Erreur : $e'; });
+            setM(() { working = false; statusMsg = '${t('error_prefix')}$e'; });
           }
         }
 
@@ -630,7 +630,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               statusMsg = '✅ ${checked.length} vivants sur ${lines.length}';
             });
           } catch (e) {
-            setM(() { working = false; statusMsg = 'Erreur : $e'; });
+            setM(() { working = false; statusMsg = '${t('error_prefix')}$e'; });
           }
         }
 
@@ -914,7 +914,7 @@ class _PrecheckScreenState extends State<PrecheckScreen> {
               child: Row(children: [
                 const Icon(Icons.storage, color: Colors.cyanAccent, size: 16),
                 const SizedBox(width: 8),
-                Text('Serveurs connus (${kKnownServers.length})',
+                Text(t('pc_known_servers_count').replaceAll('%n', '${kKnownServers.length}'),
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
                 const Spacer(),
                 IconButton(icon: const Icon(Icons.close, color: Colors.white38, size: 18),

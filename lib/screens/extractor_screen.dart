@@ -100,7 +100,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erreur lecture : $e'), backgroundColor: Colors.red[800]),
+          SnackBar(content: Text('${t('ex_read_error')}$e'), backgroundColor: Colors.red[800]),
         );
       }
     }
@@ -225,7 +225,7 @@ class _ExtractorScreenState extends State<ExtractorScreen> {
                 label: Text(
                   _filePath != null
                     ? _filePath!.split(RegExp(r'[\\/]')).last
-                    : 'Choisir un fichier .txt',
+                    : t('ext_pick_txt'),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),

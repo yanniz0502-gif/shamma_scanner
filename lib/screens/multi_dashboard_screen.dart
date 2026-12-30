@@ -528,7 +528,7 @@ class _MultiDashboardScreenState extends State<MultiDashboardScreen>
           bottom: TabBar(
             controller: _tab,
             tabs: [
-              Tab(text: 'Serveurs (${widget.servers.length})'),
+              Tab(text: t('ms_servers_count').replaceAll('%n', '${widget.servers.length}')),
               Tab(text: 'Hits (${_allHits.length})'),
             ],
           ),

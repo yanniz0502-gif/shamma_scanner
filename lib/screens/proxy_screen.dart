@@ -133,7 +133,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
   Future<void> _saveProxiesToFile() async {
     final proxies = widget.proxyManager.proxyList;
     if (proxies.isEmpty) {
-      _snack('Aucun proxy à sauvegarder');
+      _snack(t('px_no_proxy_to_save'));
       return;
     }
     final content = proxies.join('\n');
@@ -142,7 +142,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
     try {
       if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
         final path = await FilePicker.platform.saveFile(
-          dialogTitle: 'Sauvegarder les proxys',
+          dialogTitle: t('px_save_proxies'),
           fileName: defaultName,
           type: FileType.custom, allowedExtensions: ['txt'],
         );
@@ -157,7 +157,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
             subject: '${proxies.length} proxys — Shamma Scanner');
       }
     } catch (e) {
-      _snack('Erreur sauvegarde : $e');
+      _snack('${t('pl_save_error')}$e');
     }
   }
 
@@ -227,7 +227,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
       _isScraping = false;
     });
     if (_proxyCount == 0) {
-      _snack('Aucun proxy téléchargé — essaie d\'élargir pays/types', error: true);
+      _snack(t('px_no_proxy_downloaded'), error: true);
       return;
     }
     _snack('⬇ $_proxyCount proxies téléchargés — test en cours…');
@@ -297,7 +297,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
         _checkDead = _checkTotal - checked.length;
       });
       if (checked.isEmpty) {
-        _snack('Aucun proxy actif trouvé. Essayez d\'en récupérer d\'autres.', error: true);
+        _snack(t('px_no_active_proxy'), error: true);
       } else {
         _snack('${checked.length} proxies actifs conservés ✓');
       }
@@ -502,7 +502,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                         ? const SizedBox(width: 18, height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : const Icon(Icons.bolt),
-                    label: Text(_isScraping ? 'Téléchargement...' : '⚡ Proxys Gratuits (sources publiques)'),
+                    label: Text(_isScraping ? t('px_downloading') : t('px_free_proxies')),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF1a3a1a),
                       foregroundColor: Colors.greenAccent,
@@ -571,7 +571,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
                         ? const SizedBox(width: 18, height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : const Icon(Icons.download),
-                    label: Text(_isScraping ? 'Téléchargement...' : 'Auto-Scrape (toutes les sources)'),
+                    label: Text(_isScraping ? t('px_downloading') : t('px_auto_scrape_all')),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.blue[900],
                       padding: const EdgeInsets.symmetric(vertical: 12),
@@ -915,7 +915,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Aucun proxy chargé — utilisez le scraping ou chargez un fichier ci-dessous.',
+                t('px_no_proxy_loaded'),
                 style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
               ),
             ),
@@ -955,7 +955,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
     } else if (verified == 0) {
       verdict = 'POOL MORT';
       verdictColor = Colors.redAccent;
-      recommendation = 'Aucun proxy ne répond. Change de source (plusieurs sources dans l\'onglet Scraping), élargis le pays, ou charge un fichier de proxys payant/récent. Les listes publiques gratuites changent toutes les heures.';
+      recommendation = t('px_no_proxy_responds');
     } else if (activeRate < 5) {
       verdict = 'POOL MÉDIOCRE';
       verdictColor = Colors.orangeAccent;
@@ -999,7 +999,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
           const SizedBox(height: 14),
           // Stats détaillées
           _diagRow('Total chargés', '$total'),
-          _diagRow('Vérifiés actifs', '$verified'),
+          _diagRow(t('px_verified_active'), '$verified'),
           _diagRow('Morts écartés', '$dead'),
           _diagRow('Taux d\'actifs', '${activeRate.toStringAsFixed(1)} %'),
           if (verified > 0) ...[
@@ -1377,7 +1377,7 @@ class _ProxyScreenState extends State<ProxyScreen> {
           children: [
             Expanded(
               child: Text(
-                'Vérification : $_checkDone / $_checkTotal  •  $_checkActive actifs',
+                t('px_verif_progress').replaceAll('%1', '$_checkDone').replaceAll('%2', '$_checkTotal').replaceAll('%3', '$_checkActive'),
                 style: const TextStyle(fontSize: 13),
               ),
             ),

@@ -4438,7 +4438,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
 
             // Logiciel + ports
             if (si.serverSoftware != '?')
-              _dashRow(Icons.web, 'Serveur HTTP', si.serverSoftware, Colors.white60),
+              _dashRow(Icons.web, t('info_http_server'), si.serverSoftware, Colors.white60),
             if (si.openPorts.isNotEmpty)
               _dashRow(Icons.settings_ethernet, 'Ports ouverts',
                   si.openPorts.join('  •  '), Colors.greenAccent),
@@ -4939,7 +4939,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       await file.writeAsString(buffer.toString());
       await Share.shareXFiles([XFile(file.path)], subject: 'Hits M3U — $_hits hits');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erreur export M3U : $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('md_export_error').replaceAll('%e', '$e'))));
     }
   }
 
@@ -4965,7 +4965,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       await file.writeAsString(buffer.toString());
       await Share.shareXFiles([XFile(file.path)], subject: 'Log scan — $_tested testés');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erreur export log : $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${t('dash_export_log_err')}$e')));
     }
   }
 
@@ -5079,7 +5079,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       );
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur partage : $e')));
+        SnackBar(content: Text('${t('dash_share_err')}$e')));
     }
   }
 
@@ -5109,7 +5109,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SingleTickerProv
       await Share.shareXFiles([XFile(file.path)], subject: 'Hits CSV — $_hits hits');
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur export CSV : $e')));
+        SnackBar(content: Text('${t('dash_export_csv_err')}$e')));
     }
   }
 

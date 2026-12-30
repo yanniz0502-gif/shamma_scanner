@@ -372,7 +372,7 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
                 subtitle: Text(
                   poolReady
                       ? 'Prend un proxy au hasard dans la file active.'
-                      : 'Aucun proxy chargé — utilise le bouton ci-dessous pour en récupérer.',
+                      : t('src_no_proxy_loaded_src'),
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11),
                 ),
                 activeColor: Colors.lightBlueAccent,
