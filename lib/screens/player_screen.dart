@@ -253,7 +253,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _ctrl = VideoController(_player);
     _hoverPlayer = Player();
     _hoverCtrl = VideoController(_hoverPlayer!);
-    _hoverPlayer!.setVolume(0); // mini-preview muette
+    _hoverPlayer!.setVolume(100);
     _tab = TabController(length: 4, vsync: this);
     _tab.addListener(_onTabChange);
     _loadFavorites();
@@ -2156,6 +2156,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           url = _xtream!.liveUrl(item['stream_id']);
         }
         if (url == null || !mounted) return;
+        // Mute le grand lecteur pendant le hover pour éviter la cacophonie.
+        try { await _player.setVolume(0); } catch (_) {}
         setState(() => _hoverChannelName = name);
         await _hoverPlayer?.open(Media(url));
       } catch (_) {}
@@ -2167,6 +2169,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_hoverChannelName == null) return;
     setState(() => _hoverChannelName = null);
     _hoverPlayer?.stop();
+    // Restaure le son du grand lecteur.
+    try { _player.setVolume(100); } catch (_) {}
   }
 
   // v6.9.92 — Rail horizontal des 20 premières chaînes (vignettes carrées).
