@@ -100,7 +100,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
     if (_testedHit == null) return;
     final hit = Map<String, dynamic>.from(_testedHit!);
     if (_labelCtrl.text.trim().isNotEmpty) hit['_label'] = _labelCtrl.text.trim();
-    final acc = SavedAccount.fromHit(hit);
+    final acc = SavedAccount.fromHit(hit).copyWith(source: 'manual');
     final finalAcc = _labelCtrl.text.trim().isEmpty ? acc
         : acc.copyWith(label: _labelCtrl.text.trim());
     final added = await AccountLibraryService.add(finalAcc);

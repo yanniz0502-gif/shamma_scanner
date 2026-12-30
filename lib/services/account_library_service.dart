@@ -100,12 +100,16 @@ class AccountLibraryService {
   }
 
   /// Met à jour le label et/ou les notes d'un compte existant.
-  static Future<void> update(String id, {String? label, String? notes}) async {
+  static Future<void> update(String id, {String? label, String? notes, String? source}) async {
     await _load();
     final idx = _cache.indexWhere((a) => a.id == id);
     if (idx < 0) return;
     final a = _cache[idx];
-    _cache[idx] = a.copyWith(label: label ?? a.label, notes: notes ?? a.notes);
+    _cache[idx] = a.copyWith(
+      label: label ?? a.label,
+      notes: notes ?? a.notes,
+      source: source ?? a.source,
+    );
     await _save();
   }
 
@@ -183,6 +187,11 @@ class SavedAccount {
   final List<String>? seriesCats;
   final int addedMs;
   final int lastUsedMs;
+  // v6.9.95 — Origine du compte : 'hit' (issu d'un scan) ou 'manual' (ajouté
+  // à la main depuis l'écran Ajouter un compte). Permet de séparer dans la
+  // bibliothèque. Les comptes antérieurs à v6.9.95 n'ont pas ce champ en
+  // storage : _load leur assigne 'hit' par défaut (la grande majorité).
+  final String source;
 
   SavedAccount({
     required this.id,
@@ -194,6 +203,7 @@ class SavedAccount {
     this.liveCats, this.vodCats, this.seriesCats,
     required this.addedMs,
     required this.lastUsedMs,
+    this.source = 'hit',
   });
 
   factory SavedAccount.create({
@@ -203,6 +213,7 @@ class SavedAccount {
     String? label, String? notes, String? expires,
     int? liveCount, int? vodCount, int? seriesCount,
     List<String>? liveCats, List<String>? vodCats, List<String>? seriesCats,
+    String source = 'hit',
   }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     return SavedAccount(
@@ -213,6 +224,7 @@ class SavedAccount {
       liveCount: liveCount, vodCount: vodCount, seriesCount: seriesCount,
       liveCats: liveCats, vodCats: vodCats, seriesCats: seriesCats,
       addedMs: now, lastUsedMs: now,
+      source: source,
     );
   }
 
@@ -270,6 +282,7 @@ class SavedAccount {
     String? label, String? notes, int? lastUsedMs,
     String? expires, int? liveCount, int? vodCount, int? seriesCount,
     List<String>? liveCats, List<String>? vodCats, List<String>? seriesCats,
+    String? source,
   }) =>
       SavedAccount(
         id: id, type: type, server: server,
@@ -284,6 +297,7 @@ class SavedAccount {
         seriesCats: seriesCats ?? this.seriesCats,
         addedMs: addedMs,
         lastUsedMs: lastUsedMs ?? this.lastUsedMs,
+        source: source ?? this.source,
       );
 
   Map<String, dynamic> toJson() => {
@@ -302,6 +316,7 @@ class SavedAccount {
     if (vodCats != null)    'vod_cats':    vodCats,
     if (seriesCats != null) 'series_cats': seriesCats,
     'added': addedMs, 'last_used': lastUsedMs,
+    'source': source,
   };
 
   factory SavedAccount.fromJson(Map<String, dynamic> j) => SavedAccount(
@@ -323,6 +338,7 @@ class SavedAccount {
     seriesCats: _asStrList(j['series_cats']),
     addedMs: j['added'] as int? ?? 0,
     lastUsedMs: j['last_used'] as int? ?? 0,
+    source: (j['source'] as String?) ?? 'hit',
   );
 
   /// Reconstruit un "hit" compatible PlayerScreen pour rejouer ce compte.

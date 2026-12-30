@@ -24,11 +24,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // v6.9.44 — Tri et filtre type pour la bibliothèque
   String _sortMode = 'added_desc'; // added_desc, used_desc, name_asc, channels_desc
   String _typeFilter = 'all';       // all, mag, xtream, m3u
+  // v6.9.95 — Onglet principal : 'manual' (comptes ajoutés à la main) ou 'hit'
+  // (sauvegardés depuis un scan). Les anciens comptes sans champ source sont
+  // traités comme 'hit' par défaut (migration douce côté modèle).
+  String _sourceTab = 'manual';     // manual | hit
   final Set<String> _refreshing = {};
   final ScannerService _scanner = ScannerService();
 
   List<SavedAccount> _applyFiltersAndSort(List<SavedAccount> src) {
     Iterable<SavedAccount> it = src;
+    // v6.9.95 — filtre par origine (onglet Mes comptes / Mes hits)
+    it = it.where((a) => a.source == _sourceTab);
     if (_typeFilter != 'all') {
       it = it.where((a) => a.type == _typeFilter);
     }
@@ -214,15 +220,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _moveSource(SavedAccount a, String newSource) async {
+    await AccountLibraryService.update(a.id, source: newSource);
+    if (!mounted) return;
+    final lbl = newSource == 'manual' ? t('lib_tab_accounts') : t('lib_tab_hits');
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('↪ ${a.displayName}  →  $lbl'),
+      backgroundColor: Colors.cyanAccent, duration: const Duration(seconds: 2)));
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _applyFiltersAndSort(_accounts);
+    final inSource = _accounts.where((a) => a.source == _sourceTab);
     final countByType = <String,int>{
-      'all': _accounts.length,
-      'mag': _accounts.where((a) => a.type == 'mag').length,
-      'xtream': _accounts.where((a) => a.type == 'xtream').length,
-      'm3u': _accounts.where((a) => a.type == 'm3u').length,
+      'all': inSource.length,
+      'mag': inSource.where((a) => a.type == 'mag').length,
+      'xtream': inSource.where((a) => a.type == 'xtream').length,
+      'm3u': inSource.where((a) => a.type == 'm3u').length,
     };
+    final manualCount = _accounts.where((a) => a.source == 'manual').length;
+    final hitCount = _accounts.where((a) => a.source == 'hit').length;
     return Scaffold(
       backgroundColor: const Color(0xFF0a0a0a),
       appBar: AppBar(
@@ -255,6 +274,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
                 child: CockpitHeader(title: t('lib_title'), accent: const Color(0xFFFF9EC6)),
+              ),
+              // v6.9.95 — Onglets Mes comptes / Mes hits
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                child: Row(children: [
+                  Expanded(child: _sourceTabButton('manual',
+                      '👤 ${t('lib_tab_accounts')}', manualCount, Colors.amber)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _sourceTabButton('hit',
+                      '🎯 ${t('lib_tab_hits')}', hitCount, Colors.greenAccent)),
+                ]),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
@@ -344,6 +374,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  // v6.9.95 — Bouton d'onglet (Mes comptes / Mes hits).
+  Widget _sourceTabButton(String key, String label, int count, Color accent) {
+    final selected = _sourceTab == key;
+    return InkWell(
+      onTap: () => setState(() => _sourceTab = key),
+      borderRadius: BorderRadius.circular(10),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.18) : const Color(0xFF151515),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? accent : Colors.white12,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text(label, style: TextStyle(
+              color: selected ? accent : Colors.white70,
+              fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+              fontSize: 13)),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: selected ? accent.withValues(alpha: 0.3) : Colors.white12,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text('$count', style: TextStyle(
+                color: selected ? accent : Colors.white54,
+                fontSize: 11, fontWeight: FontWeight.bold)),
+          ),
+        ]),
+      ),
+    );
+  }
+
   Widget _accountCard(SavedAccount a) {
     final icon = a.type == 'xtream' ? Icons.api
                : a.type == 'm3u' ? Icons.list_alt
@@ -409,12 +477,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   final ok = await _refreshOne(a);
                   if (ok) _load();
                 }
+                if (v == 'move_manual') _moveSource(a, 'manual');
+                if (v == 'move_hit') _moveSource(a, 'hit');
               },
               itemBuilder: (_) => [
                 PopupMenuItem(value: 'play', child: Text('▶ ${t('g_read')}', style: const TextStyle(color: Colors.greenAccent))),
                 if (a.type != 'm3u')
                   PopupMenuItem(value: 'refresh', child: Text('🔄 ${t('refresh_btn')}', style: const TextStyle(color: Colors.cyanAccent))),
                 PopupMenuItem(value: 'rename', child: Text('✎ ${t('rename_btn')}', style: const TextStyle(color: Colors.white))),
+                // v6.9.95 — Déplacer vers l'autre onglet
+                if (a.source == 'hit')
+                  PopupMenuItem(value: 'move_manual',
+                      child: Text('↪ ${t('lib_move_to_accounts')}', style: const TextStyle(color: Colors.amber))),
+                if (a.source == 'manual')
+                  PopupMenuItem(value: 'move_hit',
+                      child: Text('↪ ${t('lib_move_to_hits')}', style: const TextStyle(color: Colors.greenAccent))),
                 PopupMenuItem(value: 'delete', child: Text('🗑 ${t('delete_btn')}', style: const TextStyle(color: Colors.redAccent))),
               ],
             ),

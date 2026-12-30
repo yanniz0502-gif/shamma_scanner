@@ -831,6 +831,10 @@
       'pool_v6_title': 'POOL CORRECT',
       'pool_v6_text': 'Pool utilisable. Pour un scan serein, vise ~3 threads par proxy actif. Au-delà, tu les satures.',
       'pl_rail_channels': 'Chaînes populaires',
+      'lib_tab_accounts': 'Mes comptes',
+      'lib_tab_hits': 'Mes hits',
+      'lib_move_to_accounts': 'Déplacer vers Mes comptes',
+      'lib_move_to_hits': 'Déplacer vers Mes hits',
     },
     'en': {
       'select_language': 'Select language',
@@ -1659,6 +1663,10 @@
       'pool_v6_title': 'CORRECT POOL',
       'pool_v6_text': 'Usable pool. For a smooth scan, aim for ~3 threads per active proxy. Beyond that, you saturate them.',
       'pl_rail_channels': 'Popular channels',
+      'lib_tab_accounts': 'My accounts',
+      'lib_tab_hits': 'My hits',
+      'lib_move_to_accounts': 'Move to My accounts',
+      'lib_move_to_hits': 'Move to My hits',
     },
     'es': {
       'select_language': 'Seleccione el idioma',
@@ -2487,6 +2495,10 @@
       'pool_v6_title': 'POOL CORRECTO',
       'pool_v6_text': 'Pool utilizable. Para un escaneo tranquilo, apunta a ~3 hilos por proxy activo. Más allá, los saturas.',
       'pl_rail_channels': 'Canales populares',
+      'lib_tab_accounts': 'Mis cuentas',
+      'lib_tab_hits': 'Mis hits',
+      'lib_move_to_accounts': 'Mover a Mis cuentas',
+      'lib_move_to_hits': 'Mover a Mis hits',
     },
     'de': {
       'select_language': 'Sprache auswählen',
@@ -3315,6 +3327,10 @@
       'pool_v6_title': 'ANSTÄNDIGER POOL',
       'pool_v6_text': 'Nutzbarer Pool. Für einen ruhigen Scan ziele auf ~3 Threads pro aktivem Proxy. Darüber sättigst du sie.',
       'pl_rail_channels': 'Beliebte Sender',
+      'lib_tab_accounts': 'Meine Konten',
+      'lib_tab_hits': 'Meine Hits',
+      'lib_move_to_accounts': 'Zu Meine Konten verschieben',
+      'lib_move_to_hits': 'Zu Meine Hits verschieben',
     },
     // ─────────────────────────────────────────────────────────────────────────
     // v6.9.88 — PORTUGAIS (pt) — ~280 clés les plus visibles ; le reste tombe
@@ -4115,6 +4131,10 @@
       'pool_v6_title': 'POOL CORRETO',
       'pool_v6_text': 'Pool utilizável. Para um scan sereno, aponta a ~3 threads por proxy ativo. Além disso, satura-os.',
       'pl_rail_channels': 'Canais populares',
+      'lib_tab_accounts': 'As minhas contas',
+      'lib_tab_hits': 'Os meus hits',
+      'lib_move_to_accounts': 'Mover para As minhas contas',
+      'lib_move_to_hits': 'Mover para Os meus hits',
     },
     // ─────────────────────────────────────────────────────────────────────────
     // v6.9.88 — ITALIEN (it) — mêmes ~280 clés ; fallback FR pour le reste
@@ -4914,6 +4934,10 @@
       'pool_v6_title': 'POOL CORRETTO',
       'pool_v6_text': 'Pool utilizzabile. Per una scansione serena, punta a ~3 thread per proxy attivo. Oltre, li saturi.',
       'pl_rail_channels': 'Canali popolari',
+      'lib_tab_accounts': 'I miei account',
+      'lib_tab_hits': 'I miei hit',
+      'lib_move_to_accounts': 'Sposta in I miei account',
+      'lib_move_to_hits': 'Sposta in I miei hit',
     },
   };
 
