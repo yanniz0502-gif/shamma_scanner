@@ -41,6 +41,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   Player? _hoverPlayer;
   VideoController? _hoverCtrl;
   String? _hoverChannelName;
+  // v6.9.97 — Rail du haut : par défaut = tout le bouquet, togglable vers 20 populaires.
+  bool _railShowAll = true;
   Timer? _hoverDebounce;
   late final TabController _tab;
   final _scanner = ScannerService();
@@ -2177,16 +2179,37 @@ class _PlayerScreenState extends State<PlayerScreen>
   // Clic = joue la chaîne dans le player preview (haut tablet / gauche Windows).
   Widget _buildChannelRail(List<Map> items) {
     if (items.isEmpty) return const SizedBox.shrink();
-    final rail = items.take(20).toList();
+    // v6.9.97 — tout le bouquet par défaut, avec toggle vers 20 populaires.
+    final rail = _railShowAll ? items : items.take(20).toList();
     final ctrl = _railController('live_channels');
+    final titleKey = _railShowAll ? 'pl_rail_bouquet' : 'pl_rail_channels';
+    final titleIcon = _railShowAll ? '📺' : '⭐';
     return Container(
       height: 150,
       margin: const EdgeInsets.only(top: 6, bottom: 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
-          padding: const EdgeInsets.only(left: 12, bottom: 4),
-          child: Text('📺  ${t('pl_rail_channels')}',
-              style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+          padding: const EdgeInsets.only(left: 12, right: 12, bottom: 4),
+          child: Row(children: [
+            Expanded(
+              child: Text('$titleIcon  ${t(titleKey)}  (${rail.length})',
+                  style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+            ),
+            // Toggle 📺 tout / ⭐ populaires
+            Material(
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setState(() => _railShowAll = !_railShowAll),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  child: Text(_railShowAll ? '⭐ ${t('pl_rail_popular_short')}' : '📺 ${t('pl_rail_all_short')}',
+                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ),
+          ]),
         ),
         Expanded(child: Stack(children: [
           Listener(
