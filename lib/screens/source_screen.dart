@@ -1842,12 +1842,13 @@ class _SourceScreenState extends State<SourceScreen> with SingleTickerProviderSt
     final activeColor = isActive ? Colors.greenAccent : Colors.redAccent;
     final activeLabel = isActive ? '● ACTIF' : '○ INACTIF';
 
-    // Couleur latence
+    // v6.9.98 — seuils plus tolérants : les portails Cloudflare répondent
+    // honnêtement en 300-700 ms, pas la peine de les marquer en rouge.
     final latColor = info.latencyMs < 0
         ? Colors.grey
         : info.latencyMs < 300
             ? Colors.greenAccent
-            : info.latencyMs < 800
+            : info.latencyMs < 1000
                 ? Colors.orangeAccent
                 : Colors.redAccent;
 

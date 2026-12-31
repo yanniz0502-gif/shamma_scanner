@@ -297,50 +297,44 @@ class ServerInfoService {
     } catch (_) {}
 
     // ── 3. Ping / headers du portail ──────────────────────────
+    // v6.9.98 — Latence = min de 3 probes GET racine (pas HEAD, car certains
+    // CDN mettent 5-10 s à répondre à HEAD alors que GET est instantané).
+    // Le min est bien plus représentatif de la vraie latence réseau qu'un
+    // seul coup, qui peut être pollué par un challenge CF ou un pic DNS.
     int latencyMs = -1;
     String serverSoftware = '?';
     int httpStatus = 0;
     bool reachedViaProxy = false;
     String? proxyUsed;
-    final sw = Stopwatch()..start();
-    try {
-      final headRes = await client
-          .head(Uri.parse(serverUrl), headers: _kBrowserHeaders)
-          .timeout(_timeout);
-      sw.stop();
-      latencyMs      = sw.elapsedMilliseconds;
-      httpStatus     = headRes.statusCode;
-      serverSoftware = headRes.headers['server'] ?? '?';
-      if (proxyClient != null) { reachedViaProxy = true; proxyUsed = forceProxy; }
-      // Certains fronts CDN/reverse-proxy (ex. "CDN PROXY SERVICE") rejettent
-      // la méthode HEAD avec 502/503/504/405/501 alors que GET fonctionne
-      // parfaitement. On retente en GET pour obtenir le vrai code racine.
-      if (httpStatus == 405 || httpStatus == 501 ||
-          httpStatus == 502 || httpStatus == 503 || httpStatus == 504) {
-        try {
-          final getRes = await client
-              .get(Uri.parse(serverUrl), headers: _kBrowserHeaders)
-              .timeout(_timeout);
-          httpStatus     = getRes.statusCode;
-          serverSoftware = getRes.headers['server'] ?? serverSoftware;
-        } catch (_) {}
-      }
-    } catch (_) {
-      // HEAD échoue → GET sur la racine
+
+    Future<(int status, int ms, String srv)> probe() async {
+      final s = Stopwatch()..start();
       try {
-        final getRes = await client
+        final r = await client
             .get(Uri.parse(serverUrl), headers: _kBrowserHeaders)
             .timeout(_timeout);
-        sw.stop();
-        latencyMs      = sw.elapsedMilliseconds;
-        httpStatus     = getRes.statusCode;
-        serverSoftware = getRes.headers['server'] ?? '?';
-        if (proxyClient != null) { reachedViaProxy = true; proxyUsed = forceProxy; }
+        s.stop();
+        return (r.statusCode, s.elapsedMilliseconds, r.headers['server'] ?? '?');
       } catch (_) {
-        sw.stop();
-        latencyMs = sw.elapsedMilliseconds;
+        s.stop();
+        return (0, s.elapsedMilliseconds, '?');
       }
     }
+
+    int minMs = 1 << 30;
+    for (int i = 0; i < 3; i++) {
+      final (code, ms, srv) = await probe();
+      if (code > 0) {
+        httpStatus     = code;
+        serverSoftware = srv;
+        if (ms < minMs) minMs = ms;
+        if (proxyClient != null) { reachedViaProxy = true; proxyUsed = forceProxy; }
+      } else if (minMs == (1 << 30)) {
+        // Garde une mesure même en cas d'échec total, pour l'affichage
+        minMs = ms;
+      }
+    }
+    latencyMs = (minMs == (1 << 30)) ? -1 : minMs;
 
     // Fallback via proxy : serveur injoignable en direct (code 0),
     // on retente via le pool partagé si l'utilisateur a chargé ses proxies.
